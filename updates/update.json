@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
   "repository": "littletaro97-arch/honor-magic-visual-community",
-  "generatedAtUtc": "2026-11-08T08:31:06.906918+00:00",
+  "generatedAtUtc": "2026-12-24T10:41:12.208743+00:00",
   "releases": [
     {
-      "tag_name": "v0.4.9",
+      "tag_name": "v0.8.2-r3",
       "draft": false,
       "prerelease": true,
-      "published_at": "2026-11-08T08:30:58Z",
-      "body": "# Magic 视界社区版 v0.4.9 公开预发布\n\n适用于 Windows 11 x64。请在 Assets 下载 `MagicCommunity-Setup-0.4.9-x64-unsigned.zip`，并用 `SHA256SUMS.txt` 校验。\n\n这是未签名的社区测试包。Windows 可能显示未知发布者提示；安装到受保护目录时仍由 Windows 正常触发 UAC。无需导入开发证书。\n\n功能和修复范围见压缩包中的 `更新说明.txt`，安装步骤与人工验收清单见 `先读我-安装与验收.txt`。构建与隔离回归记录不能替代真实桌面、多屏、游戏、第三方 Shell 扩展和升级验收。\n\n本包的安装器内嵌应用许可页来自较早的 v0.4.9 构建，尚未同步本次许可证文字。压缩包内另附当前源码版本的 `LICENSE`、`NOTICE.md`、`THIRD-PARTY-NOTICES.md` 和 `许可说明-当前源码版.html`；请以这些文件及发布源码为准。\n\n## 源码与许可证\n\n标签 `v0.4.9` 对应源码快照 `e7a70d1a59e13774011fcfad4bb581a58065a87b`。项目原创软件代码采用 GNU AGPL-3.0-only；桌面 Widget 当前仍使用 `@seelen-ui/lib` 2.8.4 和部分 Seelen 上游样式，第三方内容按各自声明适用许可证。HONOR 图标、字体和品牌素材随包提供，不由项目源代码许可证重新授权。"
+      "published_at": "2026-12-24T10:40:57Z",
+      "body": "适用于 Windows 11 x64 的社区预览版。此页提供 0.8.2-r3 标准离线安装程序，未签名。已在使用更高测试版本的用户无需降级。\n\n## 下载与安装\n\n- [下载标准版 EXE](https://github.com/littletaro97-arch/honor-magic-visual-community/releases/download/v0.8.2-r3/MagicCommunity-Setup-0.8.2-r3-x64-unsigned.exe)（125,872,758 字节）。[下载 SHA-256 校验清单](https://github.com/littletaro97-arch/honor-magic-visual-community/releases/download/v0.8.2-r3/SHA256SUMS.txt)。\n- 安装前请保存工作，退出正在运行的社区版。升级请沿用原安装目录。安装向导会请求管理员权限，Windows 可能提示未知发布者。安装后请正常启动桌面，避免以管理员身份运行整个桌面造成文件拖放异常。\n- 请用 PowerShell 的 `Get-FileHash` 核对文件。SHA-256 为 `E3050AFF429559416C5BAE18DF905D6AFA97F5459081CC686B52B52EF3B880FA`。\n\n## 本版变化\n\n- 顶栏新增模块可按右键位置贴靠。设置的「关于」页面增加联系我们入口。\n- 录音卡片支持暂停和继续，倒数日卡片支持自选图片及调整通透度。改进桌面搜索及卡片拖动区域。\n- 改进通知来源与图标识别，调整用机时长卡片的统计和展示。\n- 调整全屏窗口的 Win+D 隔离、Dock 取回和窗口动效。\n\n## 已知问题与反馈\n\n- 部分全屏游戏的显示桌面与取回操作、部分窗口的收起和展开动效仍可能异常。\n- 收到过桌面退回 Windows、顶栏和 Dock 仍显示但部分点击无响应的反馈。请记录发生时间与操作，保存工作后可尝试正常退出并重新启动社区版。后续自动恢复补丁未包含在 r3 内。\n- 旧版覆盖安装如遇服务或目录归属校验失败，请保留报错信息及旧版本号，不要手动删除系统服务或修改目录权限。\n- [提交反馈](https://github.com/littletaro97-arch/honor-magic-visual-community/issues) 时请注明版本与复现步骤，先移除个人信息。此标签用于分发预编译安装包，GitHub 自动生成的源码归档对应公开仓库快照，不对应本次二进制的完整构建树。"
     }
   ]
 }
