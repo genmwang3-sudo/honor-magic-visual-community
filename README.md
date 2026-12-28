@@ -1,18 +1,88 @@
+<div align="center">
+
+<img src="assets/community/readme-icon.png" width="80" height="80" alt="Magic 视界社区版应用图标">
+
 # Magic 视界社区版
 
-Windows 桌面社区项目，提供统一桌面网格、虚拟大文件夹、Windows 文件操作与通用拖放、顶栏弹窗，以及声明式卡片入口和管理。
+**用大文件夹整理文件，用卡片查看近况，把常用操作放到顶栏和 Dock。**
 
-Windows 桌面宿主由独立 Win32/.NET 程序实现。桌面 Widget 的当前构建仍使用 `@seelen-ui/lib` 2.8.4，并复用部分上游样式；它们及仓库保留的其他上游内容继续适用各自许可证，详见 [`NOTICE.md`](NOTICE.md) 和 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)。
+![Windows 11 x64](https://img.shields.io/badge/Windows_11-x64-2563EB?style=flat-square)
+![社区预览](https://img.shields.io/badge/状态-社区预览-334155?style=flat-square)
+[![AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-475569?style=flat-square)](LICENSE)
 
-项目优先级是**低占用、低延迟、低续航影响**。当前仍为预览阶段；自动检查与真实 Windows 桌面验收分开记录。
+**[下载安装](#下载安装)**　·　[界面预览](#界面预览)　·　[QQ群与反馈](#社区交流与群内测试)　·　[开发说明](#开发说明)
 
-## 当前预览版
+![桌面全景，左侧是不同尺寸的文件夹，右侧可切换宫格和列表，下方是 Dock](docs/showcase/overview.jpg)
 
-当前候选版本为 **v0.4.9**，面向 Windows 11 x64。 [下载页与发行说明](https://github.com/littletaro97-arch/honor-magic-visual-community/releases/tag/v0.4.9)。安装包为未签名的测试版；当前仍有需用户实际验收的项目，详见发行说明，不代表所有桌面、多屏或游戏场景均已验收通过。
+社区独立项目，非荣耀官方产品。截图包含测试版界面，功能以所安装的版本为准。
 
-在发行页的 **Assets** 下载 `MagicCommunity-Setup-0.4.9-x64-unsigned.zip`，解压后运行安装向导。安装受保护目录时由 Windows 正常显示 UAC。请勿关闭系统安全提示；未签名安装包会显示 Windows 的发布者警告。
+</div>
 
-## 目录
+## 界面预览
+
+### 从桌面直接找到文件
+
+一个项目占一格，还是展开成两列清单？按内容选择文件夹尺寸。文件名较长时切到列表，靠图标辨认时切回宫格。
+
+![横向、纵向、宫格和列表等多种尺寸的大文件夹](docs/showcase/sizes.jpg)
+
+| 调整桌面网格 | 排列文件 |
+|:--|:--|
+| [![设置桌面图标行数、列数和对齐方向](docs/showcase/layout.jpg)](docs/showcase/layout.jpg) | [![大文件夹排序菜单](docs/showcase/folder-menu.jpg)](docs/showcase/folder-menu.jpg) |
+| 修改行列数时，虚线会标出每个图标的位置。 | 按名称、日期、类型或大小排序，也可以手动排列。 |
+
+### 把每天会看的信息放到桌面
+
+在卡片库里挑选待办、电量、录音、倒数日或每日英语。常用的卡片可以留在手边，减少来回切换窗口。
+
+![桌面卡片库，展示待办事项、耗电看板、录音、屏幕使用时长、倒数日、今日英语和每日一言](docs/showcase/library.jpg)
+
+<details>
+<summary><b>查看桌面分页、顶栏模块和窗口动效</b></summary>
+
+| 桌面分页 | 顶栏模块 |
+|:--|:--|
+| [![右键新建和切换桌面页面](docs/showcase/paging.jpg)](docs/showcase/paging.jpg) | [![在顶栏菜单选择电池、网速、截图等模块](docs/showcase/bar.jpg)](docs/showcase/bar.jpg) |
+| 在当前页的前后新建页面，分开放置工作和日常项目。 | 右键勾选需要的模块。图中的 AI Dynamic Island 为外部扩展。 |
+
+| 窗口动效 | 桌面快捷操作 |
+|:--|:--|
+| [![预览窗口收起与展开并调整播放速度](docs/showcase/effects.jpg)](docs/showcase/effects.jpg) | [![录音与荣耀服务中心卡片](docs/showcase/everyday.jpg)](docs/showcase/everyday.jpg) |
+| 预览漏斗收拢或均匀缩放，调整播放速度，也可跟随 Windows。 | 右键录音卡片打开保存目录。荣耀服务入口取决于本机已安装的组件。 |
+
+</details>
+
+截图中的壁纸、应用图标和品牌标识仅用于展示实际使用环境，相关权利归各自权利人所有。
+
+## 下载安装
+
+**GitHub 公开预发布 v0.8.2-r3 · Windows 11 x64**
+
+[下载标准离线安装程序](https://github.com/littletaro97-arch/honor-magic-visual-community/releases/download/v0.8.2-r3/MagicCommunity-Setup-0.8.2-r3-x64-unsigned.exe) · [SHA-256 校验清单](https://github.com/littletaro97-arch/honor-magic-visual-community/releases/download/v0.8.2-r3/SHA256SUMS.txt) · [本版说明和已知问题](https://github.com/littletaro97-arch/honor-magic-visual-community/releases/tag/v0.8.2-r3) · [历史版本](https://github.com/littletaro97-arch/honor-magic-visual-community/releases)
+
+安装包为未签名 EXE（125,872,758 字节）。下载后请核对 SHA-256，保存工作并退出旧版，双击安装程序并按向导授权。升级时请沿用原安装目录。已使用更高测试版本的用户无需降级。
+
+本版改进了通知来源识别、顶栏模块放置、录音和桌面搜索。部分全屏窗口的 Win+D 恢复、窗口动效及偶发退回 Windows 桌面的问题仍在排查。遇到异常请记录发生时间和操作。
+
+<details>
+<summary>使用旧版本的注意事项</summary>
+
+[旧版 v0.6.7-r1 卸载修复说明](docs/releases/v0.6.7-r1.md)。如遇旧版服务或目录归属检查失败，请记录原版本和报错，不要手动删除系统服务或修改目录权限。
+
+</details>
+
+## 社区交流与群内测试
+
+- **QQ群：`1108281645`**。在 QQ 搜索群号即可申请加入，交流使用体验、反馈问题或参与测试。
+- **群内测试版**以群公告和群文件为准。群内版本与 GitHub 公开预发布分开分发，可能有额外的兼容性或稳定性问题。
+- **反馈问题**可到 [GitHub Issues](https://github.com/littletaro97-arch/honor-magic-visual-community/issues)，建议附应用版本、Windows 版本和复现步骤。
+
+## 开发说明
+
+Windows 桌面宿主由独立 Win32/.NET 程序实现。仓库中的桌面 Widget 使用 `@seelen-ui/lib` 2.8.4 并复用部分上游样式；相关组件按各自许可使用。自动构建检查与真实 Windows 桌面验收分别记录。
+
+<details>
+<summary>查看目录结构与源码构建要求</summary>
 
 | 目录 | 用途 |
 | --- | --- |
@@ -26,11 +96,13 @@ Windows 桌面宿主由独立 Win32/.NET 程序实现。桌面 Widget 的当前�
 | examples | 声明式卡片示例 |
 | resources | 动画、卡片数据和界面资源 |
 
-## 从源码构建
+### 从源码构建
 
 构建入口为 `tools/build-preview.ps1`，桌面 Widget 由 `widgets/desktop/build.mjs` 构建，主程序项目为 `src/MagicCommunity/MagicCommunity.csproj`。Widget 依赖及锁定版本记录在 `experiments/p0/seelen-widget/package-lock.json`。
 
 构建需要 Windows x64、Node.js、.NET 10 SDK；独立原生后台构建还需要 Visual Studio C++ 工具链与 Rust 工具链。SDK、工具缓存、构建产物和用户运行数据不包含在源码仓库中。发行包的自动构建检查不等同于真实桌面或多屏验收。
+
+</details>
 
 ## 许可证
 
