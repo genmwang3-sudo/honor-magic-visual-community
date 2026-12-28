@@ -32,7 +32,6 @@ public static class DesktopPages
     {
         var pages=board.Pages!;
         if(pages.Count==0||pages.Count>MaximumPages||pages.Any(page=>page is null||page.Grid is null)||!pages.Any(page=>page.Id==board.ActivePageId))throw new InvalidDataException("桌面分页结构无效。");
-        foreach(var box in board.Boxes.Where(box=>box.Columns==2&&box.Rows==4)){box.Columns=4;box.Rows=2;}
         var expected=DesktopGridActions.Expected(board);
         var prior=new Dictionary<string,(DesktopPage? Page,GridRect Rect)>(StringComparer.Ordinal);
         foreach(var page in pages)foreach(var row in page.Grid.Placements)prior.TryAdd(row.Key,(page,row.Value));

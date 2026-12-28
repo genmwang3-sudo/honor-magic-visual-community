@@ -22,8 +22,8 @@ public static class DesktopGridActions
     public static string FolderKey(Box box)=>"folder:"+box.Id;
     public static void SetFolderCount(Board board,string id,bool show)
         =>(board.Boxes.SingleOrDefault(box=>box.Id==id)??throw new LayoutEditException("大文件夹已变化，请重新打开菜单。")).ShowItemCount=show;
-    public static bool ValidSize(int columns,int rows)=>(columns,rows) is (2,2) or (4,2) or (4,4);
-    public static bool StoredSize(int columns,int rows)=>ValidSize(columns,rows)||(columns,rows)==(2,4);
+    public static bool ValidSize(int columns,int rows)=>columns is >=2 and <=8&&rows is >=2 and <=8;
+    public static bool StoredSize(int columns,int rows)=>ValidSize(columns,rows);
     private static bool Overlaps(GridRect a,GridRect b)=>a.X<b.X+b.W&&a.X+a.W>b.X&&a.Y<b.Y+b.H&&a.Y+a.H>b.Y;
     private static bool Fits(DesktopGrid grid,GridRect rect,string? ignore=null)=>rect.X>=0&&rect.Y>=0&&rect.W>0&&rect.H>0&&rect.X<=grid.Columns-rect.W&&rect.Y<=grid.Rows-rect.H&&grid.Placements.All(row=>row.Key==ignore||!Overlaps(rect,row.Value));
     private static GridRect Free(DesktopGrid grid,int w,int h,bool grow)
@@ -72,14 +72,6 @@ public static class DesktopGridActions
     {
         if(board.Pages is not null){DesktopPages.Reconcile(board);return;}
         if(board.Grid is not { } grid)return;
-        // preview.5 used the opposite orientation. Correct that folder only; never shift neighbours.
-        foreach(var box in board.Boxes.Where(box=>box.Columns==2&&box.Rows==4))
-        {
-            string key=FolderKey(box);var old=grid.Placements.GetValueOrDefault(key);grid.Placements.Remove(key);
-            var next=old is null?null:new GridRect(old.X,old.Y,4,2);
-            if(next is null||!Fits(grid,next))next=Free(grid,4,2,true);
-            box.Columns=4;box.Rows=2;grid.Placements[key]=next;
-        }
         var expected=Expected(board);
         foreach(var key in grid.Placements.Keys.Where(key=>!expected.ContainsKey(key)).ToArray())grid.Placements.Remove(key);
         foreach(var row in expected)if(!grid.Placements.ContainsKey(row.Key))grid.Placements[row.Key]=Free(grid,row.Value.W,row.Value.H,true);
@@ -107,10 +99,29 @@ public static class DesktopGridActions
     }
     public static void Resize(Board board,string id,int columns,int rows)
     {
-        if(!ValidSize(columns,rows))throw new LayoutEditException("请选择 2排×2列、2排×4列或4排×4列。");
+        if(!ValidSize(columns,rows))throw new LayoutEditException("文件夹尺寸支持 2~8 列 × 2~8 行。");
         var box=board.Boxes.Single(box=>box.Id==id);var grid=board.Grid!;string key=FolderKey(box);
-        var next=grid.Placements[key] with{W=columns,H=rows};
-        if(!Fits(grid,next,key))throw new LayoutEditException("周围空间不足，请先移动文件夹再调整布局。");
+        if(columns>grid.Columns||rows>grid.Rows)throw new LayoutEditException("文件夹尺寸超出当前网格。");
+        var old=grid.Placements[key];
+        var next=old with{W=columns,H=rows};
+        if(!Fits(grid,next,key))
+        {
+            var clamped=new GridRect(Math.Max(0,Math.Min(old.X,grid.Columns-columns)),Math.Max(0,Math.Min(old.Y,grid.Rows-rows)),columns,rows);
+            if(Fits(grid,clamped,key))next=clamped;
+            else
+            {
+                GridRect? found=null;
+                long bestDist=long.MaxValue;
+                for(int y=0;y<=grid.Rows-rows;y++)for(int x=0;x<=grid.Columns-columns;x++)
+                {
+                    var candidate=new GridRect(x,y,columns,rows);
+                    if(!Fits(grid,candidate,key))continue;
+                    long dist=(long)(x-old.X)*(x-old.X)+(long)(y-old.Y)*(y-old.Y);
+                    if(dist<bestDist){bestDist=dist;found=candidate;}
+                }
+                next=found??throw new LayoutEditException("周围空间不足，请先移动文件夹再调整布局。");
+            }
+        }
         box.Columns=columns;box.Rows=rows;grid.Placements[key]=next;
     }
     public static void Dissolve(Board board,string id)

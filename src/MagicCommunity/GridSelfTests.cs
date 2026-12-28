@@ -40,17 +40,22 @@ public static class GridSelfTests
                 if(size.Item1==size.Item2)expect(rect.W*88+(rect.W-1)*18==rect.H*88+(rect.H-1)*18,"square not square");
             }
         });
-        check("grid-legacy-tall-folder-corrected-without-overlap-or-neighbour-move",()=>
+        check("grid-free-folder-sizes-preserved-and-clamped",()=>
         {
             var state=Fixture();var board=state.Boards[0];DesktopGridActions.ReconcileBoard(board);
             var neighbour=board.Grid!.Placements[DesktopGridActions.ItemKey(board.RootItems[0])];
-            board.Boxes[0].Columns=2;board.Boxes[0].Rows=4;board.Grid.Placements["folder:folder"]=new(0,5,2,4);
-            DesktopGridActions.ReconcileBoard(board);expect(board.Grid.Placements["folder:folder"]==new GridRect(0,5,4,2),"wide orientation not restored at free anchor");
-            expect(board.Grid.Placements[DesktopGridActions.ItemKey(board.RootItems[0])]==neighbour,"neighbour shifted");StateStore.Validate(state);
-            // If widening collides, only the corrected folder gets a new free integer footprint.
-            board.Boxes[0].Columns=2;board.Boxes[0].Rows=4;board.Grid.Placements["folder:folder"]=new(0,5,2,4);
-            DesktopGridActions.Place(board,DesktopGridActions.ItemKey(board.RootItems[0]),3,5);neighbour=board.Grid.Placements[DesktopGridActions.ItemKey(board.RootItems[0])];
-            DesktopGridActions.ReconcileBoard(board);StateStore.Validate(state);expect(board.Grid.Placements[DesktopGridActions.ItemKey(board.RootItems[0])]==neighbour,"collision migration shifted neighbour");
+            foreach(var size in new[]{(2,4),(3,2),(3,3),(5,3)})
+            {
+                board.Boxes[0].Columns=size.Item1;board.Boxes[0].Rows=size.Item2;board.Grid.Placements["folder:folder"]=new(0,2,size.Item1,size.Item2);
+                DesktopGridActions.ReconcileBoard(board);
+                expect(board.Grid.Placements["folder:folder"]==new GridRect(0,2,size.Item1,size.Item2),"free folder size not preserved");
+                expect(board.Grid.Placements[DesktopGridActions.ItemKey(board.RootItems[0])]==neighbour,"neighbour shifted");StateStore.Validate(state);
+            }
+            // Expanding past the right edge clamps anchor left instead of failing.
+            DesktopGridActions.Place(board,"folder:folder",board.Grid.Columns-2,2);
+            DesktopGridActions.Resize(board,"folder",4,2);
+            expect(board.Grid.Placements["folder:folder"]==new GridRect(board.Grid.Columns-4,2,4,2),"resize did not clamp anchor inside grid");
+            StateStore.Validate(state);
         });
         check("grid-dissolve-and-cross-screen-keep-reference",()=>
         {

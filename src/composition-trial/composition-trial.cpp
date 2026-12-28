@@ -208,6 +208,72 @@ Tile const *Window::Find(std::wstring const &key)
     auto i = std::find_if(t.begin(), t.end(), [&](auto const &x) { return x.key == key; });
     return i == t.end() ? nullptr : &*i;
 }
+int Window::FolderResizeHit(float x,float y,std::wstring *outKey,std::wstring *outFolderId)
+{
+    if(!folderId.empty())return 0;
+    auto b=gridPreview?&*gridPreview:app.model.Find(boardId);if(!b)return 0;
+    float unit=RootUnit();float edgeBand=10.f*unit,cornerBand=14.f*unit;
+    for(int i=static_cast<int>(b->tiles.size())-1;i>=0;--i){
+        auto const &tile=b->tiles[i];
+        if(tile.folder.empty())continue;
+        auto r=RootBounds(tile.key);
+        if(r.right<=r.left||r.bottom<=r.top)continue;
+        if(x<r.left||x>r.right+4*unit||y<r.top||y>r.bottom+4*unit)continue;
+        bool onRight=x>=r.right-edgeBand&&x<=r.right+4*unit;
+        bool onBottom=y>=r.bottom-edgeBand&&y<=r.bottom+4*unit;
+        bool inCorner=x>=r.right-cornerBand&&x<=r.right+4*unit&&y>=r.bottom-cornerBand&&y<=r.bottom+4*unit;
+        int edge=inCorner?3:(onRight?1:(onBottom?2:0));
+        if(edge){
+            if(outKey)*outKey=tile.key;
+            if(outFolderId)*outFolderId=tile.folder;
+            return edge;
+        }
+    }
+    return 0;
+}
+void Window::UpdateFolderResize(float x,float y)
+{
+    if(!resizingFolder||!gridPreview)return;
+    auto found=gridPreview->positions.find(resizeKey);
+    if(found==gridPreview->positions.end())return;
+    auto &p=found->second;
+    float sx=std::max(1.f,gridPreview->stepX),sy=std::max(1.f,gridPreview->stepY);
+    int newW=resizeTargetW,newH=resizeTargetH;
+    if(resizeEdge&1)newW=std::clamp(static_cast<int>(std::round((x-(gridPreview->originX+p.x*sx))/sx)),2,8);
+    if(resizeEdge&2)newH=std::clamp(static_cast<int>(std::round((y-(gridPreview->originY+p.y*sy))/sy)),2,8);
+    if(gridPreview->gridColumns>0)newW=std::min(newW,std::max(2,gridPreview->gridColumns-p.x));
+    if(gridPreview->gridRows>0)newH=std::min(newH,std::max(2,gridPreview->gridRows-p.y));
+    if(newW==resizeTargetW&&newH==resizeTargetH)return;
+    bool overlaps=false;
+    for(auto const &[k,other]:gridPreview->positions){
+        if(k==resizeKey)continue;
+        if(p.x<other.x+other.w&&p.x+newW>other.x&&p.y<other.y+other.h&&p.y+newH>other.y){overlaps=true;break;}
+    }
+    if(overlaps)return;
+    resizeTargetW=newW;resizeTargetH=newH;
+    p.w=newW;p.h=newH;
+    Draw();
+}
+void Window::FinishFolderResize(bool commit)
+{
+    if(!resizingFolder)return;
+    bool changed=commit&&(resizeTargetW!=resizeOrigW||resizeTargetH!=resizeOrigH);
+    auto targetFolder=resizeFolderId;int w=resizeTargetW,h=resizeTargetH;
+    resizingFolder=false;resizeEdge=0;resizeKey.clear();resizeFolderId.clear();
+    if(GetCapture()==hwnd)ReleaseCapture();
+    gridPreview.reset();
+    Draw();
+    if(changed){
+        JsonObject req;
+        Put(req,L"op",std::wstring(L"folder-action"));
+        Put(req,L"board",boardId);
+        Put(req,L"folderId",targetFolder);
+        Put(req,L"kind",std::wstring(L"resize"));
+        Put(req,L"columns",static_cast<double>(w));
+        Put(req,L"rows",static_cast<double>(h));
+        app.Request(req);
+    }
+}
 D2D1_RECT_F Window::RootBounds(std::wstring const &key)
 {
     auto b = gridPreview?&*gridPreview:app.model.Find(boardId);
@@ -343,6 +409,11 @@ void Window::PaintTile(ID2D1DeviceContext *c, Tile const &tile, D2D1_RECT_F r, i
             p.Icon(L"add",{cx-half,cy-half,cx+half,cy+half},p.theme.Ink());
         }
         if(!renaming||renameKey!=tile.key||folderId==tile.folder)p.Text(tile.name+(tile.showItemCount?L" ("+std::to_wstring(tile.items.size())+L")":L""),NameBounds(tile,r,false,unit),std::max(8.5f,11*unit),p.theme.Ink(),400,DWRITE_TEXT_ALIGNMENT_CENTER);
+        if(selected.count(tile.key)||(resizingFolder&&resizeKey==tile.key)){
+            auto grip=p.Color(D2D1::ColorF(0xffffff,.55f));float inset=6*unit;
+            c->DrawLine({r.right-inset-7*unit,r.bottom-inset},{r.right-inset,r.bottom-inset-7*unit},grip,std::max(1.f,1.2f*unit));
+            c->DrawLine({r.right-inset-3.5f*unit,r.bottom-inset},{r.right-inset,r.bottom-inset-3.5f*unit},grip,std::max(1.f,1.2f*unit));
+        }
     }else{
         float cx=(r.left+r.right)/2,cy=r.top+(!inFolder?(r.bottom-r.top-20*unit)/2:std::min(34.f,std::max(10.f,(r.bottom-r.top-19)/2)));
         float size=inFolder?std::min(44.f,std::max(16.f,r.bottom-r.top-22)):44*unit;drawIcon(tile,{cx-size/2,cy-size/2,cx+size/2,cy+size/2});
@@ -1873,6 +1944,19 @@ LRESULT Window::Message(UINT m, WPARAM w, LPARAM l)
         CancelBenchmark();
         Scroll(-GET_WHEEL_DELTA_WPARAM(w) / WHEEL_DELTA * 2);
         return 0;
+    case WM_SETCURSOR:
+        if(LOWORD(l)==HTCLIENT){
+            int edge=resizingFolder?resizeEdge:0;
+            if(!edge&&folderId.empty()&&!pressed&&!dragging&&!marquee){
+                POINT pt{};GetCursorPos(&pt);ScreenToClient(hwnd,&pt);
+                edge=FolderResizeHit(pt.x*96/dpi,pt.y*96/dpi);
+            }
+            if(edge){
+                SetCursor(LoadCursorW(nullptr,edge==3?IDC_SIZENWSE:edge==1?IDC_SIZEWE:IDC_SIZENS));
+                return TRUE;
+            }
+        }
+        return DefWindowProcW(hwnd,m,w,l);
     case WM_LBUTTONDOWN: {
         HideFileHover();if(HandoffPointer(WM_LBUTTONDOWN,GET_X_LPARAM(l)*96/dpi,GET_Y_LPARAM(l)*96/dpi))return 0;if(MediaPointer(WM_LBUTTONDOWN,GET_X_LPARAM(l)*96/dpi,GET_Y_LPARAM(l)*96/dpi))return 0;
         app.inputEpoch++;if(app.menus)app.menus->Close();
@@ -1881,6 +1965,21 @@ LRESULT Window::Message(UINT m, WPARAM w, LPARAM l)
         if(edit){SaveRename();return 0;}
         SetFocus(hwnd);
         float x = GET_X_LPARAM(l) * 96 / dpi, y = GET_Y_LPARAM(l) * 96 / dpi;
+        if(folderId.empty()){
+            std::wstring rKey,rFolder;
+            if(int edge=FolderResizeHit(x,y,&rKey,&rFolder)){
+                if(auto b=app.model.Find(boardId)){
+                    if(auto pos=b->positions.find(rKey);pos!=b->positions.end()){
+                        resizingFolder=true;resizeEdge=edge;resizeKey=rKey;resizeFolderId=rFolder;
+                        resizeOrigW=resizeTargetW=pos->second.w;resizeOrigH=resizeTargetH=pos->second.h;
+                        Select(rKey);
+                        gridPreview=*b;
+                        SetCapture(hwnd);
+                        return 0;
+                    }
+                }
+            }
+        }
         if (!folderId.empty() &&
             (!Inside(panelRect, x, y) || (x > panelRect.right - 56 && y < panelRect.top + 55)))
         {
@@ -1920,6 +2019,7 @@ LRESULT Window::Message(UINT m, WPARAM w, LPARAM l)
         return 0;
     }
     case WM_LBUTTONUP:
+        if(resizingFolder){FinishFolderResize(true);return 0;}
         if(HandoffPointer(WM_LBUTTONUP,GET_X_LPARAM(l)*96/dpi,GET_Y_LPARAM(l)*96/dpi))return 0;
         if(MediaPointer(WM_LBUTTONUP,GET_X_LPARAM(l)*96/dpi,GET_Y_LPARAM(l)*96/dpi))return 0;
         if(marquee){marquee=false;MarqueePreview();marqueeBase.clear();if(GetCapture()==hwnd)ReleaseCapture();NotifySelection();return 0;}
@@ -1969,6 +2069,7 @@ LRESULT Window::Message(UINT m, WPARAM w, LPARAM l)
             ReleaseCapture();
         return 0;
     case WM_CAPTURECHANGED:
+        if(resizingFolder){FinishFolderResize(false);return 0;}
         if(HandoffPointer(WM_CAPTURECHANGED,0,0))return 0;
         if(MediaPointer(WM_CAPTURECHANGED,0,0))return 0;
         if(marquee){marquee=false;MarqueePreview();marqueeBase.clear();}
@@ -1977,6 +2078,7 @@ LRESULT Window::Message(UINT m, WPARAM w, LPARAM l)
     case WM_MOUSELEAVE:
         HideFileHover(true);SyncInteraction(0,0,true);if(pageEdge){pageEdge=0;desktopStamp.valid=false;Draw();}return 0;
     case WM_MOUSEMOVE: {
+        if(resizingFolder){UpdateFolderResize(GET_X_LPARAM(l)*96/dpi,GET_Y_LPARAM(l)*96/dpi);return 0;}
         if(!handoffPressKey.empty())return 0;
         if(!mediaSeekKey.empty()){MediaPointer(WM_MOUSEMOVE,GET_X_LPARAM(l)*96/dpi,GET_Y_LPARAM(l)*96/dpi);return 0;}
         FileHover(GET_X_LPARAM(l)*96/dpi,GET_Y_LPARAM(l)*96/dpi);SyncInteraction(GET_X_LPARAM(l)*96/dpi,GET_Y_LPARAM(l)*96/dpi);TRACKMOUSEEVENT hoverTrack{sizeof(hoverTrack),TME_LEAVE,hwnd,0};TrackMouseEvent(&hoverTrack);

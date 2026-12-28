@@ -150,10 +150,18 @@ internal static class DesktopOrganizer
         foreach(var (name,items) in groups.Concat(buckets)){
             var box=board.Boxes.FirstOrDefault(box=>string.Equals(box.Name,name,StringComparison.OrdinalIgnoreCase));
             if(box is null){
-                box=new Box{Name=name};board.Boxes.Add(box);
+                int w=2,h=2;GridRect? slot=null;
+                if(board.Grid is not null){
+                    foreach(var size in InitialSizes(items.Count)){
+                        if(Reserve(board,size.W,size.H) is {} candidate){w=size.W;h=size.H;slot=candidate;break;}
+                    }
+                }else{
+                    var preferred=InitialSizes(items.Count)[0];w=preferred.W;h=preferred.H;
+                }
+                box=new Box{Name=name,Columns=w,Rows=h};board.Boxes.Add(box);
                 // A full page has no slot here; Ensure then uses another page, adds
                 // one, or keeps the folder recoverable as unplaced.
-                if(board.Grid is not null&&Reserve(board) is {} slot)board.Grid.Placements.Add(DesktopGridActions.FolderKey(box),slot);
+                if(slot is not null)board.Grid!.Placements.Add(DesktopGridActions.FolderKey(box),slot);
                 created++;
             }else reused++;
             foreach(var item in items)if(!box.Items.Any(row=>string.Equals(row.Target,item.Target,StringComparison.OrdinalIgnoreCase)))box.Items.Add(item);
@@ -163,9 +171,10 @@ internal static class DesktopOrganizer
         DesktopSort.Manual(board);
         return new(board,moved.Count,created,reused);
     }
-    private static GridRect? Reserve(Board board)
+    private static (int W,int H)[] InitialSizes(int count)=>count>=9?[(4,4),(4,2),(2,2)]:count>=5?[(4,2),(2,2)]:[(2,2)];
+    private static GridRect? Reserve(Board board,int w,int h)
     {
-        try{return DesktopGridActions.ReserveSpace(board,2,2);}
+        try{return DesktopGridActions.ReserveSpace(board,w,h);}
         catch(LayoutEditException){return null;}
     }
 }

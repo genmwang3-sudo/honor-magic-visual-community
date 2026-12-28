@@ -311,7 +311,10 @@ struct NativeDesktopMenu : std::enable_shared_from_this<NativeDesktopMenu> {
       rows.Append(Row(L"folder-count",tile->showItemCount?L"隐藏文件数量标识":L"显示文件数量标识",L"info"));
       rows.Append(Row(L"rename", L"重命名\tF2", L"rename"));
       rows.Append(Row(L"size:2:2", L"2 行 × 2 列", L"resize"));
+      rows.Append(Row(L"size:3:2", L"2 行 × 3 列", L"resize"));
       rows.Append(Row(L"size:4:2", L"2 行 × 4 列", L"resize"));
+      rows.Append(Row(L"size:3:3", L"3 行 × 3 列", L"resize"));
+      rows.Append(Row(L"size:2:4", L"4 行 × 2 列", L"resize"));
       rows.Append(Row(L"size:4:4", L"4 行 × 4 列", L"resize"));
       rows.Append(
           Row(L"folder-dissolve", L"解散大文件夹（保留文件）", L"folder"));

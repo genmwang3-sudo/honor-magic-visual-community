@@ -158,6 +158,20 @@ internal static class DesktopOrganizerTests
             var safe=DesktopOrganizer.Organize(split,projection);
             Expect(safe.Board.Boxes.Single().Name==rockets[..23]&&safe.Board.Boxes.Single().Items.Count==2,"topic cut inside a surrogate pair");
         });
+        Check("new folders pick initial size based on item count",()=>{
+            var small=Enumerable.Range(1,4).Select(i=>Item($"s{i}.png")).ToArray();
+            var medium=Enumerable.Range(1,6).Select(i=>Item($"m{i}.pdf")).ToArray();
+            var large=Enumerable.Range(1,10).Select(i=>Item($"l{i}.exe")).ToArray();
+            var board=Screen(true,[..small,..medium,..large]);
+            var result=DesktopOrganizer.Organize(board,projection);
+            var img=result.Board.Boxes.Single(b=>b.Name=="图片");
+            var doc=result.Board.Boxes.Single(b=>b.Name=="文档");
+            var apps=result.Board.Boxes.Single(b=>b.Name=="应用");
+            Expect((img.Columns,img.Rows)==(2,2),"4 items should be 2x2");
+            Expect((doc.Columns,doc.Rows)==(4,2),"6 items should be 4x2");
+            Expect((apps.Columns,apps.Rows)==(4,4),"10 items should be 4x4");
+            Conserved(board,result.Board);
+        });
         return new{allPass=true,checks,scope="Owned in-memory layout fixtures only; no real desktop files, clipboard, settings or layout touched."};
     }
 }

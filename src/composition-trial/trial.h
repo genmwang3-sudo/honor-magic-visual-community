@@ -717,6 +717,12 @@ struct Window
     std::set<std::wstring> marqueeBase;
     ShapeVisual marqueeVisual{nullptr};
     void MarqueePreview(float x=0,float y=0);
+    bool resizingFolder=false;
+    int resizeEdge=0,resizeOrigW=2,resizeOrigH=2,resizeTargetW=2,resizeTargetH=2;
+    std::wstring resizeKey,resizeFolderId;
+    int FolderResizeHit(float x,float y,std::wstring *outKey=nullptr,std::wstring *outFolderId=nullptr);
+    void UpdateFolderResize(float x,float y);
+    void FinishFolderResize(bool commit);
     std::wstring renameOriginal;
     void SaveRename();
     void EndRename();
