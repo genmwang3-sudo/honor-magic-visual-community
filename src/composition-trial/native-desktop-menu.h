@@ -163,16 +163,30 @@ struct NativeDesktopMenu : std::enable_shared_from_this<NativeDesktopMenu> {
     Put(r,L"cellX",static_cast<double>(cell.x));Put(r,L"cellY",static_cast<double>(cell.y));
     app.Request(r, std::move(reply));
   }
+  // Every desktop surface is owned by Explorer's desktop root, so raising one
+  // lifts the whole owned group (all monitors) above applications. Lower each
+  // surface: HWND_BOTTOM without NOOWNERZORDER takes the owner group down with
+  // it, and one call leaves the other surfaces where they are.
+  void LowerDesktopWindows() const {
+    if (!app.model.desktopRuntime)
+      return;
+    for (auto const &win : app.windows)
+      if (win->hwnd && win->folderId.empty())
+        SetWindowPos(win->hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+  }
   void Cancel() {
     if (!live)
       return;
     live = false;ResetPreparedChildren();
     Menus(app).Close(false);
+    LowerDesktopWindows();
     if (physical)
       Request(L"dismiss");
   }
   void Close() {
     Menus(app).Close(false);
+    // Hiding the menu hands activation back to a desktop surface.
+    LowerDesktopWindows();
     live = false;ResetPreparedChildren();
   }
   void Display(JsonArray const &values) {
@@ -531,7 +545,8 @@ struct NativeDesktopMenu : std::enable_shared_from_this<NativeDesktopMenu> {
       Put(r,L"action",std::wstring(id==L"desktop-create-folder"?L"folder":L"text"));Put(r,L"x",static_cast<double>(cell.x));Put(r,L"y",static_cast<double>(cell.y));app.Request(r);return;
     }
     if(id==L"desktop-refresh"||id==L"desktop-display"||id==L"desktop-personalize"){
-      if(id!=L"desktop-refresh"){AllowSetForegroundWindow(app.parent);SetWindowPos(w->hwnd,HWND_BOTTOM,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);}
+      // A refresh lowers the desktop like the other commands; Close() lowers every surface.
+      if(id!=L"desktop-refresh")AllowSetForegroundWindow(app.parent);
       Close();Request(L"dismiss");JsonObject r;
       Put(r,L"op",std::wstring(L"desktop-action"));Put(r,L"board",board);
       Put(r,L"kind",std::wstring(id==L"desktop-refresh"?L"refresh":id==L"desktop-display"?L"display":L"personalize"));app.Request(r);return;

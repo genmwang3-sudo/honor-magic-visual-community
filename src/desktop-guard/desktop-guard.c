@@ -20,7 +20,7 @@ static void trace_guard(const wchar_t *phase,int code,HWND view,DWORD host) {
     DWORD written;if(size>0)WriteFile(file,line,(DWORD)size,&written,NULL);CloseHandle(file);
 }
 static HWND original, views[64];
-static HWND shownDesktopOwner;
+static HWND shownDesktopOwner, revealedPage;
 static DWORD explorerPid, guardHostPid, threadId;
 static int viewCount, originallyVisible, layerQueued;
 #define CHECK_LAYER (WM_APP+1)
@@ -75,7 +75,12 @@ static int lower_surfaces(void) {
         if(!IsWindow(views[i])||pid!=guardHostPid||GetParent(views[i])!=desktopOwner)return 0;
     }
     observe_desktop_foreground(foreground);
-    if(shownDesktopOwner==desktopOwner)return 1;
+    /* Show Desktop intentionally keeps the owned group above windows that cannot
+       minimize. That state yields only to a page revealed beneath a surface;
+       any other inversion still waits for an application to take the foreground. */
+    HWND page=revealedPage;revealedPage=NULL;
+    int shown=shownDesktopOwner==desktopOwner;
+    if(shown&&(!page||!IsWindow(page)))return 1;
     /* A changing GetWindow chain can cycle. One shared budget bounds the entire
        event, including multimonitor views; partial scans never prove absence.
        No calls into a game's window procedure, activation or periodic polling. */
@@ -89,17 +94,17 @@ static int lower_surfaces(void) {
             for(int j=0;j<count;j++)if(seen[j]==below)return 1;
             seen[count++]=below;
             if(below==desktopOwner){ownerBelow=1;continue;}
-            if(!application_window(below,foreground))continue;
+            if(!application_window(below,foreground)||(shown&&below!=page))continue;
             RECT rect,overlap;
             if(GetWindowRect(below,&rect)&&IntersectRect(&overlap,&surface,&rect)){covered=1;break;}
         }
-        if(covered||(!below&&!ownerBelow)) {
+        if(covered||(!shown&&!below&&!ownerBelow)) {
             /* Queue only our verified surface's owned group. ASYNC avoids
-               blocking this recovery guard on a stalled renderer input queue.
+               blocking this recovery guard on a stalled renderer input queue and
+               keeps this scan stable while remaining monitors are checked.
                Keep owner ordering; NOOWNERZORDER strands it below Explorer. */
             if(!SetWindowPos(view,HWND_BOTTOM,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_ASYNCWINDOWPOS))
                 trace_guard(L"layer-deferred",0,view,guardHostPid);
-            return 1;
         }
     }
     return 1;
@@ -132,6 +137,12 @@ static void CALLBACK changed(HWINEVENTHOOK hook,DWORD event,HWND hwnd,LONG objec
            have moved from Explorer to one of our desktop views by then. */
         observe_desktop_foreground(GetAncestor(hwnd,GA_ROOT));queue_layer();return;
     }
+    /* A page restored without activation can be revealed beneath the owned group
+       without any foreground transition to release Show Desktop. */
+    if(event==EVENT_SYSTEM_MINIMIZEEND){
+        if(application_window(hwnd,GetAncestor(GetForegroundWindow(),GA_ROOT))){revealedPage=hwnd;queue_layer();}
+        return;
+    }
     /* Top-level Z-order changes are reported on the desktop's CLIENT object,
        not necessarily on either reordered window. Settings can activate while
        still cloaked and be reordered again after its frame is revealed. */
@@ -144,7 +155,10 @@ static void CALLBACK changed(HWINEVENTHOOK hook,DWORD event,HWND hwnd,LONG objec
     }
     if(event==EVENT_OBJECT_SHOW||event==EVENT_OBJECT_REORDER||event==EVENT_OBJECT_UNCLOAKED){
         if(hwnd==GetAncestor(original,GA_ROOT)){queue_layer();return;}
-        if(application_window(hwnd,GetAncestor(GetForegroundWindow(),GA_ROOT)))queue_layer();
+        if(application_window(hwnd,GetAncestor(GetForegroundWindow(),GA_ROOT))){
+            if(event!=EVENT_OBJECT_REORDER)revealedPage=hwnd;
+            queue_layer();
+        }
     }
 }
 /* Session notification lease: a second instance of this existing tiny guard
@@ -229,7 +243,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,PWSTR command,int show
         if(valid){failure=63;valid=ownerPid==explorerPid&&GetParent(views[i])==expectedParent;}
     }
     threadId=GetCurrentThreadId(); MSG message; PeekMessageW(&message,NULL,0,0,PM_NOREMOVE);
-    HWINEVENTHOOK hook=NULL,foregroundHook=NULL,orderHook=NULL,revealHook=NULL;
+    HWINEVENTHOOK hook=NULL,foregroundHook=NULL,orderHook=NULL,revealHook=NULL,restoreHook=NULL;
     if(valid) {failure=7;hook=SetWinEventHook(EVENT_OBJECT_DESTROY,EVENT_OBJECT_REORDER,NULL,changed,host,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);valid=hook!=NULL;}
     if(!validateOnly&&valid){
         failure=8;foregroundHook=SetWinEventHook(EVENT_SYSTEM_FOREGROUND,EVENT_SYSTEM_FOREGROUND,NULL,changed,0,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
@@ -239,7 +253,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,PWSTR command,int show
            No timer, foreground activation, or foreign-window restacking. */
         orderHook=SetWinEventHook(EVENT_OBJECT_SHOW,EVENT_OBJECT_REORDER,NULL,changed,0,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
         revealHook=SetWinEventHook(EVENT_OBJECT_UNCLOAKED,EVENT_OBJECT_UNCLOAKED,NULL,changed,0,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
-        valid=foregroundHook&&orderHook&&revealHook&&lower_surfaces();
+        restoreHook=SetWinEventHook(EVENT_SYSTEM_MINIMIZEEND,EVENT_SYSTEM_MINIMIZEEND,NULL,changed,0,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
+        valid=foregroundHook&&orderHook&&revealHook&&restoreHook&&lower_surfaces();
     }
     if(!validateOnly&&valid&&WaitForMultipleObjects(4,processes,FALSE,0)==WAIT_TIMEOUT) {
         ShowWindow(original,SW_HIDE);
@@ -258,6 +273,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,PWSTR command,int show
     if(foregroundHook)UnhookWinEvent(foregroundHook);
     if(orderHook)UnhookWinEvent(orderHook);
     if(revealHook)UnhookWinEvent(revealHook);
+    if(restoreHook)UnhookWinEvent(restoreHook);
     if(ready)CloseHandle(ready);
     for(int i=0;i<4;i++)if(processes[i])CloseHandle(processes[i]);
     trace_guard(L"exit",valid?0:failure,viewCount?views[0]:NULL,host);

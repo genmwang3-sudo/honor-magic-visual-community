@@ -1809,6 +1809,23 @@ LRESULT Window::Message(UINT m, WPARAM w, LPARAM l)
         return 0;
     case WM_POWERBROADCAST:
         desktopStamp.valid=false;panelStamp.valid=false;ReleaseSurfaces();Draw();return TRUE;
+    case WM_WINDOWPOSCHANGING: {
+        // A click activates this owned tool window and Windows would raise it
+        // over applications. The desktop stays beneath them; only Explorer's
+        // Show Desktop (foreground on Progman/WorkerW) may lift the owned group.
+        // An open folder keeps its own activation; the rename host is a separate window.
+        if(app.model.desktopRuntime&&folderId.empty()){
+            auto wp=reinterpret_cast<WINDOWPOS*>(l);
+            if(!(wp->flags&SWP_NOZORDER)&&wp->hwndInsertAfter!=HWND_BOTTOM){
+                // The foreground is briefly null while a closing menu hands
+                // activation back to a desktop surface; that must not lift it.
+                HWND foreground=GetForegroundWindow();wchar_t cls[80]{};
+                bool showDesktop=foreground&&GetClassNameW(foreground,cls,80)&&(!wcscmp(cls,L"Progman")||!wcscmp(cls,L"WorkerW"));
+                if(!showDesktop)wp->hwndInsertAfter=HWND_BOTTOM;
+            }
+        }
+        break;
+    }
     case WM_SETTINGCHANGE:
         labelBackground.Invalidate();Preview70Theme::Refresh();desktopStamp.valid=false;panelStamp.valid=false;InvalidateRect(hwnd,nullptr,FALSE);return 0;
     case WM_PAINT: {

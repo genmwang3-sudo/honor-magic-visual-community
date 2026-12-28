@@ -55,7 +55,7 @@ public sealed partial class CommunitySettingsWindow
         }
         Adjust("←",-4,0,0,1);Adjust("↑",0,-4,1,0);Adjust("归零",0,0,1,1,true);Adjust("↓",0,4,1,2);Adjust("→",4,0,2,1);
         Row(group,"微调位置",subtitle:"每次移动 4 px，自动限制在可用范围",control:fine);
-        Row(Group("统一应用"),"通知、音量、亮度与输入法提示",subtitle:"音量与亮度仍支持拖动滑块及鼠标滚轮调节");
+        Row(Group("统一应用"),"通知、音量与亮度提示",subtitle:"音量与亮度仍支持拖动滑块及鼠标滚轮调节");
         Link(Group("恢复"),"恢复所有通知位置",()=>SaveNotificationPosition(()=>{preferences.NotificationPlacement=new();notificationEditingMonitor=null;}));
     }
     private Button PositionButton(string label)=>new(){Content=label,MinWidth=110,MaxWidth=220,MinHeight=36,Padding=new(12,5,12,5),Margin=new(0,6,0,6),Background=surface,Foreground=ink};

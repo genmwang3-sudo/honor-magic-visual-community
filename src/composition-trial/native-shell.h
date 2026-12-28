@@ -19,6 +19,27 @@ inline bool NativeNotificationMuted(JsonObject const &snapshot,std::wstring cons
 inline bool NativeTrueFullscreen(RECT client,RECT monitor,bool maximizedWithFrame){
     return !maximizedWithFrame&&client.left<=monitor.left+2&&client.top<=monitor.top+2&&client.right>=monitor.right-2&&client.bottom>=monitor.bottom-2;
 }
+/* Shell's own notification gate: a D3D full-screen app or presentation mode.
+   QUNS_BUSY is also raised by any borderless window that covers a monitor,
+   this app's own desktop included, whatever has the foreground, so it counts
+   only while a foreign window that covers its monitor is in the foreground.
+   Geometry alone misses the moment a notification host or an HDR/display
+   change takes the foreground away from the game. */
+inline bool NativeQueryFullscreenActive(DWORD hostPid=0){
+    QUERY_USER_NOTIFICATION_STATE state=QUNS_ACCEPTS_NOTIFICATIONS;
+    if(FAILED(SHQueryUserNotificationState(&state)))return false;
+    if(state==QUNS_RUNNING_D3D_FULL_SCREEN||state==QUNS_PRESENTATION_MODE)return true;
+    if(state!=QUNS_BUSY)return false;
+    HWND fg=GetForegroundWindow();
+    if(!fg||!IsWindowVisible(fg)||IsIconic(fg))return false;
+    DWORD pid=0;GetWindowThreadProcessId(fg,&pid);wchar_t cls[80]{};GetClassNameW(fg,cls,80);
+    if(pid==GetCurrentProcessId()||(hostPid&&pid==hostPid)||!wcscmp(cls,L"Progman")||!wcscmp(cls,L"WorkerW")||!wcscmp(cls,L"Shell_TrayWnd")||!wcscmp(cls,L"Shell_SecondaryTrayWnd"))return false;
+    auto monitor=MonitorFromWindow(fg,MONITOR_DEFAULTTONEAREST);MONITORINFO info{sizeof(info)};
+    if(!GetMonitorInfoW(monitor,&info))return false;
+    RECT client{};if(!GetClientRect(fg,&client))return false;MapWindowPoints(fg,nullptr,reinterpret_cast<POINT*>(&client),2);
+    auto style=GetWindowLongPtrW(fg,GWL_STYLE);
+    return NativeTrueFullscreen(client,info.rcMonitor,IsZoomed(fg)&&((style&WS_CAPTION)==WS_CAPTION||(style&WS_THICKFRAME)!=0));
+}
 inline bool NativeToolbarWindowCoversWorkArea(RECT bounds,RECT work,bool maximized){
     if(bounds.right<=bounds.left||bounds.bottom<=bounds.top)return false;
     return maximized||(bounds.left<=work.left+2&&bounds.top<=work.top+2&&bounds.right>=work.right-2&&bounds.bottom>=work.bottom-2);
@@ -248,10 +269,19 @@ struct NativeBar : NativePopup
     float ItemWidth(JsonObject const &item);float DockGroupWidth(wchar_t const *section);
     std::vector<JsonObject> GroupItems(wchar_t const *section,JsonObject const &source=nullptr);
     bool primary=true,attentionReveal=false,gridSuppressed=false,gridWasEdge=false,fullscreenSuppressed=false;
+    /* True while this bar is hidden for a full-screen application. */
+    bool HeldFullscreen()const{return fullscreenSuppressed||(toolbarOccluded&&!occlusionLower);}
     bool ForegroundFullscreen()const{
-        HWND window=GetForegroundWindow();if(!window)return fullscreenSuppressed;
+        HWND window=GetForegroundWindow();DWORD hostPid=static_cast<DWORD>(Num(data,L"hostPid"));
+        /* A lost foreground, an invisible or iconic window, or a Windows
+           notification host is a transient hand-off while a D3D full-screen app
+           runs. Keep this bar hidden instead of re-showing it over the game. */
+        if(!window)return fullscreenSuppressed||(HeldFullscreen()&&NativeQueryFullscreenActive(hostPid));
         DWORD pid=0;GetWindowThreadProcessId(window,&pid);wchar_t name[80]{};GetClassNameW(window,name,80);
-        if(!pid||pid==GetCurrentProcessId()||pid==static_cast<DWORD>(Num(data,L"hostPid"))||!IsWindowVisible(window)||IsIconic(window)||!wcscmp(name,L"Progman")||!wcscmp(name,L"WorkerW")||!wcscmp(name,L"Shell_TrayWnd")||!wcscmp(name,L"Shell_SecondaryTrayWnd"))return false;
+        if(!IsWindowVisible(window)||IsIconic(window))return HeldFullscreen()&&NativeQueryFullscreenActive(hostPid);
+        // A notification host that measures full screen still counts as one below.
+        if((!wcscmp(name,L"Windows.UI.Core.CoreWindow")||!wcscmp(name,L"ShellExperienceHost"))&&HeldFullscreen()&&NativeQueryFullscreenActive(hostPid))return true;
+        if(!pid||pid==GetCurrentProcessId()||pid==static_cast<DWORD>(Num(data,L"hostPid"))||!wcscmp(name,L"Progman")||!wcscmp(name,L"WorkerW")||!wcscmp(name,L"Shell_TrayWnd")||!wcscmp(name,L"Shell_SecondaryTrayWnd"))return false;
         auto monitor=MonitorFromRect(&full,MONITOR_DEFAULTTONEAREST);MONITORINFO info{sizeof(info)};
         if(!GetMonitorInfoW(monitor,&info))return false;
         RECT client{};if(!GetClientRect(window,&client))return false;MapWindowPoints(window,nullptr,reinterpret_cast<POINT*>(&client),2);
@@ -335,7 +365,7 @@ struct NativeShell
     std::unique_ptr<NativePopup> toast;
     double lastVolume = -1;
     bool hintsInitialized = false, lastPaused = false;
-    std::wstring lastPlayer, lastNotification, lastInputNotice;
+    std::wstring lastPlayer, lastNotification;
     magic::feedback::BrightnessFeedbackCursor brightnessFeedback;
     std::map<std::wstring, std::wstring> lastWorkspaces;
     std::map<std::wstring, double> brightness;
@@ -535,7 +565,6 @@ struct NativeShell
         auto notification = notificationValue && notificationValue.ValueType() == JsonValueType::Object
                                 ? notificationValue.GetObject()
                                 : JsonObject{};
-        auto inputNotice = ShellObject(data,L"inputNotice");
         if (hintsInitialized && Bool(flyouts, L"enabled", true))
         {
             if (Bool(flyouts, L"showMediaPlayerChange", true) && !Str(player, L"key").empty() &&
@@ -546,12 +575,9 @@ struct NativeShell
                 Toast(data,Str(notification,L"title"),-1,Str(notification,L"detail"),L"@magic/notifications",L"",Str(notification,L"key"),Str(notification,L"appId"));
             if (lastPaused != Bool(data, L"shortcutsPaused"))
                 Info(data, L"快捷键", Bool(data, L"shortcutsPaused") ? L"已暂停" : L"已恢复", L"");
-            if (!Str(inputNotice,L"key").empty() && lastInputNotice != Str(inputNotice,L"key"))
-                Info(data, Str(inputNotice,L"title"), Str(inputNotice,L"detail"), L"@magic/keyboard-selector");
         }
         lastPlayer = Str(player, L"key");
         lastNotification = Str(notification, L"key");
-        lastInputNotice = Str(inputNotice,L"key");
         lastPaused = Bool(data, L"shortcutsPaused");
         auto brightnessNotice=ShellObject(ShellObject(data,L"brightness"),L"feedback");
         bool brightnessAllowed=hintsInitialized&&Bool(flyouts,L"enabled",true)&&Bool(flyouts,L"showBrightnessChange",true);
@@ -575,6 +601,12 @@ struct NativeShell
         hintsInitialized = true;
     }
     std::wstring notificationSessionStatus;
+    /* Any bar hidden for a full-screen app, a bar whose monitor is covered by
+       one, or the Shell's own full-screen gate. */
+    bool FullscreenAnywhere()const{
+        if(NativeQueryFullscreenActive(static_cast<DWORD>(Num(authoritative,L"hostPid"))))return true;
+        return std::any_of(bars.begin(),bars.end(),[](auto const &entry){auto *bar=entry.second.get();return bar->HeldFullscreen()||bar->ForegroundFullscreen();});
+    }
     void Info(JsonObject const &snapshot, std::wstring const &title, std::wstring const &detail,
               std::wstring const &widget)
     {
@@ -582,6 +614,8 @@ struct NativeShell
     }
     void Toast(JsonObject const &snapshot,std::wstring const &label,double value,std::wstring text=L"",std::wstring widget=L"",std::wstring displayId=L"",std::wstring notificationId=L"",std::wstring appId=L"")
     {
+        // A topmost hint steals the foreground from a full-screen game.
+        if(FullscreenAnywhere()){if(toast&&toast->visible)toast->Hide(false);return;}
         if(NativeNotificationMuted(snapshot,widget,value))return;
         if(bars.empty())return;NativeBar *bar=nullptr;auto focused=Str(ShellObject(snapshot,L"focused"),L"monitor");
         for(auto const &[id,candidate]:bars)if(!candidate->dock&&(!bar||candidate->monitor==focused))bar=candidate.get();
@@ -816,9 +850,13 @@ inline void NativeBar::Update(JsonObject const &snapshot, JsonObject const &scre
         auto t=Preview70Theme{dark};auto bg=t.Raised(),fg=t.Ink();SendMessageW(tooltip,TTM_SETTIPBKCOLOR,RGB(static_cast<int>(bg.r*255),static_cast<int>(bg.g*255),static_cast<int>(bg.b*255)),0);SendMessageW(tooltip,TTM_SETTIPTEXTCOLOR,RGB(static_cast<int>(fg.r*255),static_cast<int>(fg.g*255),static_cast<int>(fg.b*255)),0);
         SendMessageW(tooltip,TTM_SETMAXTIPWIDTH,0,300);
     }
+    // Decide before any AppBar request: a reservation change relayouts the
+    // work area and pulls a DXGI full-screen game back to the desktop.
+    bool fullscreen=ForegroundFullscreen();
     bool reserve=!dock&&!Bool(snapshot,L"preview")&&Str(settings,L"hideMode")==L"Never";
     if(reserved&&!reserve){APPBARDATA bar{sizeof(bar)};bar.hWnd=hwnd;SHAppBarMessage(ABM_REMOVE,&bar);reserved=false;}
-    if(reserve){
+    // A pending reservation stays dirty and syncs once the full-screen app exits.
+    if(reserve&&!fullscreen){
         APPBARDATA bar{sizeof(bar)};bar.hWnd=hwnd;bar.uCallbackMessage=WM_APP+21;bar.uEdge=bottomBar?ABE_BOTTOM:ABE_TOP;
         bool added=!reserved;if(added)reserved=SHAppBarMessage(ABM_NEW,&bar)!=0;
         if(reserved&&(requestChanged||added||reservationDirty)){
@@ -832,8 +870,8 @@ inline void NativeBar::Update(JsonObject const &snapshot, JsonObject const &scre
             if(added||memcmp(&reservedBar,&bar.rc,sizeof(bar.rc))!=0)SHAppBarMessage(ABM_SETPOS,&bar);
             reservedBar=bar.rc;positioningBar=false;
         }
-        if(reserved){full={reservedBar.left+margin,reservedBar.top+margin,reservedBar.right-margin,reservedBar.top+margin+static_cast<LONG>(h*scale)};}
     }
+    if(reserved){full={reservedBar.left+margin,reservedBar.top+margin,reservedBar.right-margin,reservedBar.top+margin+static_cast<LONG>(h*scale)};}
     bool moved=memcmp(&previous,&full,sizeof(full))!=0;
     if(occlusionAnimating&&(moved||!NativeFeedbackMotion(app.model)))FinishToolbarOcclusion();
     if(hidingToolbar&&(moved||!NativeMotion(app.model)||(dockDissolve.Active()&&!Bool(app.model.preferences,L"dockDissolve"))))FinishToolbarHide();
@@ -845,7 +883,6 @@ inline void NativeBar::Update(JsonObject const &snapshot, JsonObject const &scre
     bool wasCovered=toolbarCoveredByApplication,wasOccluded=toolbarOccluded;
     if(!dock)toolbarCoveredByApplication=Bool(app.model.preferences,L"transparentToolbar")&&ToolbarCoveredByApplication();
     bool desktopReveal=!dock&&surface&&wasCovered&&!toolbarCoveredByApplication&&Bool(app.model.preferences,L"transparentToolbar");
-    bool fullscreen=ForegroundFullscreen();
     // Read geometry at the event, rather than trusting a cached focus payload.
     // A valid created bar is ready even while a fullscreen entrance overlay
     // temporarily hides it. The overlay itself waits for this handshake.
@@ -871,6 +908,7 @@ inline void NativeBar::Update(JsonObject const &snapshot, JsonObject const &scre
     bool moving=NativeMoveYieldsBar(dragOnMonitor,!shell.windowHooks.empty(),intersects,activeMove);
     if (fullscreen || (!dock&&moving))
     {
+        if(fullscreen&&shell.toast&&shell.toast->visible)shell.toast->Hide(false);
         if(dock){SuppressFullscreen();return;}
         KillTimer(hwnd,91);KillTimer(hwnd,92);KillTimer(hwnd,93);hidePending=false;showPending=false;
         HideBarTooltip();
@@ -1428,9 +1466,10 @@ inline void NativeBar::ScheduleHide()
         overlap = overlap || (Num(rect, L"left") < full.right && Num(rect, L"right") > full.left &&
                               Num(rect, L"top") < full.bottom && Num(rect, L"bottom") > full.top);
     }
-    if(dock&&application&&Str(settings,L"hideMode")!=L"Always"){
-        bool known=false;auto apps=data.GetNamedArray(L"appWindows",JsonArray{});for(auto const &v:apps)known|=Num(v.GetObject(),L"hwnd")==Num(focused,L"hwnd");
-        if(known)for(auto const &v:apps){auto w=v.GetObject();if(Str(w,L"monitor")!=monitor||Bool(w,L"isIconic"))continue;auto rect=ShellObject(w,L"rect");overlap|=Num(rect,L"left")<full.right&&Num(rect,L"right")>full.left&&Num(rect,L"top")<full.bottom&&Num(rect,L"bottom")>full.top;}
+    // Each monitor judges only its own windows: the focus is global, so focusing the other
+    // monitor's desktop must not reveal a Dock that is still covered here.
+    if(dock&&Str(settings,L"hideMode")!=L"Always"){
+        for(auto const &v:data.GetNamedArray(L"appWindows",JsonArray{})){auto w=v.GetObject();if(Str(w,L"monitor")!=monitor||Bool(w,L"isIconic"))continue;auto rect=ShellObject(w,L"rect");overlap|=Num(rect,L"left")<full.right&&Num(rect,L"right")>full.left&&Num(rect,L"top")<full.bottom&&Num(rect,L"bottom")>full.top;}
     }
     POINT cursor{};
     GetCursorPos(&cursor);
