@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>MagicAiPlugin</AssemblyName>
+    <RootNamespace>MagicAiPlugin</RootNamespace>
+    <StartupObject>MagicAiPlugin.Program</StartupObject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\integrations\toolbar-extension-v1\Contracts.cs" Link="ToolbarExtension\Contracts.cs" />
+    <Compile Include="..\..\integrations\toolbar-extension-v1\ProviderServer.cs" Link="ToolbarExtension\ProviderServer.cs" />
+  </ItemGroup>
+</Project>
