@@ -38,7 +38,7 @@ internal sealed partial class CompositionCardData : IDisposable
     public void Demand(IEnumerable<string> types)
     {
         var requested=types.ToHashSet(StringComparer.Ordinal);
-        lock(gate){status=requested.Contains("system.status");storage=requested.Contains("system.storage");
+        lock(gate){status=requested.Contains("system.status");storage=requested.Contains("system.storage")||requested.Contains("system.memory-clean");
             if(!status&&!storage){running?.Cancel();return;}
             if(running is null&&!disposed)Start();}
     }
