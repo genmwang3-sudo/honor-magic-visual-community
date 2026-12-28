@@ -18,6 +18,8 @@ public sealed class AppController
     public string Status { get; private set; } = "正在读取桌面…";
     internal ShortcutPreferences KeyboardPreferences {get;set;}=new();
     internal Func<ShortcutPreferences,Task>? ApplyKeyboardPreferences {get;set;}
+    // Restarts the pure-natural timers from data/pure-natural.json off the UI thread; set by Program.
+    internal Action? ReloadMemorySchedule {get;set;}
     public event Action? Changed;
     public Action<LayoutState>? PrepareDesktopChange { get; set; }
     private bool desktopLoaded;

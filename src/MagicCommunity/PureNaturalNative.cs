@@ -28,7 +28,11 @@ internal static class PureNaturalNative
     internal const int MemoryEmptyWorkingSets = 2;
     internal const int StatusPrivilegeNotHeld = unchecked((int)0xC0000061);
     private const uint TokenQuery = 0x0008, TokenAdjustPrivileges = 0x0020, SePrivilegeEnabled = 0x00000002;
-    private const uint ProcessSuspendResume = 0x0800;
+    private const uint ProcessSuspendResume = 0x0800, ProcessSetQuota = 0x0100, ProcessQueryLimitedInformation = 0x1000;
+    private const int QunsBusy = 2, QunsRunningD3dFullScreen = 3, QunsPresentationMode = 4;
+    private const int GwlStyle = -16;
+    private const long WsCaption = 0x00C00000, WsThickFrame = 0x00040000;
+    private const uint MonitorDefaultToNearest = 2;
 
     internal static MemorySample ReadMemory()
     {
@@ -121,6 +125,85 @@ internal static class PureNaturalNative
         return result;
     }
 
+    // Gentle working-set trim of a process this app owns or shares a session with: the pages
+    // move to the standby list and re-fault on demand. No suspend and no quota.
+    internal static bool TrimProcess(int pid)
+    {
+        IntPtr handle = OpenProcess(ProcessSetQuota | ProcessQueryLimitedInformation, false, pid);
+        if (handle == IntPtr.Zero) return false;
+        try { return EmptyWorkingSet(handle) || SetProcessWorkingSetSize(handle, (nint)(-1), (nint)(-1)); }
+        finally { CloseHandle(handle); }
+    }
+
+    // The shell answers QUNS_BUSY for any borderless window that covers a monitor, including
+    // this app's own desktop windows, so that state alone cannot tell a game from the desktop
+    // takeover. Exclusive D3D and presentation mode are unambiguous; a busy shell is a game only
+    // while a foreign full-screen window has the foreground.
+    internal static bool IsFullscreenBusy()
+    {
+        if (SHQueryUserNotificationState(out int state) != 0) return false;
+        if (state is QunsRunningD3dFullScreen or QunsPresentationMode) return true;
+        return state == QunsBusy && ForegroundIsForeignFullscreen();
+    }
+
+    private static bool ForegroundIsForeignFullscreen()
+    {
+        IntPtr window = GetForegroundWindow();
+        // A hidden or minimized foreground window is a hand-off, not a game covering the monitor.
+        if (window == IntPtr.Zero || !IsWindowVisible(window) || IsIconic(window)) return false;
+        GetWindowThreadProcessId(window, out uint pid);
+        if (pid == 0 || OwnedByProcessGroup((int)pid)) return false;
+        var name = new System.Text.StringBuilder(64);
+        GetClassNameW(window, name, name.Capacity);
+        // The native desktop and its wallpaper host cover the monitor but are no game.
+        if (name.ToString() is "Progman" or "WorkerW") return false;
+        long style = GetWindowLongPtr(window, GwlStyle).ToInt64();
+        var monitor = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        if (!GetMonitorInfoW(MonitorFromWindow(window, MonitorDefaultToNearest), ref monitor)) return false;
+        // The client area, not the window rect: a titled window can be sized past the monitor.
+        if (!GetClientRect(window, out NativeRect client)) return false;
+        MapWindowPoints(window, IntPtr.Zero, ref client, 2);
+        return CoversMonitor(client, monitor.Monitor, IsZoomed(window) && ((style & WsCaption) == WsCaption || (style & WsThickFrame) != 0));
+    }
+
+    // ±2 px, the rule of NativeTrueFullscreen in src/composition-trial/native-shell.h.
+    internal static bool CoversMonitor(NativeRect client, NativeRect monitor, bool maximizedWithFrame) =>
+        !maximizedWithFrame && client.Left <= monitor.Left + 2 && client.Top <= monitor.Top + 2 &&
+        client.Right >= monitor.Right - 2 && client.Bottom >= monitor.Bottom - 2;
+
+    private static bool OwnedByProcessGroup(int pid)
+    {
+        if (pid == Environment.ProcessId) return true;
+        foreach (int child in Children(Environment.ProcessId))
+            if (child == pid) return true;
+        return false;
+    }
+
+    internal static int ForegroundProcessId()
+    {
+        IntPtr window = GetForegroundWindow();
+        if (window == IntPtr.Zero) return 0;
+        GetWindowThreadProcessId(window, out uint pid);
+        return (int)pid;
+    }
+
+    // Same-session explorer.exe only; another user's or a service session's shell is never touched.
+    internal static IReadOnlyList<int> CurrentSessionExplorers()
+    {
+        var result = new List<int>();
+        using var current = Process.GetCurrentProcess();
+        int session = current.SessionId;
+        foreach (var process in Process.GetProcessesByName("explorer"))
+        {
+            using (process)
+            {
+                try { if (process.SessionId == session) result.Add(process.Id); }
+                catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { /* Exited or unreadable meanwhile. */ }
+            }
+        }
+        return result;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct MemoryStatusEx
     {
@@ -129,15 +212,21 @@ internal static class PureNaturalNative
     }
     [StructLayout(LayoutKind.Sequential)] private struct Luid { public uint LowPart; public int HighPart; }
     [StructLayout(LayoutKind.Sequential)] private struct TokenPrivileges { public uint Count; public Luid Luid; public uint Attributes; }
+    // Field widths and order follow PROCESSENTRY32W in tlhelp32.h: the heap id is pointer
+    // sized, so a 4-byte pid field read one slot early is the child's thread count, not its parent.
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct ProcessEntry32
     {
-        public uint Size, Usage, ProcessId, DefaultHeapId;
-        public nuint ModuleId;
-        public uint Threads, ParentProcessId;
-        public int PriorityClass, Flags;
+        public uint Size, Usage, ProcessId;
+        public nuint DefaultHeapId;
+        public uint ModuleId, Threads, ParentProcessId;
+        public int PriorityClass;
+        public uint Flags;
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string ExeFile;
     }
+    [StructLayout(LayoutKind.Sequential)] internal struct NativeRect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct MonitorInfo { public int Size; public NativeRect Monitor, Work; public uint Flags; }
 
     private const uint Th32csSnapProcess = 0x00000002;
 
@@ -158,4 +247,20 @@ internal static class PureNaturalNative
     private static extern bool Process32FirstW(IntPtr snapshot, ref ProcessEntry32 entry);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool Process32NextW(IntPtr snapshot, ref ProcessEntry32 entry);
+    [DllImport("kernel32.dll", EntryPoint = "K32EmptyWorkingSet", SetLastError = true)]
+    private static extern bool EmptyWorkingSet(IntPtr process);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessWorkingSetSize(IntPtr process, nint minimum, nint maximum);
+    [DllImport("shell32.dll")] private static extern int SHQueryUserNotificationState(out int state);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr window, out NativeRect rect);
+    [DllImport("user32.dll")] private static extern int MapWindowPoints(IntPtr from, IntPtr to, ref NativeRect points, uint count);
+    [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr window);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr(IntPtr window, int index);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(IntPtr window, System.Text.StringBuilder name, int max);
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetMonitorInfoW(IntPtr monitor, ref MonitorInfo info);
 }

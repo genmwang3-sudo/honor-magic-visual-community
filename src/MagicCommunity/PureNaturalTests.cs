@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 namespace MagicCommunity;
 
@@ -91,6 +92,90 @@ internal static class PureNaturalTests
                 PureNaturalEngine.InteractionThresholdBytes < PureNaturalEngine.PeriodicThresholdBytes,
                 "threshold ordering changed");
         });
+        string companionProbe = "";
+        Check("fullscreen-defers-trim-like-battery-saver", () =>
+        {
+            int fullScreenTrims = 0;
+            var events = new List<string>();
+            using var gaming = PureNaturalEngine.ForTest(true, () => workingSet, () => now, () => false,
+                () => { }, () => { fullScreenTrims++; return true; }, (name, _) => events.Add(name), fullscreen: () => true);
+            var result = gaming.TrimIfNeeded(PureNaturalEngine.StartupThresholdBytes, "periodic");
+            Expect(!result.Trimmed && result.Reason == "fullscreen", "full-screen trim accepted: " + result.Reason);
+            Expect(fullScreenTrims == 0 && events.SequenceEqual(["pure_natural_skip"]), "full-screen trim touched the strategy");
+            // Battery saver keeps precedence, the same order the scheduler skips in.
+            Expect(PureNaturalEngine.Evaluate(200, long.MaxValue, 0, true, true, true).Reason == "battery-saver", "reason precedence changed");
+        });
+        Check("companions-follow-only-a-successful-own-trim", () =>
+        {
+            int trims = 0, companionCalls = 0;
+            bool ok = false, busy = false;
+            var events = new List<string>();
+            using var engine = PureNaturalEngine.ForTest(true, () => workingSet, () => long.MaxValue, () => false, () => { },
+                () => { trims++; return ok; }, (name, value) => events.Add(name + ":" + System.Text.Json.JsonSerializer.Serialize(value)),
+                fullscreen: () => busy, trimCompanions: () => { companionCalls++; return new CompanionTrim(2, 1); });
+            busy = true;
+            engine.TrimIfNeeded(0, "periodic");
+            busy = false;
+            engine.TrimIfNeeded(0, "startup");
+            Expect(trims == 1 && companionCalls == 0, "companions trimmed without a successful own trim: " + companionCalls);
+            // AppController.Log keeps the anonymous members' names, so the receipt is PascalCase here.
+            Expect(events[1].Contains("\"Reason\":\"api-failed\"") && events[1].Contains("\"childrenTrimmed\":0"), "failed trim log differs: " + events[1]);
+            ok = true;
+            engine.TrimIfNeeded(0, "interaction");
+            Expect(companionCalls == 1 && events[2].Contains("\"Reason\":\"trimmed\"") && events[2].Contains("\"childrenTrimmed\":2") &&
+                events[2].Contains("\"explorerTrimmed\":1"), "companion counts not logged: " + events[2]);
+            var interval = engine.TrimIfNeeded(0, "periodic");
+            Expect(interval.Reason == "interval" && companionCalls == 1, "interval skip still trimmed companions");
+            using var fragile = PureNaturalEngine.ForTest(true, () => workingSet, () => long.MaxValue, () => false, () => { },
+                () => true, (name, value) => events.Add(name + ":" + System.Text.Json.JsonSerializer.Serialize(value)),
+                trimCompanions: () => throw new IOException("companions unavailable"));
+            var result = fragile.TrimIfNeeded(0, "startup");
+            Expect(result.Succeeded && events.Count(e => e.StartsWith("pure_natural_companions_failed:")) == 1, "companion failure escaped or was not logged: " + string.Join(" | ", events));
+        });
+        Check("win32-companion-primitives-are-safe-here", () =>
+        {
+            // Only this test process is trimmed; explorer is read, never touched.
+            Expect(PureNaturalNative.TrimProcess(Environment.ProcessId), "EmptyWorkingSet on the test process failed");
+            Expect(PureNaturalNative.ForegroundProcessId() >= 0, "foreground pid is negative");
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var explorers = PureNaturalNative.CurrentSessionExplorers();
+            watch.Stop();
+            int session = System.Diagnostics.Process.GetCurrentProcess().SessionId;
+            foreach (int pid in explorers)
+            {
+                using var process = System.Diagnostics.Process.GetProcessById(pid);
+                Expect(process.ProcessName == "explorer" && process.SessionId == session, "foreign process returned: " + pid);
+            }
+            companionProbe = $"{explorers.Count} explorer(s) in {watch.ElapsedMilliseconds} ms, fullscreen busy={PureNaturalNative.IsFullscreenBusy()}";
+        });
+        Check("fullscreen-gate-follows-the-native-rule", () =>
+        {
+            // CoversMonitor is the ±2 px rule of NativeTrueFullscreen in the renderer, applied to the client
+            // area: a titled window sized past the monitor is short by its title bar and is no game.
+            var monitor = new PureNaturalNative.NativeRect { Left = 0, Top = 0, Right = 2560, Bottom = 1600 };
+            PureNaturalNative.NativeRect Area(int left, int top, int right, int bottom) => new() { Left = left, Top = top, Right = right, Bottom = bottom };
+            Expect(PureNaturalNative.CoversMonitor(Area(0, 0, 2560, 1600), monitor, false), "borderless window on the monitor rejected");
+            Expect(PureNaturalNative.CoversMonitor(Area(2, 2, 2558, 1598), monitor, false), "2 px inset rejected");
+            Expect(!PureNaturalNative.CoversMonitor(Area(3, 0, 2560, 1600), monitor, false), "3 px inset accepted");
+            Expect(!PureNaturalNative.CoversMonitor(Area(0, 31, 2560, 1600), monitor, false), "client area short by a title bar accepted");
+            Expect(!PureNaturalNative.CoversMonitor(Area(100, 100, 2660, 1700), monitor, false), "window offset from the monitor accepted");
+            Expect(!PureNaturalNative.CoversMonitor(Area(0, 0, 2560, 1600), monitor, true), "maximized window with a frame accepted");
+            var secondary = Area(2560, 0, 5120, 1600);
+            Expect(PureNaturalNative.CoversMonitor(secondary, secondary, false), "full-screen window on the secondary monitor rejected");
+        });
+        Check("child-snapshot-lists-a-real-direct-child", () =>
+        {
+            // The old field layout read the thread count as the parent pid, so every owned-child
+            // feature silently saw nothing. One short-lived own child proves the real snapshot.
+            var start = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c ping -n 4 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false };
+            using var child = System.Diagnostics.Process.Start(start)!;
+            try
+            {
+                var children = PureNaturalNative.Children(Environment.ProcessId);
+                Expect(children.Contains(child.Id), "direct child not listed: [" + string.Join(",", children) + "]");
+            }
+            finally { if (!child.HasExited) child.Kill(entireProcessTree: true); }
+        });
         return new
         {
             version = AppController.Version,
@@ -98,7 +183,8 @@ internal static class PureNaturalTests
             allPass = true,
             checks,
             testDirectory = folder,
-            scope = "Owned policy and Win32 working-set API checks; no system memory-list command or third-party process action"
+            companionProbe,
+            scope = "Owned policy and Win32 working-set API checks; no system memory-list command, no suspend, and no third-party process action beyond reading process names. One short-lived own child (cmd/ping) is started and ended for the snapshot check"
         };
     }
 }

@@ -71,7 +71,7 @@ public static class Program
                         var window=new CommunitySettingsWindow(fixtureController,dark);window.ExportPage("外观",Path.Combine(output,$"settings-names-{(changed?"custom":"default")}-{(dark?"dark":"light")}.png"),1080);window.Close();
                     }return 0;
                 }
-                foreach(bool dark in new[]{false,true}){var window=new CommunitySettingsWindow(fixtureController,dark);foreach(string page in new[]{"桌面","省电","账号","关于"})window.ExportPage(page,Path.Combine(output,"settings-"+page+(dark?"-dark":"-light")+".png"));window.Close();}
+                foreach(bool dark in new[]{false,true}){var window=new CommunitySettingsWindow(fixtureController,dark);foreach(string page in new[]{"桌面","省电","账号","关于"})window.ExportPage(page,Path.Combine(output,"settings-"+page+(dark?"-dark":"-light")+".png"),page=="省电"?930:580);window.Close();}
                 foreach(bool dark in new[]{false,true}){var info=new NativeWeatherInfoWindow("城市：威海 · 山东\n经纬度：37.50914,122.11356\n时区：Asia/Shanghai\n更新于：示例数据\n\n天气 Open-Meteo · 城市 GeoNames\n城市为手动搜索选定，不读取系统定位",dark);info.Export(Path.Combine(output,"weather-info-"+(dark?"dark":"light")+".png"));info.Close();}
                 foreach(bool dark in new[]{false,true})foreach(bool populated in new[]{false,true})foreach(int dpi in new[]{96,192}){var cityWindow=new NativeWeatherCityWindow(dark);cityWindow.Export(Path.Combine(output,$"weather-city-{(populated?"results":"empty")}-{(dark?"dark":"light")}-{dpi}.png"),populated,dpi);cityWindow.Close();}return 0;
             }
@@ -153,7 +153,8 @@ public static class Program
                 app.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/MagicCommunity;component/ScrollbarStyles.xaml",UriKind.Relative)});
                 using var cancellation=new CancellationTokenSource();
                 using var pureNatural=PureNaturalEngine.Start(controller);
-                using var pureNaturalSchedule=PureNaturalScheduler.Start(PureNaturalConfig.Load(root),(name,value)=>controller.Log(name,value));
+                using var pureNaturalSchedule=new PureNaturalSchedule(root,(name,value)=>controller.Log(name,value));
+                controller.ReloadMemorySchedule=()=>pureNaturalSchedule.Reload();
                 MainWindow? main=null;
                 MainWindow Main()
                 {
@@ -186,6 +187,7 @@ public static class Program
                     },compositionRenderer:nativeRendering,showAbout:()=>OpenSettings("关于"));
                     if(nativeRendering)composition=CompositionDesktopRuntime.Start(controller,bridge,args.Contains("--logon"));
                     pureNatural.RequestInteractionTrim();
+                    pureNaturalSchedule.RequestDesktopTakeoverClean();
                     main?.Hide();
                 }
 
