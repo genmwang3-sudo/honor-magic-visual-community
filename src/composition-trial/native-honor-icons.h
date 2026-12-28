@@ -27,7 +27,11 @@ inline HonorAppAsset const *HonorApplicationPath(std::wstring const &path){
     auto ext=actual.substr(dot);std::transform(ext.begin(),ext.end(),ext.begin(),::towlower);
     if(ext!=L".exe")return nullptr;
     static auto aliases=[](){std::map<std::wstring,HonorAppAsset const*> result;for(auto const &asset:HonorAppAssets)result.emplace(HonorStem(asset.alias),&asset);return result;}();
-    auto found=aliases.find(HonorStem(actual));return found==aliases.end()?nullptr:found->second;
+    auto stem=HonorStem(actual);
+    // Only Google Chrome's own folder owns the chrome alias. A third-party
+    // Chromium browser's chrome.exe keeps its real icon instead.
+    if(stem==L"chrome"&&actual.find_first_of(L"\\/")!=actual.npos){std::replace(actual.begin(),actual.end(),L'/',L'\\');if(actual.find(L"\\google\\chrome")==actual.npos)return nullptr;}
+    auto found=aliases.find(stem);return found==aliases.end()?nullptr:found->second;
 }
 inline HonorAppAsset const *HonorApplication(JsonObject const &item){
     if(Str(item,L"type")!=L"AppOrFile"||HonorCustomIcon(item))return nullptr;

@@ -71,6 +71,7 @@ internal static class NativeSystemPresentation
     private static JsonElement Provider(IReadOnlyDictionary<string, JsonElement> providers, string topic) => providers.TryGetValue(topic, out var value) ? value : default;
     private static string Percent(double n) => n.ToString("0", CultureInfo.InvariantCulture) + "%";
     private static string PathKey(string path) => path.Replace('/', '\\').TrimEnd('\\').ToUpperInvariant();
+    private static bool IsHostedFrame(string path) => string.Equals(Path.GetFileName(path.Replace('/', '\\')), "ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase);
 
     internal static JsonObject Project(JsonElement snapshot, JsonElement configuration, IReadOnlyDictionary<string, JsonElement>? providers = null, bool interactive = false, int hostPid = 0)
     {
@@ -173,7 +174,17 @@ internal static class NativeSystemPresentation
                     if (kind == "application")
                     {
                         string target = Text(item, "target"),executable=resolved.GetValueOrDefault(id,Text(Object(item,"launch"),"executable",target));
-                        var matching=windows.Where(w=>executable.Length!=0&&(PathKey(Text(w,"executable"))==PathKey(executable)||Text(item,"aumid").Length>0&&Text(item,"aumid")==Text(w,"aumid"))).ToArray();
+                        // Chromium browsers installed side by side can share one
+                        // AppUserModelId or the file name chrome.exe. Only a hosted
+                        // UWP frame or a window without a readable path falls back
+                        // to the AppUserModelId; two real paths must be the same one.
+                        bool Belongs(JsonElement w)
+                        {
+                            string windowExecutable=Text(w,"executable"),windowId=Text(w,"aumid"),itemId=Text(item,"aumid");
+                            bool samePathOnly=windowExecutable.Length!=0&&!IsHostedFrame(windowExecutable)&&!IsHostedFrame(executable);
+                            return executable.Length!=0&&(PathKey(windowExecutable)==PathKey(executable)||!samePathOnly&&itemId.Length>0&&itemId==windowId);
+                        }
+                        var matching=windows.Where(w=>Belongs(w)).ToArray();
                         if(!Flag(item,"pinned")&&(matching.Length==0||pinnedTargets.Contains(PathKey(executable))))continue;
                         foreach(var window in matching)configuredWindows.Add(Text(window,"id"));if(executable.Length!=0)configuredPaths.Add(PathKey(executable));
                         row["icon"] = "native:application"; row["type"] = "AppOrFile"; row["path"] = target; row["iconExecutable"] = executable; row["umid"] = Text(item, "aumid"); row["label"] = Text(item, "displayName");
@@ -216,7 +227,8 @@ internal static class NativeSystemPresentation
             result[surfaceName] = groups;
         }
         // Keep independent temporal entries when no executable is readable; do not group all protected windows into one empty-path item.
-        foreach (var group in windows.Where(w => !configuredWindows.Contains(Text(w,"id"))).GroupBy(w => Text(w,"aumid").Length>0 ? "aumid:"+Text(w,"aumid").ToLowerInvariant() : Text(w, "executable").Length == 0 ? Text(w, "id") : PathKey(Text(w, "executable"))))
+        // A readable Win32 path is the identity, so same-aumid Chromium builds stay apart; hosted UWP frames still group by AppUserModelId.
+        foreach (var group in windows.Where(w => !configuredWindows.Contains(Text(w,"id"))).GroupBy(w => { string executable=Text(w,"executable"),aumid=Text(w,"aumid");return executable.Length!=0&&!IsHostedFrame(executable)?PathKey(executable):aumid.Length>0?"aumid:"+aumid.ToLowerInvariant():Text(w,"id"); }))
         {
             var first = group.First(); string path = Text(first, "executable"), id = "native-running:" + Text(first, "id");
             result["dock"]!["center"]!.AsArray().Add(new JsonObject { ["id"] = id, ["key"] = id, ["type"] = "AppOrFile", ["icon"] = "native:application", ["path"] = path, ["iconExecutable"] = path, ["umid"] = Text(first,"aumid"), ["label"] = Text(first, "title"), ["pinned"] = false, ["enabled"] = interactive, ["actionAvailable"] = interactive, ["windows"] = WindowLinks(group, id) });

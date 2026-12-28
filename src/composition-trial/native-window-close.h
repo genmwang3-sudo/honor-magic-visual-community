@@ -27,33 +27,48 @@ inline bool Alive(Frame const &f){DWORD pid=0;GetWindowThreadProcessId(f.source,
 inline bool CaptionArea(RECT const &r,POINT point,float dpi){
     return PtInRect(&r,point)&&point.x>=r.right-static_cast<LONG>(100*dpi)&&point.y<=r.top+static_cast<LONG>(64*dpi);
 }
+inline std::wstring LowerIdentity(std::wstring value){for(auto &c:value)if(c>=L'A'&&c<=L'Z')c=static_cast<wchar_t>(c+(L'a'-L'A'));return value;}
 inline bool CloseIdentity(std::wstring const &id,std::wstring const &name){
-    return id==L"Close"||id==L"CloseButton"||id==L"CloseWindow"||id==L"WindowCloseButton"||id==L"PART_CloseButton"||
-        name==L"Close"||name==L"关闭"||name==L"關閉"||name==L"关闭窗口";
+    // Electron/VS Code title bars append the key hint ("Close Window (Alt+F4)")
+    // or spell the control out. Tab or editor close buttons never match: only
+    // these exact names and the key-hint forms are accepted.
+    std::wstring key=LowerIdentity(id),caption=LowerIdentity(name);
+    for(auto v:{L"close",L"closebutton",L"closewindow",L"windowclosebutton",L"part_closebutton"})if(key==v)return true;
+    for(auto v:{L"close",L"close window",L"关闭",L"關閉",L"关闭窗口",L"關閉視窗"})if(caption==v)return true;
+    return caption.ends_with(L')')&&(caption.starts_with(L"close (")||caption.starts_with(L"close window (")||caption.starts_with(L"关闭 (")||caption.starts_with(L"关闭窗口 ("));
 }
 // Called only from the short-lived MTA preparation thread. No Invoke(), UIA
 // subscriptions, input injection or position-only guessing of client buttons.
 inline bool AccessibleClose(Frame &f){
     com_ptr<IUIAutomation2> automation;
     if(FAILED(CoCreateInstance(__uuidof(CUIAutomation8),nullptr,CLSCTX_INPROC_SERVER,__uuidof(IUIAutomation2),automation.put_void())))return false;
-    automation->put_ConnectionTimeout(40);automation->put_TransactionTimeout(40);automation->put_AutoSetFocus(FALSE);
+    // Chromium providers answer slowly on first touch. The budget is spent on
+    // this background thread only; the hook and the UI thread never wait on it.
+    automation->put_ConnectionTimeout(80);automation->put_TransactionTimeout(80);automation->put_AutoSetFocus(FALSE);
     com_ptr<IUIAutomationCacheRequest> cache;if(FAILED(automation->CreateCacheRequest(cache.put())))return false;
-    for(auto p:{UIA_ControlTypePropertyId,UIA_AutomationIdPropertyId,UIA_NamePropertyId,UIA_BoundingRectanglePropertyId,UIA_ProcessIdPropertyId,UIA_IsEnabledPropertyId,UIA_IsOffscreenPropertyId})cache->AddProperty(p);
+    for(auto p:{UIA_ControlTypePropertyId,UIA_AutomationIdPropertyId,UIA_NamePropertyId,UIA_BoundingRectanglePropertyId,UIA_ProcessIdPropertyId,UIA_IsEnabledPropertyId,UIA_IsOffscreenPropertyId,UIA_NativeWindowHandlePropertyId})cache->AddProperty(p);
     com_ptr<IUIAutomationElement> element;if(FAILED(automation->ElementFromPointBuildCache(f.down,cache.get(),element.put()))||!element)return false;
-    CONTROLTYPEID type=0;int pid=0;BOOL enabled=FALSE,offscreen=TRUE;RECT button{};BSTR id=nullptr,name=nullptr;
-    element->get_CachedControlType(&type);element->get_CachedProcessId(&pid);element->get_CachedIsEnabled(&enabled);element->get_CachedIsOffscreen(&offscreen);element->get_CachedBoundingRectangle(&button);
-    element->get_CachedAutomationId(&id);element->get_CachedName(&name);bool named=CloseIdentity(id?id:L"",name?name:L"");SysFreeString(id);SysFreeString(name);
-    float dpi=GetDpiForWindow(f.source)/96.f;
-    if(type!=UIA_ButtonControlTypeId||pid!=static_cast<int>(f.pid)||!enabled||offscreen||!named||!PtInRect(&button,f.down)||
-        button.left<f.rect.right-100*dpi||button.right>f.windowRect.right||button.top<f.windowRect.top||button.bottom>f.rect.top+64*dpi)return false;
+    com_ptr<IUIAutomationTreeWalker> walker;if(FAILED(automation->get_RawViewWalker(walker.put())))return false;
+    float dpi=GetDpiForWindow(f.source)/96.f;auto until=GetTickCount64()+240;
+    auto inCaption=[&](RECT const &r){return r.left>=f.rect.right-100*dpi&&r.bottom<=f.rect.top+64*dpi;};
+    CONTROLTYPEID type=0;int pid=0;BOOL enabled=FALSE,offscreen=TRUE;RECT button{};bool named=false,found=false;
+    // An Electron title bar puts the glyph or label inside the button as the
+    // deepest node under the pointer: climb a few raw parents to the button.
+    for(int depth=0;element&&depth<=3&&GetTickCount64()<=until;depth++){
+        BSTR id=nullptr,name=nullptr;
+        element->get_CachedControlType(&type);element->get_CachedProcessId(&pid);element->get_CachedIsEnabled(&enabled);element->get_CachedIsOffscreen(&offscreen);element->get_CachedBoundingRectangle(&button);
+        element->get_CachedAutomationId(&id);element->get_CachedName(&name);named=CloseIdentity(id?id:L"",name?name:L"");SysFreeString(id);SysFreeString(name);
+        found=named&&(type==UIA_ButtonControlTypeId||type==UIA_CustomControlTypeId)&&inCaption(button);if(found)break;
+        com_ptr<IUIAutomationElement> parent;if(FAILED(walker->GetParentElementBuildCache(element.get(),cache.get(),parent.put())))break;element=std::move(parent);
+    }
+    if(!found||pid!=static_cast<int>(f.pid)||!enabled||offscreen||!PtInRect(&button,f.down)||button.right>f.windowRect.right||button.top<f.windowRect.top)return false;
     // Confirm the accessible button belongs to this top-level window (a browser
     // tab's close button or another popup must never authorize the animation).
-    com_ptr<IUIAutomationTreeWalker> walker;if(FAILED(automation->get_RawViewWalker(walker.put())))return false;
-    auto until=GetTickCount64()+120;
-    for(int i=0;i<8&&element&&GetTickCount64()<=until;i++){
-        UIA_HWND handle=nullptr;element->get_CurrentNativeWindowHandle(&handle);
+    // Electron/Chromium trees are far deeper than native ones, so allow 40 levels.
+    for(int i=0;i<40&&element&&GetTickCount64()<=until;i++){
+        UIA_HWND handle=nullptr;element->get_CachedNativeWindowHandle(&handle);
         if(handle&&reinterpret_cast<HWND>(handle)==f.source){f.button=button;f.accessibleButton=true;return true;}
-        com_ptr<IUIAutomationElement> parent;if(FAILED(walker->GetParentElement(element.get(),parent.put())))break;element=std::move(parent);
+        com_ptr<IUIAutomationElement> parent;if(FAILED(walker->GetParentElementBuildCache(element.get(),cache.get(),parent.put())))break;element=std::move(parent);
     }
     return false;
 }

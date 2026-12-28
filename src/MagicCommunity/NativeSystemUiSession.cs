@@ -275,11 +275,13 @@ internal sealed partial class NativeSystemUiSession : IDisposable
         }
         if (verb is "remove" or "move-left" or "move-right" or "edit-custom-icon") { await ConfigureBar(Text(offered, "nativeSurface", "dock"), command); return; }
         string module = Text(offered, "nativeModule");
-        string kind = module switch { "magic.user" => "@magic/user-menu", "magic.power-menu" or "magic.battery" => "@magic/power-menu", "magic.clock" => "@magic/calendar-popup", "magic.tray" => "@magic/system-tray", "magic.bluetooth" => "@magic/bluetooth-popup", "magic.network" => "@magic/network-popup", "magic.keyboard" => "@magic/keyboard-selector", "magic.quick-settings" => "@magic/quick-settings", "magic.audio" or "magic.player" => "@magic/media-popup", "magic.notifications" => "@magic/notifications", "magic.start" => "@magic/apps-menu", _ => "" };
+        string kind = module switch { "magic.user" => "@magic/user-menu", "magic.power-menu" or "magic.battery" => "@magic/power-menu", "magic.clock" => "@magic/calendar-popup", "magic.tray" => "@magic/system-tray", "magic.bluetooth" => "@magic/bluetooth-popup", "magic.network" => "@magic/network-popup", "magic.keyboard" => "@magic/keyboard-selector", "magic.quick-settings" => "@magic/quick-settings", "magic.audio" or "magic.player" => "@magic/media-popup", "magic.notifications" => "@magic/notifications", _ => "" };
         if (module == "magic.pc-manager") { (pcManager ?? throw new InvalidOperationException("未检测到荣耀或华为电脑管家。")).Open(); return; }
         if (module == "magic.desktop") { showDesktopCommand.Request(Notice); return; }
         if (module == "magic.recycle") { if (verb == "empty-bin") recycleBinCommand.Request(Notice); else OpenUri("shell:RecycleBinFolder"); return; }
         if(module=="magic.battery"){var trigger=JsonNode.Parse(command.GetRawText())!.AsObject();trigger["nativePowerView"]=true;await Open("@magic/quick-settings",JsonSerializer.SerializeToElement(trigger));return;}
+        // The Win entry opens the Windows Start menu, not the community apps menu.
+        if (module == "magic.start") { await popups.Close(stop.Token); PressLeftWin(); return; }
         if (kind.Length > 0) await Open(kind, command);
         else if (module is "magic.cpu" or "magic.memory" or "magic.gpu") OpenUri(Path.Combine(Environment.SystemDirectory, "Taskmgr.exe"));
         else if (module == "magic.storage") OpenUri("ms-settings:storagesense");
@@ -485,4 +487,21 @@ internal sealed partial class NativeSystemUiSession : IDisposable
     [DllImport("powrprof.dll", SetLastError = true)] private static extern bool SetSuspendState(bool hibernate, bool force, bool disableWake);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string cls, string? title);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr h, uint message, IntPtr w, IntPtr l);
+    // INPUT is a tagged union sized by MOUSEINPUT: 40 bytes on x64, 28 on x86.
+    [StructLayout(LayoutKind.Sequential)] private struct MOUSEINPUT { internal int X, Y; internal uint MouseData, Flags, Time; internal UIntPtr ExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)] private struct KEYBDINPUT { internal ushort VirtualKey, Scan; internal uint Flags, Time; internal UIntPtr ExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)] private struct HARDWAREINPUT { internal uint Message; internal ushort ParameterLow, ParameterHigh; }
+    [StructLayout(LayoutKind.Explicit)] private struct INPUTUNION { [FieldOffset(0)] internal MOUSEINPUT Mouse; [FieldOffset(0)] internal KEYBDINPUT Keyboard; [FieldOffset(0)] internal HARDWAREINPUT Hardware; }
+    [StructLayout(LayoutKind.Sequential)] private struct INPUT { internal uint Type; internal INPUTUNION Data; }
+    [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, INPUT[] inputs, int size);
+    private static void PressLeftWin()
+    {
+        // SendInput marks the keys LLKHF_INJECTED, so the native keyboard hook
+        // passes them to the shell even while it captures a lone Win press.
+        int size = Marshal.SizeOf<INPUT>();
+        if (size != (IntPtr.Size == 8 ? 40 : 28)) throw new InvalidOperationException("INPUT 结构体布局与 Win32 不一致。");
+        var down = new INPUT { Type = 1, Data = new INPUTUNION { Keyboard = new KEYBDINPUT { VirtualKey = 0x5B, Flags = 0x0001 } } };
+        var up = down; up.Data.Keyboard.Flags = 0x0001 | 0x0002;
+        if (SendInput(2, [down, up], size) != 2) throw new System.ComponentModel.Win32Exception();
+    }
 }
