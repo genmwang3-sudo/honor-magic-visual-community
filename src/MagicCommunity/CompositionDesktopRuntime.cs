@@ -385,6 +385,26 @@ public sealed partial class CompositionDesktopRuntime : IDisposable
                         });
                     }finally{sorting.Release();}break;
                 }
+                case "desktop-organize":{
+                    if(!await sorting.WaitAsync(0,stop.Token))throw new LayoutEditException("正在整理桌面，请稍候。");
+                    try{
+                        string board=Text(request,"board");
+                        var source=await ui.InvokeAsync(()=>{
+                            if(controller.Store.ReadOnly||controller.Collections.IsBusy)throw new LayoutEditException("当前布局暂时不可编辑。");
+                            var current=Board(board);var display=controller.Screens.Single(s=>s.Id==board);double scale=windows.GetValueOrDefault(board).Scale;if(scale==0)scale=1;
+                            return(Original:DesktopGridLayout.Copy(current),Projection:bridge?.Projection(current,display,scale)??DesktopGridLayout.Project(current,display,scale,bridge?.NativeDock(board)??DesktopDockFootprint.None));
+                        });
+                        var organized=await Task.Run(()=>DesktopOrganizer.Organize(source.Original,source.Projection),stop.Token);
+                        await ui.InvokeAsync(()=>{
+                            if(organized.MovedCount==0){controller.SetStatus("当前桌面没有需要整理的零散项目。");return;}
+                            layoutUndo.CheckSize(source.Original,organized.Board);
+                            controller.Commit(state=>{var index=state.Boards.FindIndex(b=>b.Id==board);if(index<0||DesktopGridLayout.Stamp(state.Boards[index])!=DesktopGridLayout.Stamp(source.Original))throw new LayoutEditException("整理期间桌面已变化，原布局保留，请重试。");state.Boards[index]=organized.Board;},$"一键整理已完成（整理 {organized.MovedCount} 项），按 Ctrl+Z 可撤销。");
+                            layoutUndo.Push(source.Original,Board(board));
+                        });
+                        int away=organized.MovedCount==0?0:organized.Board.Boxes.Count(box=>source.Original.Boxes.All(prior=>prior.Id!=box.Id)&&organized.Board.Grid?.Placements.ContainsKey(DesktopGridActions.FolderKey(box))!=true);
+                        if(connected&&!disposed)await Send(new{type="card-notice",title="桌面整理",text=organized.MovedCount==0?"当前桌面没有需要整理的零散项目。":$"一键整理已完成（整理 {organized.MovedCount} 项{(away>0?$"，其中 {away} 个大文件夹放不下当前页":"")}），按 Ctrl+Z 可撤销。"});
+                    }finally{sorting.Release();}break;
+                }
                 case "folder-sort":{
                     if(!await sorting.WaitAsync(0,stop.Token))throw new LayoutEditException("正在读取排序信息，请稍候。");
                     try{
@@ -950,6 +970,13 @@ public sealed partial class CompositionDesktopRuntime : IDisposable
                             else if(kind is "todo-add" or "todo-edit" or "todo-completed")todos.Show(controller,board,id,kind=="todo-completed",Optional(request,"itemId")??"",Optional(request,"date")??"");
                             else throw new InvalidDataException();});break;
                     }
+                    if(kind=="memory-clean"){
+                        if(preview)throw new LayoutEditException("隔离预览不执行内存清理。");
+                        controller.Log("pure_natural_clean_requested",new{trigger="desktop-card"});
+                        var outcome=await Task.Run(()=>PureNaturalScheduler.CleanNow((name,value)=>controller.Log(name,value)),stop.Token);
+                        await Send(new{type="card-notice",title="内存清理",text=outcome?.Summary??"清理未完成，请稍后重试"});
+                        break;
+                    }
                     if(kind=="transfer"){if(preview)throw new LayoutEditException("预览不转移真实卡片。");await Call("/grid-action",new{monitorId=board,revision=controller.State.Revision,kind="move-screen",tileId="card:"+Text(request,"cardId"),boardId=Text(request,"destination")});break;}
                     if(preview){
                         if(kind is "cleanup" or "shortcut")throw new LayoutEditException("隔离性能预览不启动外部程序。");
@@ -994,7 +1021,7 @@ public sealed partial class CompositionDesktopRuntime : IDisposable
         }
     }
     internal static bool IsEncoDeckAction(string? kind)=>kind is "encodeck-volume" or "encodeck-mute" or "encodeck-connect" or "encodeck-refresh" or "encodeck-mode" or "encodeck-level" or "encodeck-location" or "encodeck-restart" or "encodeck-open";
-    internal static bool IsDeferredCardAction(string? operation,string? kind)=>operation=="card-action"&&(kind is "start-search" or "handoff-edit" or "handoff-copy" or "handoff-text" or "handoff-attach"||ToolType(kind)!=null||IsEncoDeckAction(kind)||kind?.StartsWith("bili-",StringComparison.Ordinal)==true);
+    internal static bool IsDeferredCardAction(string? operation,string? kind)=>operation=="card-action"&&(kind is "memory-clean" or "start-search" or "handoff-edit" or "handoff-copy" or "handoff-text" or "handoff-attach"||ToolType(kind)!=null||IsEncoDeckAction(kind)||kind?.StartsWith("bili-",StringComparison.Ordinal)==true);
     private static bool FollowsFolderMutation(string? operation,string? action)=>operation is
         "grid-settings" or "desktop-sort" or "folder-sort" or "recovery-action" or
         "prepareOutbound" or "finishOutbound" or "drag-page" or "move" or "moveAuto" or
@@ -1055,7 +1082,7 @@ public sealed partial class CompositionDesktopRuntime : IDisposable
                 bool folderDirectory=VirtualFolderDirectory.IsCommand(operation,Optional(request,"kind"));
                 bool folderDissolve=NativeCardReplyOrdering.BoundedFolder(operation,Optional(request,"kind"));
                 bool afterFolder=folderWork is {IsCompleted:false}&&FollowsFolderMutation(operation,operation=="card-manage"?Optional(request,"kind"):action);
-                if(folderDirectory||folderDissolve||afterFolder||folderTransfer||IsDeferredCardAction(operation,Optional(request,"kind"))||operation is "topdrop-native" or "handoff-info" or "file-info" or "desktop-sort" or "flyout-adjust" or "physical-drop" or "dock-recycle" or "dock-pin-files" or "dock-media-artwork" or "dock-media-action" or "stage-window-activate"||operation=="context-menu"&&action!="dismiss"||operation is "clipboard" or "finishOutbound"&&commandWork.Count>0){
+                if(folderDirectory||folderDissolve||afterFolder||folderTransfer||IsDeferredCardAction(operation,Optional(request,"kind"))||operation is "topdrop-native" or "handoff-info" or "file-info" or "desktop-sort" or "desktop-organize" or "flyout-adjust" or "physical-drop" or "dock-recycle" or "dock-pin-files" or "dock-media-artwork" or "dock-media-action" or "stage-window-activate"||operation=="context-menu"&&action!="dismiss"||operation is "clipboard" or "finishOutbound"&&commandWork.Count>0){
                     // Keep reading the pipe while Shell queries or a wizard are
                     // awaited. Otherwise Dismiss sits behind the query it must
                     // cancel, and every subsequent right click pays that delay.
@@ -1068,7 +1095,7 @@ public sealed partial class CompositionDesktopRuntime : IDisposable
                         // command order while icons/panel replies keep flowing.
                         // Ctrl+Z must also follow a preceding file move/delete.
                         var reply=folderDirectory||folderDissolve||afterFolder?ReplyFolderAfterCommands(request,commandWork.ToArray()):folderTransfer||operation is "clipboard" or "physical-drop" or "dock-recycle" or "finishOutbound"?ReplyAfterCommands(request,commandWork.ToArray()):ReplyOperation(request);
-                        menuWork.Add(reply);if(folderDirectory||folderDissolve||afterFolder||folderTransfer||operation is "clipboard" or "desktop-sort" or "physical-drop" or "dock-recycle" or "finishOutbound"||action is "invoke" or "native" or "native-track" or "locate")commandWork.Add(reply);
+                        menuWork.Add(reply);if(folderDirectory||folderDissolve||afterFolder||folderTransfer||operation is "clipboard" or "desktop-sort" or "desktop-organize" or "physical-drop" or "dock-recycle" or "finishOutbound"||action is "invoke" or "native" or "native-track" or "locate")commandWork.Add(reply);
                         if(folderDirectory||folderDissolve||afterFolder)folderWork=reply;
                     }
                 }else await ReplyOperation(request);

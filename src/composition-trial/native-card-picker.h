@@ -11,7 +11,7 @@ inline constexpr Category Categories[]{
 struct SystemCard { wchar_t const *type,*category; };
 inline constexpr SystemCard Order[]{
     {L"system.weather",L"system"},{L"system.calendar",L"schedule"},{L"system.media",L"media"},
-    {L"system.start-search",L"efficiency"},{L"system.handoff",L"efficiency"},{L"system.status",L"system"},{L"system.storage",L"system"},
+    {L"system.start-search",L"efficiency"},{L"system.handoff",L"efficiency"},{L"system.status",L"system"},{L"system.storage",L"system"},{L"system.memory-clean",L"system"},
     {L"system.clipboard-image",L"efficiency"},{L"system.honor-service",L"system"},{L"system.clock",L"system"},
     {L"system.week",L"schedule"},{L"system.weibo",L"news"},{L"system.bilibili",L"news"},
     {L"system.encodeck",L"media"},{L"system.todo",L"schedule"},

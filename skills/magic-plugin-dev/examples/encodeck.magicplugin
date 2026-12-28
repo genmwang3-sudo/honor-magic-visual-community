@@ -1,0 +1,6 @@
+{
+  "protocol": "Magic.CardPlugin/1",
+  "category": "card",
+  "id": "system.encodeck",
+  "displayName": "EncoDeck"
+}

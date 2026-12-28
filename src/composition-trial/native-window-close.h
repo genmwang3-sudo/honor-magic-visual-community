@@ -59,8 +59,11 @@ inline bool KeepCaptionProbe(Frame const &frame,POINT point,float dpi){
     return PtInRect(&area,point)!=FALSE;
 }
 inline bool CloseIdentity(std::wstring const &id,std::wstring const &name){
-    return id==L"Close"||id==L"CloseButton"||id==L"CloseWindow"||id==L"WindowCloseButton"||id==L"PART_CloseButton"||
-        name==L"Close"||name==L"关闭"||name==L"關閉"||name==L"关闭窗口";
+    auto lower=[](std::wstring value){for(auto &c:value)if(c>=L'A'&&c<=L'Z')c=static_cast<wchar_t>(c+(L'a'-L'A'));return value;};
+    std::wstring key=lower(id),caption=lower(name);
+    for(auto v:{L"close",L"closebutton",L"closewindow",L"windowclosebutton",L"part_closebutton"})if(key==v)return true;
+    for(auto v:{L"close",L"close window",L"关闭",L"關閉",L"关闭窗口",L"關閉視窗"})if(caption==v)return true;
+    return caption.ends_with(L')')&&(caption.starts_with(L"close (")||caption.starts_with(L"close window (")||caption.starts_with(L"关闭 (")||caption.starts_with(L"关闭窗口 ("));
 }
 inline bool MinimizeIdentity(std::wstring const &id,std::wstring const &name){
     auto matches=[](std::wstring const &value,std::initializer_list<wchar_t const*> options){
@@ -74,26 +77,26 @@ inline bool MinimizeIdentity(std::wstring const &id,std::wstring const &name){
 inline bool AccessibleCaption(Frame &f,bool allowMinimize,bool preferMinimize=false){
     com_ptr<IUIAutomation2> automation;
     if(FAILED(CoCreateInstance(__uuidof(CUIAutomation8),nullptr,CLSCTX_INPROC_SERVER,__uuidof(IUIAutomation2),automation.put_void())))return false;
-    automation->put_ConnectionTimeout(40);automation->put_TransactionTimeout(40);automation->put_AutoSetFocus(FALSE);
+    automation->put_ConnectionTimeout(80);automation->put_TransactionTimeout(80);automation->put_AutoSetFocus(FALSE);
     com_ptr<IUIAutomationCacheRequest> cache;if(FAILED(automation->CreateCacheRequest(cache.put())))return false;
     for(auto p:{UIA_ControlTypePropertyId,UIA_AutomationIdPropertyId,UIA_NamePropertyId,UIA_BoundingRectanglePropertyId,UIA_NativeWindowHandlePropertyId,UIA_IsEnabledPropertyId,UIA_IsOffscreenPropertyId})cache->AddProperty(p);
     com_ptr<IUIAutomationElement> element;if(FAILED(automation->ElementFromPointBuildCache(f.down,cache.get(),element.put()))||!element)return false;
     com_ptr<IUIAutomationTreeWalker> walker;if(FAILED(automation->get_RawViewWalker(walker.put())))return false;
     float dpi=GetDpiForWindow(f.source)/96.f;
-    auto until=GetTickCount64()+120;
+    auto until=GetTickCount64()+240;
     RECT button{};bool found=false,minimized=false;
     // A client title bar may expose a glyph or text below the button.
     // Verify its semantic action, physical bounds and owning HWND in one walk.
-    for(int i=0;i<12&&element&&GetTickCount64()<=until;i++){
+    for(int i=0;i<40&&element&&GetTickCount64()<=until;i++){
         CONTROLTYPEID type=0;element->get_CachedControlType(&type);
-        if(!found && type==UIA_ButtonControlTypeId){
+        if(!found && (type==UIA_ButtonControlTypeId||type==UIA_CustomControlTypeId)){
             BOOL enabled=FALSE,offscreen=TRUE;BSTR id=nullptr,name=nullptr;
             element->get_CachedIsEnabled(&enabled);element->get_CachedIsOffscreen(&offscreen);
             element->get_CachedBoundingRectangle(&button);
             element->get_CachedAutomationId(&id);element->get_CachedName(&name);
             std::wstring identifier=id?id:L"",label=name?name:L"";SysFreeString(id);SysFreeString(name);
             minimized=allowMinimize&&MinimizeIdentity(identifier,label);
-            if(!(minimized||(!preferMinimize&&i==0&&CloseIdentity(identifier,label)))||!enabled||offscreen||
+            if(!(minimized||(!preferMinimize&&i<=3&&CloseIdentity(identifier,label)))||!enabled||offscreen||
                !PtInRect(&button,f.down)||button.left<f.sourceBounds.right-244*dpi||button.right>f.windowRect.right||
                button.top<f.windowRect.top||button.bottom>f.rect.top+64*dpi)return false;
             found=true;

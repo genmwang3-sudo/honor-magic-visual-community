@@ -6,10 +6,10 @@ inline JsonObject NativeExtensionOverlay(JsonObject const &view){auto v=view.Try
 inline float NativeBar::ExtensionTextWidth(std::wstring const &text,bool bold){
     float size=iconSize*.8f;auto key=L"extension:"+std::to_wstring(size)+(bold?L":bold:":L":regular:")+text;auto found=textWidths.find(key);if(found!=textWidths.end())return found->second;
     com_ptr<IDWriteTextLayout> layout;check_hresult(app.graphics.text->CreateTextLayout(text.c_str(),static_cast<UINT32>(text.size()),app.graphics.Format(size,false,bold?600:400),65536,128,layout.put()));DWRITE_TEXT_METRICS metrics{};check_hresult(layout->GetMetrics(&metrics));
-    if(textWidths.size()>=512)textWidths.clear();textWidths.emplace(key,metrics.widthIncludingTrailingWhitespace);return metrics.widthIncludingTrailingWhitespace;
+    if(textWidths.size()>=512)textWidths.clear();float w=std::ceil(metrics.widthIncludingTrailingWhitespace)+2.f;textWidths.emplace(key,w);return w;
 }
 inline float NativeExtensionSegmentWidth(NativeBar &bar,JsonObject const &segment){
-    float width=0;auto indicator=segment.TryLookup(L"indicator");if(indicator&&indicator.ValueType()==JsonValueType::Object)width=static_cast<float>(Num(indicator.GetObject(),L"size",6))+4;
+    float width=0;auto indicator=segment.TryLookup(L"indicator");if(indicator&&indicator.ValueType()==JsonValueType::Object)width=static_cast<float>(Num(indicator.GetObject(),L"size",6))+6;
     for(auto const &v:segment.GetNamedArray(L"runs",JsonArray{})){auto run=v.GetObject();width+=bar.ExtensionTextWidth(Str(run,L"text"),Bool(run,L"bold"));}return width;
 }
 inline float NativeBar::ExtensionNaturalWidth(JsonObject const &item){
@@ -64,7 +64,7 @@ inline void NativeBar::PaintExtensionItem(ID2D1DeviceContext *c,int index){
         }else{
             auto segments=view.GetNamedArray(L"segments",JsonArray{});float full=0,gap=static_cast<float>(Num(view,L"gap",6.4));for(auto const &v:segments)full+=NativeExtensionSegmentWidth(*this,v.GetObject())+gap;full=std::max(0.f,full-gap);float fit=full>width?width/std::max(1.f,full):1,x=0;
             for(auto const &v:segments){auto segment=v.GetObject();float segmentWidth=NativeExtensionSegmentWidth(*this,segment)*fit,end=x+segmentWidth;auto dot=segment.TryLookup(L"indicator");
-                if(dot&&dot.ValueType()==JsonValueType::Object){auto indicator=dot.GetObject();float d=static_cast<float>(Num(indicator,L"size",6));auto semantic=Str(indicator,L"semantic");auto color=semantic==L"positive"?D2D1::ColorF(dark?0x68d391:0x239449):semantic==L"busy"?D2D1::ColorF(dark?0xf6c86b:0xa56b00):semantic==L"attention"?p.theme.Accent():p.theme.MaterialMuted();c->FillEllipse({{x+d/2,height/2},d/2,d/2},p.Color(color));x+=d+4;}
+                if(dot&&dot.ValueType()==JsonValueType::Object){auto indicator=dot.GetObject();float d=static_cast<float>(Num(indicator,L"size",6));auto semantic=Str(indicator,L"semantic");auto color=semantic==L"positive"?D2D1::ColorF(dark?0x68d391:0x239449):semantic==L"busy"?D2D1::ColorF(dark?0xf6c86b:0xa56b00):semantic==L"attention"?p.theme.Accent():p.theme.MaterialMuted();c->FillEllipse({{x+d/2,height/2},d/2,d/2},p.Color(color));x+=d+6;}
                 for(auto const &value:segment.GetNamedArray(L"runs",JsonArray{})){auto run=value.GetObject();auto text=Str(run,L"text");float runWidth=ExtensionTextWidth(text,Bool(run,L"bold"));NativeExtensionText(*this,p,text,{std::min(x,end),0,std::max(std::min(x+runWidth,end),std::min(x,end)),height},size,Bool(run,L"bold")?600:400);x+=runWidth;}
                 x=end+gap*fit;
             }
@@ -80,8 +80,11 @@ inline void NativeBar::SyncExtensionMotion(NativeToolbarVisual &visual,JsonObjec
 }
 inline void NativeBar::ReportExtensions(bool remove){
     if(dock||!hwnd||!data)return;
+    std::vector<std::wstring> activeIds;
     for(auto section:{L"left",L"center",L"right"})for(auto const &value:data.GetNamedObject(L"toolbar").GetNamedArray(section)){
-        auto item=value.GetObject();if(Str(item,L"type")!=L"Extension")continue;auto id=Str(item,L"id"),session=Str(item,L"extensionSession");if(session.empty())continue;
+        auto item=value.GetObject();if(Str(item,L"type")!=L"Extension")continue;auto id=Str(item,L"id"),session=Str(item,L"extensionSession");
+        if(session.empty()){extensionReports.erase(id);extensionPreparedSessions.erase(id);continue;}
+        activeIds.push_back(id);
         auto at=std::find_if(rows.begin(),rows.end(),[&](auto const &r){return r.id==id;});
         bool prepared=extensionPreparedSessions.contains(id)&&extensionPreparedSessions[id]==session;
         bool mounted=!remove&&prepared&&(!extensionWidths.contains(id)||extensionWidths[id]>0);
@@ -91,5 +94,7 @@ inline void NativeBar::ReportExtensions(bool remove){
         JsonObject command;Put(command,L"id",id);Put(command,L"verb",std::wstring(L"extension-render-state"));Put(command,L"extensionSession",session);Put(command,L"extensionRevision",Str(item,L"extensionRevision"));command.Insert(L"mounted",JsonValue::CreateBooleanValue(mounted));command.Insert(L"visible",JsonValue::CreateBooleanValue(shown));
         JsonObject request;Put(request,L"op",std::wstring(L"shell-command"));Put(request,L"window",static_cast<double>(reinterpret_cast<UINT_PTR>(hwnd)));request.Insert(L"command",command);app.Request(request);
     }
+    for(auto it=extensionReports.begin();it!=extensionReports.end();){if(std::find(activeIds.begin(),activeIds.end(),it->first)==activeIds.end())it=extensionReports.erase(it);else ++it;}
+    for(auto it=extensionPreparedSessions.begin();it!=extensionPreparedSessions.end();){if(std::find(activeIds.begin(),activeIds.end(),it->first)==activeIds.end())it=extensionPreparedSessions.erase(it);else ++it;}
     if(remove){extensionPreparedSessions.clear();extensionReports.clear();}
 }

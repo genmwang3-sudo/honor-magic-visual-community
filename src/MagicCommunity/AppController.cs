@@ -30,6 +30,7 @@ public sealed partial class AppController
     internal NotificationHintSettings NotificationHints { get; }
     internal ShortcutPreferences KeyboardPreferences {get;set;}=new();
     internal Func<ShortcutPreferences,Task>? ApplyKeyboardPreferences {get;set;}
+    internal Action? ReloadMemorySchedule {get;set;}
     private Func<Task>? authorizeDesktopWindows;
     internal Func<Task>? AuthorizeDesktopWindows
     {
