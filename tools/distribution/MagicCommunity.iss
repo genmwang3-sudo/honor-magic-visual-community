@@ -94,9 +94,12 @@ Name: "{commondesktop}\{code:DesktopShortcut}"; Filename: "{app}\MagicNativeEntr
 [Registry]
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "MagicCommunityDesktop"; ValueData: """{app}\MagicNativeEntry.exe"" --logon"; Flags: uninsdeletevalue
 [Run]
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; WorkingDir: "{app}"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command ""$exe=Join-Path (Get-Location).ProviderPath 'MagicMemoryService.exe'; if (Test-Path -LiteralPath $exe) { if (Get-Service -Name 'MagicCommunityMemoryService' -ErrorAction SilentlyContinue) { sc.exe stop MagicCommunityMemoryService 2>$null | Out-Null; Start-Sleep -Milliseconds 500; sc.exe config MagicCommunityMemoryService binPath= ('""'+$exe+'""') start= auto | Out-Null } else { New-Service -Name 'MagicCommunityMemoryService' -BinaryPathName ('""'+$exe+'""') -DisplayName 'Magic Community Memory Service' -StartupType Automatic | Out-Null }; Start-Service -Name 'MagicCommunityMemoryService' -ErrorAction SilentlyContinue }"""; Flags: runhidden waituntilterminated; Check: CanLaunchDesktop
 Filename: "{app}\MagicNativeEntry.exe"; Description: "进入 Magic 视界社区版（首次运行选择数据目录）"; Flags: postinstall skipifsilent nowait runasoriginaluser; Check: CanLaunchDesktop
-#ifdef MagicExplorerVersion
 [UninstallRun]
+Filename: "{sys}\sc.exe"; Parameters: "stop MagicCommunityMemoryService"; Flags: runhidden waituntilterminated; RunOnceId: "MagicCommunity.MemoryService.Stop"
+Filename: "{sys}\sc.exe"; Parameters: "delete MagicCommunityMemoryService"; Flags: runhidden waituntilterminated; RunOnceId: "MagicCommunity.MemoryService.Delete"
+#ifdef MagicExplorerVersion
 ; Inno retains this pinned removal entry on subsequent upgrades without the add-on.
 ; The only substitutions below are validated version digits and uppercase hash literals.
 ; The full host path is supplied via WorkingDir, never interpolated into PowerShell code.
@@ -318,6 +321,7 @@ begin
     RetireR4Images(ExpandConstant('{app}'));
 #endif
   if CurStep = ssInstall then begin
+    Exec(ExpandConstant('{sys}\sc.exe'), 'stop MagicCommunityMemoryService', '', SW_HIDE, ewWaitUntilTerminated, Code);
     if not PrepareAndCheck(Gate, Code) then RaiseException('仍有组件运行或安装检查未通过，未开始覆盖。');
     if not RetryGate(Gate, 'PrepareDestination', False, Code) then RaiseException('安装目录尚未准备完成，未开始覆盖。');
   end;
