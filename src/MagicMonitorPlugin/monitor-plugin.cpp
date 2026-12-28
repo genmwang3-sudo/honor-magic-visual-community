@@ -366,6 +366,8 @@ private:
                lower.find(L"virtualbox host-only") != std::wstring::npos ||
                lower.find(L"wintun") != std::wstring::npos ||
                lower.find(L"tap-windows") != std::wstring::npos ||
+               lower.find(L"meta tunnel") != std::wstring::npos ||
+               lower.find(L"tunnel") != std::wstring::npos ||
                lower.find(L"loopback") != std::wstring::npos ||
                lower.find(L"wsl") != std::wstring::npos;
     }
@@ -378,10 +380,17 @@ private:
         for (ULONG i = 0; i < table->NumEntries; ++i) {
             auto const& row = table->Table[i];
             if (row.OperStatus != IfOperStatusUp) continue;
-            if (row.Type == IF_TYPE_SOFTWARE_LOOPBACK || row.Type == IF_TYPE_TUNNEL) continue;
+            // Skip LWF/QoS/WFP filter layers that mirror the underlying adapter's counters.
+            if (row.InterfaceAndOperStatusFlags.FilterInterface) continue;
+            if (row.Type == IF_TYPE_SOFTWARE_LOOPBACK ||
+                row.Type == IF_TYPE_TUNNEL ||
+                row.Type == IF_TYPE_PROP_VIRTUAL) continue;
             rxAny += row.InOctets;
             txAny += row.OutOctets;
-            if (!IsVirtualAdapter(row.Description)) {
+            bool isPhysicalType = row.Type == IF_TYPE_ETHERNET_CSMACD || row.Type == IF_TYPE_IEEE80211;
+            if (row.InterfaceAndOperStatusFlags.HardwareInterface &&
+                isPhysicalType &&
+                !IsVirtualAdapter(row.Description)) {
                 rxPhys += row.InOctets;
                 txPhys += row.OutOctets;
                 hasPhys = true;

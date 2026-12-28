@@ -116,6 +116,63 @@ internal static class MemoryServiceClient
 
     internal static bool Healthy() => Send("health", 8000)?.Contains("\"ok\":true", StringComparison.Ordinal) == true;
 
+    internal static bool InstallAndStartWithUac(out string message)
+    {
+        string exe = Path.Combine(AppContext.BaseDirectory, "MagicMemoryService.exe");
+        if (!File.Exists(exe))
+        {
+            message = "未找到 MagicMemoryService.exe，请重新获取完整安装包。";
+            return false;
+        }
+        string escaped = exe.Replace("'", "''");
+        string script =
+            "$ErrorActionPreference='Stop';" +
+            $"$exe='{escaped}';" +
+            $"if(Get-Service -Name '{ServiceName}' -ErrorAction SilentlyContinue){{" +
+            $"sc.exe stop {ServiceName} 2>$null|Out-Null;Start-Sleep -Milliseconds 500;" +
+            $"sc.exe config {ServiceName} binPath= ('\"'+$exe+'\"') start= auto|Out-Null" +
+            $"}}else{{New-Service -Name '{ServiceName}' -BinaryPathName ('\"'+$exe+'\"') -DisplayName 'Magic Community Memory Service' -StartupType Automatic|Out-Null}};" +
+            $"Start-Service -Name '{ServiceName}'";
+        try
+        {
+            var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
+            {
+                UseShellExecute = true,
+                Verb = "runas",
+                WindowStyle = ProcessWindowStyle.Hidden,
+                Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command \"" + script.Replace("\"", "\\\"") + "\""
+            };
+            using var proc = Process.Start(info);
+            if (proc is null)
+            {
+                message = "未能启动管理员授权流程，请重试。";
+                return false;
+            }
+            proc.WaitForExit(30000);
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            message = "已取消管理员授权，服务尚未安装。";
+            return false;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            message = "安装失败：" + ex.Message;
+            return false;
+        }
+        for (int i = 0; i < 6; i++)
+        {
+            if (Healthy())
+            {
+                message = "已连接（LocalSystem）";
+                return true;
+            }
+            Thread.Sleep(300);
+        }
+        message = Installed() ? "已安装但未响应" : "未安装或未运行";
+        return false;
+    }
+
     // P3: the service owns an allow-list (SysMain, whesvc); an unknown name is
     // rejected server-side so this client cannot stop arbitrary services.
     internal static ServiceStopReceipt? StopService(string name)

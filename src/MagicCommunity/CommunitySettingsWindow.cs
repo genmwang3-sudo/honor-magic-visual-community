@@ -666,11 +666,27 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
         var policy=PureNaturalConfig.Load(controller.Root);
         if(!gallery&&!memoryProbing&&(memoryProbedAt==0||Environment.TickCount64-memoryProbedAt>=MemoryProbeIntervalMs))ProbeMemoryService();
         var memory=Group("内存治理与调度", "gauge");
-        Row(memory,"后台服务",gallery?"已连接（LocalSystem）":memoryStatus);
+        bool serviceConnected=gallery||memoryStatus=="已连接（LocalSystem）";
+        if(serviceConnected){
+            Row(memory,"后台服务",gallery?"已连接（LocalSystem）":memoryStatus);
+        }else{
+            var statusText=new TextBlock{Text=memoryStatus,Foreground=muted,FontSize=SettingsType.Caption,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,0,10,0)};
+            var install=new Button{Content="安装并启动",MinWidth=88,Height=28,Padding=new(12,0,12,0)};
+            install.Click+=async(_,_)=>{
+                install.IsEnabled=false;install.Content="授权中…";
+                var outcome=await Task.Run(()=>{bool ok=MemoryServiceClient.InstallAndStartWithUac(out string msg);return (ok,msg);});
+                memoryStatus=outcome.msg;memoryProbedAt=Environment.TickCount64;
+                if(outcome.ok){controller.SetStatus("后台内存服务已安装并启动。");controller.ReloadMemorySchedule?.Invoke();RequestRender();}
+                else{statusText.Text=outcome.msg;install.Content="安装并启动";install.IsEnabled=true;controller.SetStatus(outcome.msg);}
+            };
+            var svcAction=new StackPanel{Orientation=Orientation.Horizontal};svcAction.Children.Add(statusText);svcAction.Children.Add(install);
+            Row(memory,"后台服务",subtitle:"系统工作集清理需 LocalSystem 后台服务支持；点击右侧按钮授权管理员权限即可一键安装并启动。",control:svcAction);
+        }
         var result=new TextBlock{Text=memoryCleanResult,Foreground=muted,FontSize=SettingsType.Caption,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,0,10,0)};
         var clean=new Button{Content=memoryCleaning?"清理中…":"清理",MinWidth=64,Height=28,Padding=new(14,0,14,0),IsEnabled=!gallery&&!memoryCleaning};
         clean.Click+=async(_,_)=>{
             if(memoryCleaning)return;
+            if(!MemoryServiceClient.Installed()){memoryCleanResult="后台服务未启动，请先点击上方「安装并启动」";result.Text=memoryCleanResult;return;}
             memoryCleaning=true;clean.IsEnabled=false;clean.Content="清理中…";
             controller.Log("pure_natural_clean_requested",new{trigger="manual"});
             try{var outcome=await Task.Run(()=>PureNaturalScheduler.CleanNow((name,value)=>controller.Log(name,value)));memoryCleanResult=outcome?.Summary??"清理未完成，请稍后重试";}
@@ -692,7 +708,7 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
         AutomationProperties.SetName(button,title);
         button.Click+=(_,_)=>{
             motionUntil=Environment.TickCount64+(MotionAllowed?NativeSettingsMotion.DurationMs+30:0);
-            try{savingToggle=true;var policy=PureNaturalConfig.Load(controller.Root);set(policy,button.IsChecked==true);PureNaturalConfig.Save(controller.Root,policy);controller.SetStatus("内存治理设置已保存。");controller.ReloadMemorySchedule?.Invoke();}
+            try{savingToggle=true;var policy=PureNaturalConfig.Load(controller.Root);bool enabled=button.IsChecked==true;set(policy,enabled);PureNaturalConfig.Save(controller.Root,policy);controller.SetStatus(enabled&&title=="定时清理系统工作集"&&!MemoryServiceClient.Installed()?"已保存；后台服务未启动，请点击上方「安装并启动」授权管理员权限。":"内存治理设置已保存。");controller.ReloadMemorySchedule?.Invoke();}
             catch(Exception ex){MessageBox.Show(this,ex.Message,"设置未保存");Render();}
             finally{savingToggle=false;}
         };

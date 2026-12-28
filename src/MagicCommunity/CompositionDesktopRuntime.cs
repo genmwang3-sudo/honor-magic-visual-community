@@ -972,6 +972,10 @@ public sealed partial class CompositionDesktopRuntime : IDisposable
                     }
                     if(kind=="memory-clean"){
                         if(preview)throw new LayoutEditException("隔离预览不执行内存清理。");
+                        if(!MemoryServiceClient.Installed()){
+                            await Send(new{type="card-notice",title="内存清理",text="后台内存服务未启动，请打开「设置 → 省电 → 内存治理与调度」点击「安装并启动」"});
+                            break;
+                        }
                         controller.Log("pure_natural_clean_requested",new{trigger="desktop-card"});
                         var outcome=await Task.Run(()=>PureNaturalScheduler.CleanNow((name,value)=>controller.Log(name,value)),stop.Token);
                         await Send(new{type="card-notice",title="内存清理",text=outcome?.Summary??"清理未完成，请稍后重试"});
