@@ -68,6 +68,7 @@ public sealed class CommunityPreferences
     public string DesktopRefreshStyle{get=>desktopRefreshStyle;set=>desktopRefreshStyle=value=="legacy-veil"?"legacy-veil":"items";}
     public bool ReduceOnBatterySaver{get;set;}=true;
     public bool ExternalAppMemoryScheduling{get;set;}=false;
+    public bool WorkingSetTrim{get;set;}=true;
     public bool FolderAnimations{get;set;}=true;
     public bool DockDissolve{get;set;}=false;
     public bool DockRunningSeparator{get;set;}=true;

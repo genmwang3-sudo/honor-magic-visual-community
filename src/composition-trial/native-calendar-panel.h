@@ -1,4 +1,5 @@
 #pragma once
+#include "native-chinese-calendar.h"
 // Calendar rows, paint, hit tests and UIA all consume one geometry plan.
 // Only visible-paint timer 81 is used. Tools are authoritative in the host.
 inline JsonObject NativePopup::CalendarState()const{return Data().GetNamedObject(L"clockTools",JsonObject{});}
@@ -160,7 +161,23 @@ inline void NativePopup::PaintCalendar(ID2D1DeviceContext*c){
         p.Interaction(InteractionRegion(i),false,materialPreview&&i==hover,i==focus);
         if(r.key==L"previous"||r.key==L"next")p.Icon(r.key==L"previous"?L"chevron-left":L"chevron-right",{b.left+7,b.top+7,b.right-7,b.bottom-7},ink);
         else if(r.key==L"settings")p.Icon(L"settings",{b.left+12,b.top+9,b.right-12,b.bottom-9},ink);
-        else {
+        else if(r.action==L"day"&&!english){
+            if(!r.active&&year==now.wYear&&month==now.wMonth&&_wtoi(r.id.c_str())==now.wDay)ink=t.Accent();
+            using NativeChineseCalendar::DayMark;
+            auto info=NativeChineseCalendar::Lookup(year,month,_wtoi(r.id.c_str()));
+            float split=(b.top+b.bottom)/2.f+2.f,tag=info.mark==DayMark::None?0.f:11.f;
+            if(info.sublabel.empty())p.Text(r.label,b,14.f,ink,500,DWRITE_TEXT_ALIGNMENT_CENTER);
+            else{
+                p.Text(r.label,{b.left,b.top,b.right-tag,split},13.5f,ink,500,DWRITE_TEXT_ALIGNMENT_CENTER);
+                p.Text(info.sublabel,{b.left,split-1.f,b.right,b.bottom},9.f,r.active?t.OnAccent():info.isHighlight?t.Accent():t.MaterialMuted(),400,DWRITE_TEXT_ALIGNMENT_CENTER);
+            }
+            if(info.mark!=DayMark::None){
+                bool rest=info.mark==DayMark::Rest;
+                D2D1_COLOR_F color=t.Danger();
+                if(r.active)color=t.OnAccent();else if(rest)color=D2D1::ColorF(dark?0x52c77c:0x2e9e5b);
+                p.Text(std::wstring(rest?L"休":L"班"),{b.right-12,b.top+1,b.right,b.top+14},8.5f,color,600,DWRITE_TEXT_ALIGNMENT_CENTER);
+            }
+        }else {
             if(r.action==L"day"&&!r.active&&year==now.wYear&&month==now.wMonth&&_wtoi(r.id.c_str())==now.wDay)ink=t.Accent();
             p.Text(r.label,b,r.key==L"heading"?14.f:r.action==L"day"?15.f:12.5f,ink,r.key==L"heading"?600:500,DWRITE_TEXT_ALIGNMENT_CENTER);
         }

@@ -167,6 +167,30 @@ void Window::PaintCardContent(ID2D1DeviceContext *c,Tile const &tile,D2D1_RECT_F
             if(disk&&app.model.honorSignedIn)p.Text(L"打开管家清理",{15,142,gauge.TextRight(),165},9.5f,white);
         };
         block(L"RAM",33,false);p.Line(15,92,169,92,p.theme.Gray(900,.14f));block(L"磁盘",106.5f,true);
+    }else if(type==L"system.memory-clean"){
+        p.resourceText=true;
+        NativeResourceFrame scratch;
+        auto const &value=(collectingResources&&purpose==NativeCardRenderPurpose::Desktop?*collectingResources:scratch).StorageFor(app.model.cardData)[0];
+        float used=value.used;
+        auto ringColor=used>=.80f?D2D1::ColorF(dark?0xff8a4c:0xf07828):p.theme.Accent();
+        std::wstring pct=value.available?CardNumber(used*100)+L"%":L"—";
+        if(baseHeight<120){
+            p.Ring(36,baseHeight/2,22,used,ringColor,4.5f);
+            p.CardValue(pct,{14,baseHeight/2-10,58,baseHeight/2+10},10.5f,white,600,DWRITE_TEXT_ALIGNMENT_CENTER,1);
+            p.Text(L"内存",{68,12,baseWidth-12,28},11.5f,white,500);
+            p.CardValue(value.capacity,{68,28,baseWidth-12,42},9.0f,muted,400,DWRITE_TEXT_ALIGNMENT_LEADING,1);
+            D2D1_RECT_F btn{68,46,baseWidth-12,72};
+            p.Fill(btn,p.theme.Accent(),8);
+            p.Text(L"立即清理",btn,10.5f,D2D1::ColorF(0xffffff),600,DWRITE_TEXT_ALIGNMENT_CENTER,1);
+        }else{
+            p.Text(L"内存清理",{15,12,baseWidth-15,30},12,white,500);
+            p.Ring(baseWidth/2,74,34,used,ringColor,6.0f);
+            p.CardValue(pct,{baseWidth/2-30,60,baseWidth/2+30,88},17.0f,white,700,DWRITE_TEXT_ALIGNMENT_CENTER,1);
+            p.CardValue(value.capacity,{12,114,baseWidth-12,132},10.0f,muted,400,DWRITE_TEXT_ALIGNMENT_CENTER,1);
+            D2D1_RECT_F btn{16,140,baseWidth-16,168};
+            p.Fill(btn,p.theme.Accent(),10);
+            p.Text(L"立即清理",btn,11.5f,D2D1::ColorF(0xffffff),600,DWRITE_TEXT_ALIGNMENT_CENTER,1);
+        }
     }else if(kind==L"text"){
         text(Str(content,L"title"),{14,13,baseWidth-14,47},12);
         text(Str(content,L"body"),{14,53,baseWidth-14,baseHeight-12},Str(content,L"bodySize")==L"l"?22.0f:Str(content,L"bodySize")==L"s"?13.0f:16.0f);
@@ -243,31 +267,34 @@ void Window::RefreshResourceCards()
     if(foregroundFolder||sessionPaused||!IsWindowVisible(hwnd)||IsIconic(hwnd)||(app.model.desktopRuntime&&!desktopVisibility))return;
     auto board=app.model.Find(boardId);
     if(!board)return;
-    int statusCount=0,storageCount=0;
+    int statusCount=0,storageCount=0,memoryCleanCount=0;
     for(auto const &tile:board->tiles){
         if(!tile.card)continue;
         auto type=Str(tile.card,L"type");
-        if(type!=L"system.status"&&type!=L"system.storage")continue;
+        if(type!=L"system.status"&&type!=L"system.storage"&&type!=L"system.memory-clean")continue;
         auto r=RootBounds(tile.key);
         if(r.right<=0||r.bottom<=0||r.left>=width||r.top>=height||r.right<=r.left||r.bottom<=r.top)continue;
-        if(type==L"system.status")++statusCount;else ++storageCount;
+        if(type==L"system.status")++statusCount;else if(type==L"system.storage")++storageCount;else ++memoryCleanCount;
     }
-    if(!statusCount&&!storageCount){resourceFrame.reset();return;}
+    int storageTotal=storageCount+memoryCleanCount;
+    if(!statusCount&&!storageTotal){resourceFrame.reset();return;}
     if(!desktopSurface||!desktopStamp.valid||GridEditing()||!ProjectionReady()){
         resourceFrame.reset();DrawCards(true);return;
     }
     NativeResourceFrame next;
     next.root=rootRedraws;next.dpi=dpi;next.signedIn=app.model.honorSignedIn;
     if(statusCount)next.status=NativeResourceFrame::ReadStatus(app.model.cardData);
-    if(storageCount)next.storage=NativeResourceFrame::ReadStorage(app.model.cardData);
-    if(resourceFrame)resourceFrame->SkipUnchanged(next,statusCount,storageCount);
-    if(!statusCount&&!storageCount)return;
+    if(storageTotal)next.storage=NativeResourceFrame::ReadStorage(app.model.cardData);
+    if(resourceFrame)resourceFrame->SkipUnchanged(next,statusCount,storageTotal);
+    if(!statusCount&&!storageTotal)return;
     auto before=cardRedraws;
     // Invalidate before any fallible draw. A partial result must be retried.
     if(resourceFrame)resourceFrame->root=-1;
     cardPaintFailed=false;
-    DrawCards(true,statusCount&&storageCount?L"":statusCount?L"system.status":L"system.storage");
-    if(!cardPaintFailed&&cardRedraws-before==statusCount+storageCount&&desktopStamp.valid&&rootRedraws==next.root)
+    int kinds=(statusCount?1:0)+(storageCount?1:0)+(memoryCleanCount?1:0);
+    std::wstring target=kinds==1?(statusCount?L"system.status":storageCount?L"system.storage":L"system.memory-clean"):L"";
+    DrawCards(true,target);
+    if(!cardPaintFailed&&cardRedraws-before==statusCount+storageTotal&&desktopStamp.valid&&rootRedraws==next.root)
     {
         if(!resourceFrame)resourceFrame=std::make_unique<NativeResourceFrame>();
         *resourceFrame=std::move(next);
@@ -298,7 +325,7 @@ void Window::PaintReadyCards(bool resources,std::wstring const &filter,SYSTEMTIM
     if(filter==L"system.clipboard-image"){SyncCardBackdrops();if(!desktopStamp.valid){Draw();return;}}
     for(auto const &tile:board->tiles){
         if(!tile.card)continue;
-        auto type=Str(tile.card,L"type");bool resource=type==L"system.status"||type==L"system.storage";
+        auto type=Str(tile.card,L"type");bool resource=type==L"system.status"||type==L"system.storage"||type==L"system.memory-clean";
         auto custom=tile.card.TryLookup(L"custom");std::wstring kind;
         if(custom&&custom.ValueType()==JsonValueType::Object)kind=Str(custom.GetObject(),L"kind");
         bool clock=type==L"system.clock"||type==L"system.calendar"||type==L"system.week"||kind==L"clock"||kind==L"countdown";

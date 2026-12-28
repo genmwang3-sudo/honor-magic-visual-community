@@ -1525,6 +1525,7 @@ inline void NativeBar::Update(JsonObject const &snapshot, JsonObject const &scre
     bool moving=!dock&&NativeMoveYieldsBar(app.model.preferences,dragOnMonitor,!shell.windowHooks.empty(),intersects,activeMove);
     if (fullscreen || (moving&&!startOverlay))
     {
+        if(fullscreen&&shell.toast&&shell.toast->visible)shell.toast->Hide(false);
         if(dock){SuppressFullscreen();return;}
         KillTimer(hwnd,91);KillTimer(hwnd,92);KillTimer(hwnd,93);hidePending=false;showPending=false;
         HideBarTooltip();
@@ -2464,7 +2465,9 @@ inline void NativeBar::ScheduleHide()
         overlap = overlap || (Num(rect, L"left") < full.right && Num(rect, L"right") > full.left &&
                               Num(rect, L"top") < full.bottom && Num(rect, L"bottom") > full.top);
     }
-    if(dock&&application&&Str(settings,L"hideMode")!=L"Always"){
+    // Each monitor judges only its own windows: focus is global, so focusing the other
+    // monitor's desktop must not reveal a Dock that is still covered here.
+    if(dock&&Str(settings,L"hideMode")!=L"Always"){
         // The projection legitimately has no focused row for auxiliary/Shell
         // windows. That is not evidence that existing applications stopped
         // covering the Dock. Keep the real-foreground desktop policy above,

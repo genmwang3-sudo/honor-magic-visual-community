@@ -37,6 +37,9 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
     private NativePowerSubscription? powerSubscription;
     private string page="桌面";
     private bool savingToggle;
+    private string memoryStatus="正在检测…",memoryCleanResult="";
+    private long memoryProbedAt;private bool memoryProbing,memoryCleaning;
+    private const long MemoryProbeIntervalMs=15_000;
     private bool closingWithMotion;
     private bool closeReady;
     private nint settingsRoleWindow;
@@ -624,8 +627,7 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
         }else if(page=="通知与提示"){
             RenderNotificationPlacement();
         }else if(page=="省电"){
-            Row(Group("内存调度", "gauge"),"闲置应用工作集整理（实验）",subtitle:"默认关闭。仅处理所有窗口均已最小化的其它应用：通常等待 10 分钟，高内存压力时等待 2 分钟；播放媒体、交互或节电时暂停。减少应用驻留页不保证整机占用百分比下降，恢复应用可能补页。",control:Toggle(preferences.ExternalAppMemoryScheduling,v=>preferences.ExternalAppMemoryScheduling=v));
-            var power=CommunityPreferences.Power();var g=Group("当前", "battery");Row(g,"电源模式",controller.PowerMode+" · "+(power.Plugged?"已接通电源":"使用电池"));Row(g,"低功耗渲染",power.Saver?"已生效":"未生效");var behavior=Group("自动跟随 Windows", "monitor");Row(behavior,"节电时降低渲染","自动",subtitle:"Windows 节电会限制原生毛玻璃，关闭节电后自动恢复。");var after=Group("节电时", "battery-low");Row(after,"背景材质",dark?"深黑实色":"浅白实色");Row(after,"动画","仅保留操作反馈");
+            var power=CommunityPreferences.Power();var g=Group("当前", "battery");Row(g,"电源模式",controller.PowerMode+" · "+(power.Plugged?"已接通电源":"使用电池"));Row(g,"低功耗渲染",power.Saver?"已生效":"未生效");var behavior=Group("自动跟随 Windows", "monitor");Row(behavior,"节电时降低渲染","自动",subtitle:"Windows 节电会限制原生毛玻璃，关闭节电后自动恢复。");var after=Group("节电时", "battery-low");Row(after,"背景材质",dark?"深黑实色":"浅白实色");Row(after,"动画","仅保留操作反馈");RenderMemory();
         }else if(page=="互联"){
             RenderInterconnect();
         }else if(page=="账号"){
@@ -658,6 +660,71 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
             var g=Group("了解 magic 视界", "info");Link(g,"magic 视界官方版本",()=>Open("https://www.honor.com/cn/tech/magic-vision/"));Link(g,"magic 视界社区版介绍",()=>Open(new Uri(Path.Combine(AppContext.BaseDirectory,"community-intro.html")).AbsoluteUri+"?version="+Uri.EscapeDataString(AppController.Version)));Row(Group("版本", "tag"),"当前版本",AppController.Version);var links=Group("支持", "message-square-text");Link(links,"检查更新",()=>CommunityUpdateWindow.Open(controller.Root));Link(links,"建议和反馈",()=>{var feedback=new FeedbackWindow(controller,this);feedback.Show();});Link(links,"第三方组件说明",()=>Open(Path.Combine(AppContext.BaseDirectory,"community-licenses.html")));
             Link(links,"联系我们",()=>CommunityContactWindow.Open(controller.Root));
         }
+    }
+    private void RenderMemory()
+    {
+        var policy=PureNaturalConfig.Load(controller.Root);
+        if(!gallery&&!memoryProbing&&(memoryProbedAt==0||Environment.TickCount64-memoryProbedAt>=MemoryProbeIntervalMs))ProbeMemoryService();
+        var memory=Group("内存治理与调度", "gauge");
+        Row(memory,"后台服务",gallery?"已连接（LocalSystem）":memoryStatus);
+        var result=new TextBlock{Text=memoryCleanResult,Foreground=muted,FontSize=SettingsType.Caption,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,0,10,0)};
+        var clean=new Button{Content=memoryCleaning?"清理中…":"清理",MinWidth=64,Height=28,Padding=new(14,0,14,0),IsEnabled=!gallery&&!memoryCleaning};
+        clean.Click+=async(_,_)=>{
+            if(memoryCleaning)return;
+            memoryCleaning=true;clean.IsEnabled=false;clean.Content="清理中…";
+            controller.Log("pure_natural_clean_requested",new{trigger="manual"});
+            try{var outcome=await Task.Run(()=>PureNaturalScheduler.CleanNow((name,value)=>controller.Log(name,value)));memoryCleanResult=outcome?.Summary??"清理未完成，请稍后重试";}
+            catch(Exception e)when(e is not OutOfMemoryException){controller.Log("pure_natural_clean_failed",new{error=e.Message});memoryCleanResult="清理失败";}
+            memoryCleaning=false;result.Text=memoryCleanResult;clean.Content="清理";clean.IsEnabled=true;
+        };
+        var action=new StackPanel{Orientation=Orientation.Horizontal};action.Children.Add(result);action.Children.Add(clean);
+        Row(memory,"立即清理内存",control:action);
+        Row(memory,"定时清理系统工作集",subtitle:"按设定间隔通过 LocalSystem 服务执行温和清理；全屏或节电时自动跳过",control:MemoryToggle(policy.SystemMemoryClean,"定时清理系统工作集",(p,v)=>p.SystemMemoryClean=v));
+        Row(memory,"清理间隔",control:IntervalChoice(policy.SystemCleanIntervalMs,!gallery&&policy.SystemMemoryClean));
+        Row(memory,"空闲时整理自有进程内存",subtitle:"裁剪社区版及其子进程工作集，接管桌面后顺带整理空闲的资源管理器；私有提交内存保持不变",control:Toggle(preferences.WorkingSetTrim,v=>preferences.WorkingSetTrim=v));
+        Row(memory,"闲置挂起自有进程",subtitle:"仅处理社区版自身进程，默认关闭",control:MemoryToggle(policy.OwnedProcessFreeze,"闲置挂起自有进程",(p,v)=>p.OwnedProcessFreeze=v));
+        Row(memory,"闲置应用工作集整理（实验）",subtitle:"默认关闭。仅处理所有窗口均已最小化的其它应用：通常等待 10 分钟，高内存压力时等待 2 分钟；播放媒体、交互或节电时暂停。",control:Toggle(preferences.ExternalAppMemoryScheduling,v=>preferences.ExternalAppMemoryScheduling=v));
+    }
+    private ToggleButton MemoryToggle(bool value,string title,Action<PureNaturalPolicy,bool> set)
+    {
+        var button=Toggle(value,null);
+        button.IsEnabled=button.IsEnabled&&!gallery;
+        AutomationProperties.SetName(button,title);
+        button.Click+=(_,_)=>{
+            motionUntil=Environment.TickCount64+(MotionAllowed?NativeSettingsMotion.DurationMs+30:0);
+            try{savingToggle=true;var policy=PureNaturalConfig.Load(controller.Root);set(policy,button.IsChecked==true);PureNaturalConfig.Save(controller.Root,policy);controller.SetStatus("内存治理设置已保存。");controller.ReloadMemorySchedule?.Invoke();}
+            catch(Exception ex){MessageBox.Show(this,ex.Message,"设置未保存");Render();}
+            finally{savingToggle=false;}
+        };
+        return button;
+    }
+    private static readonly int[] CleanIntervals=[600_000,900_000,1_800_000,3_600_000];
+    private Button IntervalChoice(int currentMs,bool enabled)
+    {
+        var button=new Button{Content=$"{currentMs/60_000} 分钟 ▾",MinWidth=64,Height=28,Padding=new(14,0,14,0),VerticalAlignment=VerticalAlignment.Center,IsEnabled=enabled};
+        AutomationProperties.SetName(button,"清理间隔");
+        button.Click+=(_,_)=>{
+            var menu=new ContextMenu{Background=surface,Foreground=ink,PlacementTarget=button,Placement=PlacementMode.Bottom};
+            foreach(int ms in CleanIntervals){var item=new MenuItem{Header=$"{ms/60_000} 分钟",Foreground=ink,Background=surface,IsCheckable=true,IsChecked=ms==currentMs};item.Click+=(_,_)=>SaveCleanInterval(ms,button);menu.Items.Add(item);}
+            menu.IsOpen=true;
+        };
+        return button;
+    }
+    private void SaveCleanInterval(int ms,Button button)
+    {
+        motionUntil=Environment.TickCount64+(MotionAllowed?NativeSettingsMotion.DurationMs+30:0);
+        try{savingToggle=true;var policy=PureNaturalConfig.Load(controller.Root);policy.SystemCleanIntervalMs=ms;PureNaturalConfig.Save(controller.Root,policy);controller.SetStatus("内存治理设置已保存。");controller.ReloadMemorySchedule?.Invoke();}
+        catch(Exception ex){MessageBox.Show(this,ex.Message,"设置未保存");return;}
+        finally{savingToggle=false;}
+        button.Content=$"{ms/60_000} 分钟 ▾";
+    }
+    private async void ProbeMemoryService()
+    {
+        memoryProbing=true;string status;
+        try{status=await Task.Run(()=>!MemoryServiceClient.Installed()?"未安装或未运行":MemoryServiceClient.Send("health",1000)?.Contains("\"ok\":true",StringComparison.Ordinal)==true?"已连接（LocalSystem）":"已安装但未响应");}
+        catch(Exception e)when(e is not OutOfMemoryException){controller.Log("memory_service_probe_failed",new{error=e.Message});status="未安装或未运行";}
+        memoryProbing=false;memoryStatus=status;memoryProbedAt=Environment.TickCount64;
+        if(page=="省电")RequestRender();
     }
     internal void ExportPage(string name,string path,int exportHeight=580)
     {

@@ -73,6 +73,17 @@
       ]
     },
     {
+      "type": "system.memory-clean",
+      "title": "内存清理",
+      "sizes": [
+        { "columns": 2, "rows": 1 },
+        { "columns": 2, "rows": 2 }
+      ],
+      "dataSources": [
+        "system.memory"
+      ]
+    },
+    {
       "type": "system.clipboard-image",
       "responsive": { "minColumns": 1, "maxColumns": 4, "minRows": 1, "maxRows": 3 },
       "title": "图片剪贴板",

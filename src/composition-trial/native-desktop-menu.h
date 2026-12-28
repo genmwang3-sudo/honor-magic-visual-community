@@ -171,17 +171,26 @@ struct NativeDesktopMenu : std::enable_shared_from_this<NativeDesktopMenu> {
     r.Insert(L"extended",JsonValue::CreateBooleanValue((GetKeyState(VK_SHIFT)&0x8000)!=0));
     app.Request(r, std::move(reply));
   }
+  void LowerDesktopWindows() const {
+    if (!app.model.desktopRuntime)
+      return;
+    for (auto const &win : app.windows)
+      if (win->hwnd && win->folderId.empty())
+        SetWindowPos(win->hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+  }
   void Cancel() {
     if (!live)
       return;
     live = false;ResetPreparedChildren();
     Menus(app).Close(false);
+    LowerDesktopWindows();
     if (physical)
       Request(L"dismiss");
     FinishDock();
   }
   void Close() {
     Menus(app).Close(false);
+    LowerDesktopWindows();
     live = false;ResetPreparedChildren();
     FinishDock();
   }
@@ -419,6 +428,7 @@ struct NativeDesktopMenu : std::enable_shared_from_this<NativeDesktopMenu> {
         AppendInterconnect(rows);
         rows.Append(Row(L"grid-settings",L"桌面图标设置",L"settings"));
         rows.Append(Row(L"desktop-sort",L"排序方式",L"sort",true,L"submenu"));
+        rows.Append(Row(L"desktop-organize",L"一键整理桌面",L"sort"));
       }
       if(b&&b->paged){
         if(w->folderId.empty())rows.Append(Row(L"page-divider",L"",L"",false,L"separator"));
@@ -884,6 +894,9 @@ struct NativeDesktopMenu : std::enable_shared_from_this<NativeDesktopMenu> {
       auto mode=id.rfind(L"sort-mode:",0)==0?id.substr(10):b->sortMode;
       bool descending=id==L"sort-descending"?true:id==L"sort-ascending"?false:b->sortDescending;
       Close();if(physical)Request(L"dismiss");JsonObject r;Put(r,L"op",std::wstring(L"desktop-sort"));Put(r,L"board",board);Put(r,L"mode",mode);r.Insert(L"descending",JsonValue::CreateBooleanValue(descending));app.Request(r);return;
+    }
+    if(id==L"desktop-organize"){
+      Close();if(physical)Request(L"dismiss");JsonObject r;Put(r,L"op",std::wstring(L"desktop-organize"));Put(r,L"board",board);app.Request(r);return;
     }
     if (id == L"retry") {
       if(desktopFailed){

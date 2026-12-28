@@ -1468,7 +1468,7 @@ void Window::Activate(std::wstring const &key)
     auto t = Find(key);
     if (!t)
         return;
-    if(t->card){if(Str(t->card,L"type")==NativeStartSearchCard::Type){BeginStartSearch(key);return;}if(Str(t->card,L"type")==L"system.handoff"){CardAction(key,L"handoff-copy");return;}if(Str(t->card,L"type")==L"system.todo"||Str(t->card,L"type")==L"system.week"){CardAction(key,L"todo-edit",-1);return;}if(Str(t->card,L"type")==L"system.clipboard-image"){CardAction(key,L"image-copy");return;}if(Str(t->card,L"type")==L"system.storage"){CardAction(key,L"cleanup");return;}auto custom=t->card.TryLookup(L"custom");if(custom&&custom.ValueType()==JsonValueType::Object&&Str(custom.GetObject(),L"kind")==L"shortcut")CardAction(key,L"shortcut",0);return;}
+    if(t->card){if(Str(t->card,L"type")==NativeStartSearchCard::Type){BeginStartSearch(key);return;}if(Str(t->card,L"type")==L"system.handoff"){CardAction(key,L"handoff-copy");return;}if(Str(t->card,L"type")==L"system.todo"||Str(t->card,L"type")==L"system.week"){CardAction(key,L"todo-edit",-1);return;}if(Str(t->card,L"type")==L"system.clipboard-image"){CardAction(key,L"image-copy");return;}if(Str(t->card,L"type")==L"system.storage"){CardAction(key,L"cleanup");return;}if(Str(t->card,L"type")==L"system.memory-clean"){CardAction(key,L"memory-clean");return;}auto custom=t->card.TryLookup(L"custom");if(custom&&custom.ValueType()==JsonValueType::Object&&Str(custom.GetObject(),L"kind")==L"shortcut")CardAction(key,L"shortcut",0);return;}
     if (!t->folder.empty())
     {
         OpenFolder(key);
@@ -2771,6 +2771,13 @@ LRESULT Window::Message(UINT m, WPARAM w, LPARAM l)
                 desktopPointerRaisePending=false;
                 position.flags|=SWP_NOZORDER;
             }
+            if(!(position.flags&SWP_NOZORDER)&&position.hwndInsertAfter!=HWND_BOTTOM&&folderId.empty()){
+                // The foreground is briefly null while a closing menu hands
+                // activation back to a desktop surface; that must not lift it.
+                HWND foreground=GetForegroundWindow();wchar_t cls[80]{};
+                bool showDesktop=foreground&&GetClassNameW(foreground,cls,80)&&(!wcscmp(cls,L"Progman")||!wcscmp(cls,L"WorkerW"));
+                if(!showDesktop)position.hwndInsertAfter=HWND_BOTTOM;
+            }
             desktopShowIntentPending=0;
             if(MagicDesktopShowCancels(&position))MagicDesktopShowClear(hwnd);
             else if(MagicDesktopShowRequest(hwnd,&position,desktopPointerRaisePending||desktopPointerFocusDepth))
@@ -2932,6 +2939,10 @@ LRESULT Window::Message(UINT m, WPARAM w, LPARAM l)
                 }
                 else if(Str(tile->card,L"type")==L"system.clipboard-image")CardAction(tile->key,L"image-copy");
                 else if(Str(tile->card,L"type")==L"system.storage"&&app.model.honorSignedIn&&x>=14&&x<=128&&y>=142&&y<=165)CardAction(tile->key,L"cleanup");
+                else if(Str(tile->card,L"type")==L"system.memory-clean"){
+                    bool hitBtn=content.y<120?(x>=64&&x<=content.x-10&&y>=42&&y<=76):(x>=14&&x<=content.x-14&&y>=136&&y<=172);
+                    if(hitBtn)CardAction(tile->key,L"memory-clean");
+                }
                 else if(Str(tile->card,L"type")==L"system.todo"||Str(tile->card,L"type")==L"system.week"){
                     float tw=content.x,th=content.y;
                     float tx=x,ty=y;

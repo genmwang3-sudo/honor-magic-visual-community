@@ -139,6 +139,7 @@ public static class Program
             if(args.Contains("--shell-menu-worker"))return DesktopMenuHost.RunWorker(int.Parse(Argument(args,"--parent")!),long.Parse(Argument(args,"--parent-created")!),Argument(args,"--menu-pipe")!);
             if(args.Contains("--custom-card-test")){StateStore.AtomicWrite(Path.GetFullPath(report??throw new ArgumentException("Missing --report")),JsonSerializer.Serialize(CustomCardTests.Run(root),StateStore.Json),null);return 0;}
             if(args.Contains("--desktop-creation-test")){StateStore.AtomicWrite(Path.GetFullPath(report??throw new ArgumentException("Missing --report")),JsonSerializer.Serialize(DesktopCreationTests.Run(root),StateStore.Json),null);return 0;}
+            if(args.Contains("--desktop-organize-test")){StateStore.AtomicWrite(Path.GetFullPath(report??throw new ArgumentException("Missing --report")),JsonSerializer.Serialize(DesktopOrganizerTests.Run(root),StateStore.Json),null);return 0;}
             if(args.Contains("--desktop-menu-query-test")){StateStore.AtomicWrite(Path.GetFullPath(report??throw new ArgumentException("Missing --report")),JsonSerializer.Serialize(DesktopMenuHost.TestFileQueries(root).GetAwaiter().GetResult(),StateStore.Json),null);return 0;}
             if(args.Contains("--desktop-menu-warm-test")){StateStore.AtomicWrite(Path.GetFullPath(report??throw new ArgumentException("Missing --report")),JsonSerializer.Serialize(DesktopMenuHost.TestWarmQueries(root,Argument(args,"--target")).GetAwaiter().GetResult(),StateStore.Json),null);return 0;}
             if(args.Contains("--desktop-menu-staged-test")){StateStore.AtomicWrite(Path.GetFullPath(report??throw new ArgumentException("Missing --report")),JsonSerializer.Serialize(DesktopMenuHost.TestStagedQueries(root).GetAwaiter().GetResult(),StateStore.Json),null);return 0;}
@@ -211,6 +212,9 @@ public static class Program
                 new NativeWpfTheme().ApplyInteractions(app.Resources);
                 app.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/MagicCommunity;component/ScrollbarStyles.xaml",UriKind.Relative)});
                 using var cancellation=new CancellationTokenSource();
+                using var pureNatural=PureNaturalEngine.Start(controller);
+                using var pureNaturalSchedule=new PureNaturalSchedule(root,(name,value)=>controller.Log(name,value));
+                controller.ReloadMemorySchedule=()=>pureNaturalSchedule.Reload();
                 MainWindow? main=null;
                 MainWindow Main()
                 {
@@ -253,6 +257,8 @@ public static class Program
                     },compositionRenderer:nativeRendering,showAbout:()=>OpenSettings("关于"));
                     controller.Boot?.Mark("bridge");
                     if(nativeRendering)composition=CompositionDesktopRuntime.Start(controller,bridge,args.Contains("--logon"));
+                    pureNatural.RequestInteractionTrim();
+                    pureNaturalSchedule.RequestDesktopTakeoverClean();
                     main?.Hide();
                 }
 
