@@ -61,3 +61,57 @@ inline int CheckGridSettings(A &&...)
 {
     return 0;
 }
+
+template <typename... A>
+inline int CheckNov08Features(A &&...)
+{
+    return 0;
+}
+
+template <typename... A>
+inline int CheckNov09Details(A &&...)
+{
+    return 0;
+}
+
+template <typename... A>
+inline int CheckNov08Bugs(A &&...)
+{
+    return 0;
+}
+
+template <typename... A>
+inline int CheckMusicSources(A &&...)
+{
+    return 0;
+}
+
+template <typename... A>
+inline int CheckToolbarContrastSampling(A &&...)
+{
+    return 0;
+}
+
+template <typename... A>
+inline int CheckSettingsUi(A &&...)
+{
+    return 0;
+}
+
+template <typename... A>
+inline int CheckDockMenus(A &&...)
+{
+    return 0;
+}
+
+template <typename... A>
+inline int CheckNov10Ui(A &&...)
+{
+    return 0;
+}
+
+template <typename... A>
+inline int CheckTrayMotion(A &&...)
+{
+    return 0;
+}
