@@ -1,6 +1,7 @@
 #include "providers.h"
 #include <mmdeviceapi.h>
 #include <audiopolicy.h>
+#include <audioclient.h>
 namespace magic::system
 {
 namespace
@@ -190,6 +191,16 @@ JsonObject MixerProvider::Subscribe(bool enabled)
         {
             impl->Prepare();
         }
+        catch (winrt::hresult_error const &error)
+        {
+            impl->Release();
+            // A temporary absence of the default output should not prevent opening the panel.
+            // Keep demand, so the next audio event can establish the session callbacks.
+            if (error.code() == AUDCLNT_E_DEVICE_INVALIDATED || error.code() == HRESULT_FROM_WIN32(ERROR_NOT_FOUND))
+                return Health();
+            impl->subscribed = false;
+            throw;
+        }
         catch (...)
         {
             impl->subscribed = false;
@@ -200,12 +211,13 @@ JsonObject MixerProvider::Subscribe(bool enabled)
     return Health();
 }
 JsonObject MixerProvider::Read()
+try
 {
     impl->Prepare();
     winrt::com_ptr<IAudioSessionEnumerator> enumeration;
     winrt::check_hresult(impl->manager->GetSessionEnumerator(enumeration.put()));
     int count = 0;
-    enumeration->GetCount(&count);
+    winrt::check_hresult(enumeration->GetCount(&count));
     std::map<std::wstring, std::unique_ptr<Session>> next;
     JsonArray rows;
     for (int n = 0; n < std::min(count, 64); n++)
@@ -276,6 +288,13 @@ JsonObject MixerProvider::Read()
     Text(result, L"deviceId", impl->endpoint);
     result.Insert(L"sessions", rows);
     return result;
+}
+catch (winrt::hresult_error const &)
+{
+    // Even the same endpoint id can now have a different audio session manager.
+    // Drop the dead callbacks, preserving subscription intent for Prepare().
+    impl->Release();
+    throw;
 }
 JsonObject MixerProvider::Set(JsonObject const &args)
 {

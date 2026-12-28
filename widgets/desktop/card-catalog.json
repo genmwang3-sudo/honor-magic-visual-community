@@ -1,8 +1,19 @@
 {
   "apiVersion": 1,
   "types": [
+    {"type":"system.start-search", "responsive": { "minColumns": 3, "maxColumns": 6, "minRows": 1, "maxRows": 1 },"title":"Windows 搜索","sizes":[{"columns":3,"rows":1},{"columns":4,"rows":1},{"columns":5,"rows":1},{"columns":6,"rows":1}],"dataSources":[]},
     {
-      "type": "system.clock",
+      "type": "system.weibo",
+      "responsive": { "minColumns": 1, "maxColumns": 4, "minRows": 1, "maxRows": 3 },
+      "title": "微博热搜",
+      "sizes": [
+        {"columns": 4, "rows": 2},
+        {"columns": 4, "rows": 3}
+      ],
+      "dataSources": []
+    },
+    {
+      "type": "system.clock", "responsive": { "minColumns": 2, "maxColumns": 4, "minRows": 1, "maxRows": 2 },
       "title": "时钟",
       "sizes": [
         { "columns": 2, "rows": 1 },
@@ -15,10 +26,11 @@
         "system.minute"
       ]
     },
-    { "type": "system.handoff", "title": "文本交接台", "sizes": [{"columns":4,"rows":2},{"columns":2,"rows":2},{"columns":2,"rows":1}], "dataSources":["system.handoff"] },
-    { "type": "system.media", "title": "音乐播放器", "sizes": [{"columns":4,"rows":2},{"columns":2,"rows":2},{"columns":2,"rows":1}], "dataSources":["system.media"] },
-    { "type": "system.honor-service", "title": "荣耀服务中心", "sizes": [{"columns":4,"rows":2},{"columns":2,"rows":2}], "dataSources":["system.honor-services"] },
-    { "type": "system.week", "title": "周视图", "sizes": [{ "columns": 4, "rows": 3 }, { "columns": 4, "rows": 2 }], "dataSources": ["system.todo", "system.day"] },
+    { "type": "system.bilibili", "responsive": { "minColumns": 4, "maxColumns": 4, "minRows": 2, "maxRows": 3 }, "title": "B 站关注动态", "sizes": [{"columns":4,"rows":2},{"columns":4,"rows":3}], "dataSources":["system.bilibili"] },
+    { "type": "system.handoff", "responsive": { "minColumns": 2, "maxColumns": 4, "minRows": 1, "maxRows": 2 }, "title": "文本交接台", "sizes": [{"columns":4,"rows":2},{"columns":2,"rows":2},{"columns":2,"rows":1}], "dataSources":["system.handoff"] },
+    { "type": "system.media", "responsive": { "minColumns": 2, "maxColumns": 4, "minRows": 1, "maxRows": 2 }, "title": "音乐播放器", "sizes": [{"columns":4,"rows":2},{"columns":2,"rows":2},{"columns":2,"rows":1}], "dataSources":["system.media"] },
+    { "type": "system.honor-service", "responsive": { "minColumns": 2, "maxColumns": 4, "minRows": 2, "maxRows": 2 }, "title": "荣耀服务中心", "sizes": [{"columns":4,"rows":2},{"columns":2,"rows":2}], "dataSources":["system.honor-services"] },
+    { "type": "system.week", "responsive": { "minColumns": 4, "maxColumns": 4, "minRows": 2, "maxRows": 3 }, "title": "周视图", "sizes": [{ "columns": 4, "rows": 3 }, { "columns": 4, "rows": 2 }], "dataSources": ["system.todo", "system.day"] },
     {
       "type": "system.calendar",
       "title": "日历",
@@ -62,6 +74,7 @@
     },
     {
       "type": "system.clipboard-image",
+      "responsive": { "minColumns": 1, "maxColumns": 4, "minRows": 1, "maxRows": 3 },
       "title": "图片剪贴板",
       "sizes": [
         {
@@ -82,7 +95,7 @@
       ]
     },
     {
-      "type": "system.weather",
+      "type": "system.weather", "responsive": { "minColumns": 2, "maxColumns": 4, "minRows": 1, "maxRows": 3 },
       "title": "天气",
       "sizes": [
         {
@@ -96,6 +109,10 @@
         {
           "columns": 4,
           "rows": 2
+        },
+        {
+          "columns": 4,
+          "rows": 3
         }
       ],
       "dataSources": [
@@ -122,6 +139,7 @@
     },
     {
       "type": "system.todo",
+      "responsive": { "minColumns": 1, "maxColumns": 4, "minRows": 1, "maxRows": 3 },
       "title": "待办事项",
       "sizes": [
         {
@@ -130,6 +148,38 @@
         }
       ],
       "dataSources": []
+    },
+    {
+      "type": "system.battery",
+      "title": "耗电看板",
+      "responsive": {"minColumns": 1, "maxColumns": 4, "minRows": 1, "maxRows": 3},
+      "preferPresets": true,
+      "sizes": [{"columns": 2, "rows": 2}, {"columns": 2, "rows": 1}, {"columns": 4, "rows": 2}, {"columns": 4, "rows": 3}],
+      "dataSources": ["system.power"]
+    },
+    {
+      "type": "system.recorder",
+      "title": "录音",
+      "responsive": {"minColumns": 1, "maxColumns": 4, "minRows": 1, "maxRows": 3},
+      "preferPresets": true,
+      "sizes": [{"columns": 2, "rows": 2}, {"columns": 2, "rows": 1}, {"columns": 4, "rows": 2}, {"columns": 4, "rows": 3}],
+      "dataSources": ["system.recorder"]
+    },
+    {
+      "type": "system.screen-time",
+      "title": "屏幕使用时长",
+      "responsive": {"minColumns": 1, "maxColumns": 4, "minRows": 1, "maxRows": 3},
+      "preferPresets": true,
+      "sizes": [{"columns": 4, "rows": 2}, {"columns": 2, "rows": 1}, {"columns": 2, "rows": 2}, {"columns": 4, "rows": 3}],
+      "dataSources": ["system.screen-usage"]
+    },
+    {
+      "type": "system.countdown",
+      "title": "倒数日",
+      "responsive": {"minColumns": 1, "maxColumns": 4, "minRows": 1, "maxRows": 3},
+      "preferPresets": true,
+      "sizes": [{"columns": 2, "rows": 2}, {"columns": 2, "rows": 1}, {"columns": 2, "rows": 3}, {"columns": 4, "rows": 2}],
+      "dataSources": ["system.day"]
     }
   ]
 }

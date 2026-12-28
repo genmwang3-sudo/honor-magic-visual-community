@@ -232,6 +232,7 @@ class NativePopupProvider final : public IRawElementProviderSimple,
         GetWindowRect(owner->hwnd, &rect);
         if (key.empty())
         {
+            if(owner->trayHostFixed)rect=owner->ContentScreenRect();
             *out = {static_cast<double>(rect.left), static_cast<double>(rect.top),
                     static_cast<double>(rect.right - rect.left), static_cast<double>(rect.bottom - rect.top)};
             return S_OK;
@@ -283,7 +284,8 @@ class NativePopupProvider final : public IRawElementProviderSimple,
         if (!owner)
             return UIA_E_ELEMENTNOTAVAILABLE;
         POINT p{static_cast<LONG>(x), static_cast<LONG>(y)};
-        ScreenToClient(owner->hwnd, &p);
+        if(!ScreenToClient(owner->hwnd,&p))return S_OK;
+        if(!owner->Modal()&&!owner->PanelContains(p.x*96/owner->dpi,p.y*96/owner->dpi))return S_OK;
         int i = owner->Hit(p.x * 96 / owner->dpi, p.y * 96 / owner->dpi);
         return RowNode(*owner, i, out);
     }
@@ -306,6 +308,7 @@ class NativePopupProvider final : public IRawElementProviderSimple,
         int i = Index();
         if (!owner || i < 0)
             return UIA_E_ELEMENTNOTAVAILABLE;
+        if(owner->kind==L"@magic/calendar-popup"){owner->CalendarReveal(i);return S_OK;}
         if(owner->FunctionalPanel()&&!owner->functionalPinned.contains(owner->rows[i].id)){
             auto r=owner->rows[i].rect;if(r.top<owner->functionalTop)owner->scroll=std::max(0,owner->scroll-static_cast<int>(std::ceil((owner->functionalTop-r.top)/56)));
             else if(r.bottom>owner->functionalBottom)owner->scroll+=static_cast<int>(std::ceil((r.bottom-owner->functionalBottom)/56));owner->BuildRows();owner->Draw();return S_OK;

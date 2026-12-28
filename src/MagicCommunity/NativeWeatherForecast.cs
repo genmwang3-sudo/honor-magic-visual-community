@@ -11,7 +11,7 @@ internal static class NativeWeatherForecast
         "https://api.open-meteo.com/v1/forecast?latitude="+latitude.ToString("F5",CultureInfo.InvariantCulture)+
         "&longitude="+longitude.ToString("F5",CultureInfo.InvariantCulture)+
         "&current=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min"+
-        "&hourly=temperature_2m,weather_code,is_day&forecast_days=5&timezone=auto";
+        "&hourly=temperature_2m,weather_code,is_day,precipitation_probability&forecast_days=5&timezone=auto";
 
     internal static void Validate(JsonElement data)
     {

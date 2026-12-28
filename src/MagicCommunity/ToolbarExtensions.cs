@@ -121,13 +121,14 @@ internal sealed class ToolbarExtensions : IAsyncDisposable
         bool present=projected["monitors"]!.AsArray().OfType<JsonObject>().Any(m=>m["toolbar"]?.GetValue<bool>()==true);
         bool changed;lock(gate){changed=present!=toolbarPresent||!configured.SetEquals(ids);configured=ids;toolbarPresent=present;}if(changed)Pulse();
     }
-    internal void Project(JsonObject projected){
+    internal void Project(JsonObject projected, bool freshCatalog=false){
         lock(gate){
             projected["toolbarExtensionDiscovery"]=JsonSerializer.SerializeToNode(discovery,ToolbarProtocol.Json);
-            var menu=projected["toolbarModules"]!.AsArray();for(int i=menu.Count-1;i>=0;i--)if(menu[i]?["external"]?.GetValue<bool>()==true)menu.RemoveAt(i);
+            var menu=projected["toolbarModules"]!.AsArray();if(!freshCatalog)for(int i=menu.Count-1;i>=0;i--)if(menu[i]?["external"]?.GetValue<bool>()==true)menu.RemoveAt(i);
             foreach(string id in preferences.Keys.Concat(catalog.Keys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)){
                 var p=preferences.GetValueOrDefault(id);var d=catalog.GetValueOrDefault(id);string name=d?.Manifest.DisplayName??p?.DisplayName??id;
-                menu.Add(new JsonObject{["id"]="extension:"+id,["extensionId"]=id,["label"]=name+" · 外部扩展",["icon"]="CgExtensionAdd",["external"]=true,["extensionEnabled"]=p?.Enabled==true,["status"]=slots.GetValueOrDefault(id)?.Status??statuses.GetValueOrDefault(id,"disabled")});
+                var slot = slots.GetValueOrDefault(id);
+                menu.Add(new JsonObject{["id"]="extension:"+id,["extensionId"]=id,["label"]=name+" · 外部扩展",["icon"]="CgExtensionAdd",["external"]=true,["extensionEnabled"]=p?.Enabled==true,["status"]=slot?.Status??statuses.GetValueOrDefault(id,"disabled"),["centerAction"]=ControlCenterAction(slot) is not null});
             }
             foreach(string section in new[]{"left","center","right"})foreach(var row in projected["toolbar"]![section]!.AsArray().OfType<JsonObject>()){
                 string id=FromSource(row["plugin"]?.GetValue<string>()??"");if(id.Length==0)id=row["nativeExtension"]?.GetValue<string>()??"";if(!ToolbarProtocol.ValidId(id))continue;
@@ -146,6 +147,27 @@ internal sealed class ToolbarExtensions : IAsyncDisposable
             slot.States.Writer.TryWrite(true);
         }
     }
+    private static string? ControlCenterAction(Slot? slot)
+    {
+        if (slot?.Granted != true || slot.Snapshot is not { } snapshot) return null;
+        var actions = ToolbarProtocol.Actions(snapshot.Content).Take(2).ToArray();
+        return actions.Length == 1 ? actions[0] : null;
+    }
+
+    internal Task InvokeControlCenter(string id)
+    {
+        string action, session;
+        long revision;
+        lock (gate)
+        {
+            var slot = slots.GetValueOrDefault(id);
+            action = ControlCenterAction(slot) ?? throw new InvalidOperationException("该扩展当前没有可用的单一操作。");
+            session = slot!.Session;
+            revision = slot.Snapshot!.Revision;
+        }
+        return Invoke(id, session, revision, action);
+    }
+
     internal async Task Invoke(string id,string session,long revision,string action){
         ToolbarHostClient client;Slot selected;lock(gate){
             if(!slots.TryGetValue(id,out var slot)||!slot.Granted||slot.Session!=session||slot.Client is null||slot.Snapshot is not {} snapshot||snapshot.Revision!=revision||!ToolbarProtocol.Actions(snapshot.Content).Contains(action))throw new InvalidOperationException("扩展内容已变化，请重新点击。");

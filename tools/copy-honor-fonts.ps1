@@ -2,8 +2,9 @@ param([Parameter(Mandatory)][string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $output = [IO.Path]::GetFullPath($OutputDirectory)
-if (-not $output.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) {
-    throw 'Font output must stay within this worktree.'
+. (Join-Path $root 'tools/dev/owned-build-path.ps1')
+if (-not(Test-MagicOwnedBuildPath -SourceRoot $root -Path $output -LegacyRoot $root)) {
+    throw 'Font output must stay within its real owned build area.'
 }
 $source = Join-Path $root 'assets/honor-fonts'
 $manifest = Get-Content -LiteralPath (Join-Path $source 'manifest.json') -Raw | ConvertFrom-Json

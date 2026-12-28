@@ -35,10 +35,22 @@ double ApplyPhysicalBrightness(BrightnessPhysical const &physical,std::wstring c
     if(!EnumDisplayDevicesW(monitor.c_str(),0,&device,EDD_GET_DEVICE_INTERFACE_NAME)||BrightnessMonitorKey(device.DeviceID)!=expectedKey)throw std::invalid_argument("Brightness display identity changed");
     DWORD minimum=0,current=0,maximum=0;
     if(!QueryPhysicalBrightness(physical.handle,minimum,current,maximum))throw std::runtime_error("External brightness display is unavailable");
-    auto target=PhysicalBrightnessValue(value,minimum,maximum);
+    auto target=PhysicalBrightnessValue(value,minimum,maximum);DWORD before=current;bool readback=false;
     if(!SetMonitorBrightness(physical.handle,target))winrt::throw_last_error();
-    if(!QueryPhysicalBrightness(physical.handle,minimum,current,maximum))throw std::runtime_error("External brightness readback failed");
-    return (current-minimum)/static_cast<double>(maximum-minimum);
+    // Some DDC devices acknowledge before the physical setting is applied.
+    // Never call an unchanged readback a successful adjustment. Retry reads
+    // only (not writes), with at most three 100 ms delays. Device call latency
+    // is additional; there is no background polling or repeated write.
+    for(unsigned attempt=0;attempt<4;++attempt){
+        if(attempt)Sleep(100);
+        readback=QueryPhysicalBrightness(physical.handle,minimum,current,maximum);
+        if(readback&&target>=minimum&&target<=maximum&&current==target)return (current-minimum)/static_cast<double>(maximum-minimum);
+    }
+    if(!readback)throw std::runtime_error("副屏亮度读回失败，请检查连接和显示器的 DDC/CI 设置。");
+    // A monitor may quantize its hardware steps. Report the actual read value
+    // only when it moved toward the target; an ignored write is never success.
+    if(target>=minimum&&target<=maximum&&std::abs(static_cast<double>(current)-target)<std::abs(static_cast<double>(before)-target))return (current-minimum)/static_cast<double>(maximum-minimum);
+    throw std::runtime_error("显示器未确认目标亮度，请检查显示器的 DDC/CI、HDR 或自动亮度设置。");
 }
 struct BrightnessState{
     std::mutex gate;std::atomic<bool> active{false};std::shared_ptr<ChangeState> changes;
@@ -147,8 +159,9 @@ struct BrightnessProvider::Impl{
         auto deadline=GetTickCount64()+3000;
         for(int i=0;i<64&&GetTickCount64()<deadline;i++){winrt::com_ptr<IWbemClassObject> row;ULONG count=0;auto hr=rows->Next(500,1,row.put(),&count);winrt::check_hresult(hr);if(count)visit(row.get());else if(hr==WBEM_S_FALSE)break;}
     }
-    unsigned generation=0;
-    void Collect(){
+    unsigned generation=0,physicalDiscoveries=0;ULONGLONG lastCollectMs=0;
+    void Collect(bool physical=true){
+        auto started=GetTickCount64();if(physical)++physicalDiscoveries;
         std::map<std::wstring,BrightnessState::Item> found;
         std::map<std::wstring,double> sizes;
         if(service)try{
@@ -156,11 +169,11 @@ struct BrightnessProvider::Impl{
             Query(L"SELECT * FROM WmiMonitorBrightnessMethods WHERE Active=TRUE",[&](auto row){auto id=Property(row,L"InstanceName");if(found.contains(id))found[id].path=Property(row,L"__PATH");});
             std::erase_if(found,[](auto const &entry){return entry.second.path.empty();});
         }catch(winrt::hresult_error const &e){error=e.code();found.clear();}
-        if(service)try{
+        if(service&&physical)try{
             Query(L"SELECT * FROM WmiMonitorBasicDisplayParams WHERE Active=TRUE",[&](auto row){double x=Integer(row,L"MaxHorizontalImageSize"),y=Integer(row,L"MaxVerticalImageSize");if(x>0&&y>0&&x<400&&y<400)sizes[BrightnessMonitorKey(Property(row,L"InstanceName"))]=std::hypot(x,y)/2.54;});
         }catch(winrt::hresult_error const &){ }
-        struct Context{decltype(found)*items;decltype(sizes)*sizes;unsigned generation,count=0;};
-        Context context{&found,&sizes,++generation};
+        struct Context{decltype(found)*items;decltype(sizes)*sizes;unsigned generation,count=0;bool physical;};
+        Context context{&found,&sizes,++generation,0,physical};
         EnumDisplayMonitors(nullptr,nullptr,[](HMONITOR monitor,HDC,LPRECT,LPARAM data)->BOOL{
             auto &context=*reinterpret_cast<Context*>(data);if(++context.count>16)return FALSE;
             MONITORINFOEXW info{};info.cbSize=sizeof(info);if(!GetMonitorInfoW(monitor,&info))return TRUE;
@@ -169,6 +182,9 @@ struct BrightnessProvider::Impl{
             auto metadata=[&](BrightnessState::Item &item){item.monitor=info.szDevice;item.monitorKey=key;item.name=device.DeviceString;item.primary=(info.dwFlags&MONITORINFOF_PRIMARY)!=0;item.inches=inches;item.width=info.rcMonitor.right-info.rcMonitor.left;item.height=info.rcMonitor.bottom-info.rcMonitor.top;};
             bool wmi=false;for(auto &[id,item]:*context.items)if(BrightnessMonitorKey(id)==key){metadata(item);wmi=true;}
             if(wmi)return TRUE;
+            // Startup needs internal brightness events, not slow DDC probing.
+            // Opening display/quick settings explicitly discovers externals.
+            if(!context.physical){BrightnessState::Item item;item.id=L"pending:"+std::wstring(info.szDevice);item.available=false;metadata(item);(*context.items)[item.id]=std::move(item);return TRUE;}
             DWORD count=0;BrightnessPhysicalBatch batch;auto &monitors=batch.values;
             if(GetNumberOfPhysicalMonitorsFromHMONITOR(monitor,&count)&&count>0&&count<=8){monitors.resize(count);if(!GetPhysicalMonitorsFromHMONITOR(monitor,count,monitors.data())){for(auto &m:monitors)if(m.hPhysicalMonitor){DestroyPhysicalMonitor(m.hPhysicalMonitor);m.hPhysicalMonitor=nullptr;}monitors.clear();}}
             if(monitors.empty()){
@@ -186,33 +202,34 @@ struct BrightnessProvider::Impl{
         },reinterpret_cast<LPARAM>(&context));
         // Destruction of old physical handles happens outside the data lock.
         {std::scoped_lock lock(state->gate);state->items.swap(found);state->noticeDisplay.clear();}
+        lastCollectMs=GetTickCount64()-started;
     }
-    void Start(){
+    void Start(bool physical=false){
         if(state->active)return;
         try{
             winrt::com_ptr<IWbemLocator> locator;winrt::check_hresult(CoCreateInstance(CLSID_WbemLocator,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(locator.put())));
             winrt::check_hresult(locator->ConnectServer(WmiString(L"ROOT\\WMI").get(),nullptr,nullptr,nullptr,WBEM_FLAG_CONNECT_USE_MAX_WAIT,nullptr,nullptr,service.put()));
             winrt::check_hresult(CoSetProxyBlanket(service.get(),RPC_C_AUTHN_WINNT,RPC_C_AUTHZ_NONE,nullptr,RPC_C_AUTHN_LEVEL_CALL,RPC_C_IMP_LEVEL_IMPERSONATE,nullptr,EOAC_NONE));
         }catch(winrt::hresult_error const &e){error=e.code();service=nullptr;}
-        Collect();state->active=true;
+        Collect(physical);state->active=true;
         if(service){sink.attach(new BrightnessEvents(state));auto hr=service->ExecNotificationQueryAsync(WmiString(L"WQL").get(),WmiString(L"SELECT * FROM WmiMonitorBrightnessEvent").get(),0,nullptr,sink.get());events=SUCCEEDED(hr);error=hr;}
     }
 };
 BrightnessProvider::BrightnessProvider(std::shared_ptr<ChangeState> state):impl(std::make_unique<Impl>(std::move(state))){}
 BrightnessProvider::~BrightnessProvider(){impl->Stop();}
 JsonObject BrightnessProvider::Read(bool refresh){
-    if(refresh){{std::scoped_lock lock(impl->gate);if(impl->state->active)impl->Collect();else impl->Start();}impl->state->changes->Notify(2048);}
+    if(refresh){{std::scoped_lock lock(impl->gate);if(impl->state->active)impl->Collect();else impl->Start(true);}impl->state->changes->Notify(2048);}
     JsonObject result;JsonArray displays;std::scoped_lock lock(impl->state->gate);
     bool available=false;for(auto const &[id,item]:impl->state->items){JsonObject row;Text(row,L"id",id);Number(row,L"value",item.value/100.0);Text(row,L"monitorId",item.monitor);Text(row,L"name",item.name);Flag(row,L"primary",item.primary);Flag(row,L"available",item.available);Text(row,L"transport",item.physical?L"ddc":item.path.empty()?L"unsupported":L"wmi");Number(row,L"diagonalInches",item.inches);Number(row,L"widthPx",item.width);Number(row,L"heightPx",item.height);available|=item.available;displays.Append(row);}
     result.Insert(L"feedback",BrightnessNoticeSnapshot(*impl->state));
-    Flag(result,L"available",impl->state->active&&available);Flag(result,L"events",impl->events);result.Insert(L"displays",displays);return result;
+    Flag(result,L"available",impl->state->active&&available);Flag(result,L"subscribed",impl->state->active);Flag(result,L"events",impl->events);result.Insert(L"displays",displays);return result;
 }
 JsonObject BrightnessProvider::Subscribe(bool enabled){
     std::scoped_lock lock(impl->gate);
-    if(!enabled)impl->Stop();else if(!impl->service)try{impl->Start();}catch(winrt::hresult_error const &error){impl->error=error.code();impl->Stop();}
+    if(!enabled)impl->Stop();else if(!impl->state->active)try{impl->Start();}catch(winrt::hresult_error const &error){impl->error=error.code();impl->Stop();}
     return Read();
 }
-JsonObject BrightnessProvider::Health()const{JsonObject r;Flag(r,L"subscribed",impl->state->active);Flag(r,L"events",impl->events);Number(r,L"callbacks",impl->state->callbacks);{std::scoped_lock lock(impl->state->gate);Number(r,L"physicalHandles",std::count_if(impl->state->items.begin(),impl->state->items.end(),[](auto const &i){return static_cast<bool>(i.second.physical);}));}Number(r,L"hresult",static_cast<LONG>(impl->error));Flag(r,L"polling",false);return r;}
+JsonObject BrightnessProvider::Health()const{std::scoped_lock gate(impl->gate);JsonObject r;Flag(r,L"subscribed",impl->state->active);Flag(r,L"events",impl->events);Number(r,L"callbacks",impl->state->callbacks);{std::scoped_lock lock(impl->state->gate);Number(r,L"physicalHandles",std::count_if(impl->state->items.begin(),impl->state->items.end(),[](auto const &i){return static_cast<bool>(i.second.physical);}));}Number(r,L"physicalDiscoveryRuns",impl->physicalDiscoveries);Number(r,L"lastCollectMs",static_cast<double>(impl->lastCollectMs));Number(r,L"hresult",static_cast<LONG>(impl->error));Flag(r,L"polling",false);return r;}
 JsonObject BrightnessProvider::Set(JsonObject const &args){
     double value=args.GetNamedNumber(L"value",-1);if(!std::isfinite(value)||value<0||value>1)throw std::invalid_argument("Brightness value outside 0..1");
     auto id=RequiredText(args,L"displayId",1024);std::scoped_lock lock(impl->gate);BrightnessState::Item item;

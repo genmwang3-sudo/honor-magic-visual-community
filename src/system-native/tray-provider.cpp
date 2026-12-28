@@ -1,5 +1,6 @@
 #include "providers.h"
 #include "../tray-capture/protocol.h"
+#include "../shared/tray-process-identity.h"
 #include <shellapi.h>
 #include <wincodec.h>
 #include <wincrypt.h>
@@ -88,13 +89,18 @@ std::wstring EncodeIcon(BYTE const *premultiplied,ULONG width,ULONG height)
         text.pop_back();
     return text;
 }
-bool RemoveStaleProperty(HWND window)
+bool RemoveStaleProperty(HWND window, std::map<ATOM, std::wstring> &detachedAtoms)
 {
-    auto atom = ATOM(reinterpret_cast<ULONG_PTR>(GetPropW(window, MAGIC_TRAY_PROPERTY)));
-    if (!atom)
+    auto value = reinterpret_cast<ULONG_PTR>(GetPropW(window, MAGIC_TRAY_PROPERTY));
+    if (!value)
         return true;
+    if (value < 0xc000 || value > 0xffff)
+        return false;
+    auto atom = static_cast<ATOM>(value);
     wchar_t name[100]{};
-    if (!GlobalGetAtomNameW(atom, name, 100) || std::wstring(name).rfind(L"Local\\MagicNativeTray-", 0) != 0)
+    constexpr std::wstring_view prefix = L"Local\\MagicNativeTray-";
+    UINT length = GlobalGetAtomNameW(atom, name, 100);
+    if (length != prefix.size() + 32 || !std::wstring_view(name, length).starts_with(prefix))
         return false;
     Handle mapping{OpenFileMappingW(FILE_MAP_READ, FALSE, name)};
     bool stale = false;
@@ -117,10 +123,11 @@ bool RemoveStaleProperty(HWND window)
         }
         UnmapViewOfFile(shared);
     }
-    if (stale && reinterpret_cast<ULONG_PTR>(GetPropW(window, MAGIC_TRAY_PROPERTY)) == atom)
+    auto property = reinterpret_cast<HANDLE>(value);
+    if (stale && GetPropW(window, MAGIC_TRAY_PROPERTY) == property &&
+        RemovePropW(window, MAGIC_TRAY_PROPERTY) == property)
     {
-        RemovePropW(window, MAGIC_TRAY_PROPERTY);
-        GlobalDeleteAtom(atom);
+        detachedAtoms.emplace(atom, name);
         return true;
     }
     return false;
@@ -130,6 +137,28 @@ struct WindowTarget
     HWND window;
     DWORD pid, thread;
 };
+bool HasTrayAtom(std::vector<WindowTarget> const &windows, ATOM atom)
+{
+    auto property = reinterpret_cast<HANDLE>(ULONG_PTR(atom));
+    return std::any_of(windows.begin(), windows.end(), [&](auto const &target) {
+        return GetPropW(target.window, MAGIC_TRAY_PROPERTY) == property;
+    });
+}
+std::vector<WindowTarget> UnclaimedTargets(std::vector<WindowTarget> const &observed)
+{
+    std::map<ATOM, std::wstring> detachedAtoms;
+    std::vector<WindowTarget> available;
+    for (auto const &target : observed)
+        if (RemoveStaleProperty(target.window, detachedAtoms))
+            available.push_back(target);
+
+    // One lease publishes the same atom on multiple taskbars. Keep its name
+    // valid until every verified window that still refers to it is detached.
+    for (auto const &[atom, name] : detachedAtoms)
+        if (!HasTrayAtom(observed, atom) && GlobalFindAtomW(name.c_str()) == atom)
+            GlobalDeleteAtom(atom);
+    return available;
+}
 std::vector<WindowTarget> Targets(HWND fixture, DWORD parent)
 {
     std::vector<WindowTarget> targets;
@@ -174,12 +203,15 @@ struct TrayProvider::Impl
     std::shared_ptr<ChangeState> signal;
     DWORD parent;
     std::mutex gate;
+    std::mutex actionGate;
+    std::wstring hoveredLease, hoveredIcon;
     std::map<std::wstring, Cached> cache;
     Handle mapping, event, stopped{CreateEventW(nullptr, TRUE, FALSE, nullptr)},
         response{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
     MagicTrayShared *shared = nullptr;
     ATOM atom = 0;
     std::vector<WindowTarget> targets;
+    std::vector<WindowTarget> observedTargets;
     std::vector<HHOOK> hooks;
     HMODULE library = nullptr;
     std::wstring captureDirectory, capturePath;
@@ -229,11 +261,11 @@ struct TrayProvider::Impl
             row.data = item;
             if (!row.processCreated)
             {
+                row.processCreated=MagicTrayProcessIdentity(item.ownerPid,0);
                 Handle process{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, item.ownerPid)};
                 if (process.value)
                     try
                     {
-                        row.processCreated = Created(process);
                         row.path = Image(process);
                     }
                     catch (...)
@@ -249,9 +281,15 @@ struct TrayProvider::Impl
     }
     void Stop()
     {
-        for (auto const &t : targets)
-            if (reinterpret_cast<ULONG_PTR>(GetPropW(t.window, MAGIC_TRAY_PROPERTY)) == atom)
-                RemovePropW(t.window, MAGIC_TRAY_PROPERTY);
+        std::scoped_lock actionLock(actionGate);
+        hoveredLease.clear();hoveredIcon.clear();
+        if (atom)
+        {
+            auto property = reinterpret_cast<HANDLE>(ULONG_PTR(atom));
+            for (auto const &t : targets)
+                if (GetPropW(t.window, MAGIC_TRAY_PROPERTY) == property)
+                    RemovePropW(t.window, MAGIC_TRAY_PROPERTY);
+        }
         if (active && atom)
         {
             UINT release = RegisterWindowMessageW(MAGIC_TRAY_RELEASE);
@@ -276,7 +314,7 @@ struct TrayProvider::Impl
         mapping.value = nullptr;
         event.value ? CloseHandle(event.value) : 0;
         event.value = nullptr;
-        if (atom)
+        if (atom && !HasTrayAtom(observedTargets, atom))
             GlobalDeleteAtom(atom);
         atom = 0;
         if (library)
@@ -289,9 +327,12 @@ struct TrayProvider::Impl
         // per restart or racing Explorer's asynchronous module release.
         capturePath.clear(); captureDirectory.clear();
         targets.clear();
+        observedTargets.clear();
         {
             std::scoped_lock lock(gate);
             cache.clear();
+            std::scoped_lock owners(signal->trayOwnersGate);
+            signal->trayOwners.clear();
         }
         active = false;
     }
@@ -310,13 +351,16 @@ struct TrayProvider::Impl
         try
         {
             fixture = test;
-            targets = Targets(test, parent);
-            if (targets.empty())
+            observedTargets = Targets(test, parent);
+            if (observedTargets.empty())
                 throw std::runtime_error("Windows taskbar unavailable");
-            DWORD targetPid = targets[0].pid;
-            for (auto const &t : targets)
+            DWORD targetPid = observedTargets[0].pid;
+            for (auto const &t : observedTargets)
                 if (t.pid != targetPid)
                     throw std::runtime_error("Mixed taskbar processes are not supported");
+            targets = UnclaimedTargets(observedTargets);
+            if (targets.empty())
+                throw std::runtime_error("No Windows taskbar is available for native tray capture");
             auto name = L"Local\\MagicNativeTray-" + NewToken();
             auto eventName = name + L"-changed";
             mapping.value =
@@ -388,7 +432,7 @@ struct TrayProvider::Impl
             });
             for (auto const &t : targets)
             {
-                if (GetPropW(t.window, MAGIC_TRAY_PROPERTY) && !RemoveStaleProperty(t.window))
+                if (GetPropW(t.window, MAGIC_TRAY_PROPERTY))
                     throw std::runtime_error("Another native tray capture owns the taskbar");
                 Check(SetPropW(t.window, MAGIC_TRAY_PROPERTY, reinterpret_cast<HANDLE>(ULONG_PTR(atom))) != FALSE);
                 if (threads.insert(t.thread).second)
@@ -442,6 +486,8 @@ JsonObject TrayProvider::Health() const
     JsonObject result;
     Flag(result, L"subscribed", impl->active);
     Number(result, L"nativeHooks", double(impl->hooks.size()));
+    Number(result, L"captureTargets", double(impl->targets.size()));
+    Number(result, L"skippedTargets", double(impl->observedTargets.size() - impl->targets.size()));
     {
         std::scoped_lock lock(impl->gate);
         Number(result, L"cachedIcons", double(impl->cache.size()));
@@ -457,11 +503,12 @@ JsonObject TrayProvider::Read()
     if (impl->desired && !impl->fixture)
     {
         auto current = Targets(nullptr, impl->parent);
-        bool changed = current.size() != impl->targets.size();
+        bool changed = current.size() != impl->observedTargets.size();
         if (!changed)
             for (size_t i = 0; i < current.size(); ++i)
-                changed |= current[i].window != impl->targets[i].window || current[i].pid != impl->targets[i].pid ||
-                           current[i].thread != impl->targets[i].thread;
+                changed |= current[i].window != impl->observedTargets[i].window ||
+                           current[i].pid != impl->observedTargets[i].pid ||
+                           current[i].thread != impl->observedTargets[i].thread;
         if (changed)
         {
             impl->Stop();
@@ -472,6 +519,7 @@ JsonObject TrayProvider::Read()
     }
     if (impl->active && impl->dropped.load() != impl->resynced)
     {
+        std::scoped_lock actionLock(impl->actionGate);
         impl->resynced = impl->dropped.load();
         impl->shared->action = 0;
         InterlockedIncrement(&impl->shared->request);
@@ -483,12 +531,26 @@ JsonObject TrayProvider::Read()
     JsonObject result = Health();
     JsonArray rows;
     std::scoped_lock lock(impl->gate);
+    {
+        // Publish and validate under the same lock as the destroy notification.
+        // A process may exit without sending NIM_DELETE.
+        std::scoped_lock owners(impl->signal->trayOwnersGate);
+        auto &watched = impl->signal->trayOwners;
+        watched.clear();
+        std::erase_if(impl->cache, [&](auto const &entry) {
+            auto const &data = entry.second.data;
+            HWND owner = reinterpret_cast<HWND>(data.ownerHwnd);
+            DWORD pid = 0;
+            GetWindowThreadProcessId(owner, &pid);
+            if (pid != data.ownerPid) return true;
+            watched.insert(owner);
+            return false;
+        });
+    }
+    Number(result, L"cachedIcons", double(impl->cache.size()));
     for (auto &[id, row] : impl->cache)
     {
-        DWORD pid = 0;
-        GetWindowThreadProcessId(reinterpret_cast<HWND>(row.data.ownerHwnd), &pid);
-        if (pid != row.data.ownerPid)
-            continue;
+        DWORD pid = row.data.ownerPid;
         if (row.data.state & NIS_HIDDEN)
             continue;
         JsonObject item;
@@ -541,36 +603,74 @@ JsonObject TrayProvider::Read()
 }
 JsonObject TrayProvider::Action(JsonObject const &args)
 {
+    std::scoped_lock actionLock(impl->actionGate);
     if (!impl->active)
         throw std::invalid_argument("Tray capture is not active");
     auto id = RequiredText(args, L"iconId", 64);
     auto verb = RequiredText(args, L"action", 32);
+    bool hoverEnter = verb == L"hover-enter", hoverLeave = verb == L"hover-leave", hover = hoverEnter || hoverLeave;
+    POINT hoverPoint{};
     ULONG action = verb == L"activate"       ? 1
                    : verb == L"context"      ? 2
                    : verb == L"double-click" ? 3
                    : verb == L"middle"       ? 4
+                   : hoverEnter              ? MAGIC_TRAY_HOVER_ENTER
+                   : hoverLeave              ? MAGIC_TRAY_HOVER_LEAVE
                                              : 0;
     if (!action)
         throw std::invalid_argument("Unsupported tray action");
+    auto hoverResult = [](bool accepted, wchar_t const *reason) { JsonObject r;Flag(r,L"accepted",accepted);Flag(r,L"ownerForegroundGranted",false);Text(r,L"reason",reason);return r; };
+    std::wstring lease;
+    if(hover){
+        lease=RequiredText(args,L"hoverLease",96);
+        if(hoverLeave&&(impl->hoveredLease!=lease||impl->hoveredIcon!=id))return hoverResult(false,L"stale-hover-lease");
+    }
     MagicTrayEntry offered{}; uint64_t ownerCreated = 0;
+    bool upwardMenu = false;
     {
         std::scoped_lock lock(impl->gate);
         auto item = impl->cache.find(id);
         if (item == impl->cache.end())
+        {
+            if(hoverLeave){impl->hoveredLease.clear();impl->hoveredIcon.clear();return hoverResult(false,L"icon-expired");}
             throw std::invalid_argument("Tray icon expired");
+        }
         offered = item->second.data;
+        auto const &path = item->second.path;
+        constexpr std::wstring_view honorSuffix = L"\\HONOR\\PCManager\\PCManager.exe";
+        upwardMenu = (path.size() >= honorSuffix.size() &&
+                      _wcsicmp(path.c_str() + path.size() - honorSuffix.size(), honorSuffix.data()) == 0) ||
+                     wcscmp(offered.tooltip, L"荣耀电脑管家") == 0;
         ownerCreated = item->second.processCreated;
     }
     DWORD livePid = 0; GetWindowThreadProcessId(reinterpret_cast<HWND>(offered.ownerHwnd), &livePid);
-    // Query-only owners (including protected vendor utilities) need not grant
-    // SYNCHRONIZE. Keep the HWND/PID/creation identity check used at capture.
-    Handle owner{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, offered.ownerPid)};
-    if (!owner.value) winrt::throw_last_error();
-    DWORD exitCode=0;
-    if (livePid != offered.ownerPid || !ownerCreated || Created(owner) != ownerCreated ||
-        !GetExitCodeProcess(owner,&exitCode) || exitCode!=STILL_ACTIVE)
+    if(livePid!=offered.ownerPid)throw std::invalid_argument("Tray owner expired");
+    // A protected owner can expose its system process sequence without granting
+    // a process handle. Both paths retain an exact process-instance identity.
+    if(!ownerCreated)throw winrt::hresult_error(E_ACCESSDENIED,L"无法核验托盘进程的身份，Windows 限制了访问。");
+    auto liveIdentity=MagicTrayProcessIdentity(offered.ownerPid,ownerCreated);
+    if(!liveIdentity)winrt::throw_last_error();
+    if (liveIdentity != ownerCreated)
         throw std::invalid_argument("Tray owner expired");
-    bool ownerForegroundGranted = AllowSetForegroundWindow(offered.ownerPid) != FALSE;
+    if(hover){
+        double expected=args.GetNamedNumber(L"hoverVersion",-1);
+        if((offered.version!=0&&offered.version!=NOTIFYICON_VERSION&&offered.version!=NOTIFYICON_VERSION_4)||expected!=offered.version){
+            if(hoverLeave){impl->hoveredLease.clear();impl->hoveredIcon.clear();}
+            return hoverResult(false,L"callback-version-unavailable");
+        }
+        if(hoverEnter){
+            auto source=reinterpret_cast<HWND>(std::stoull(RequiredText(args,L"hoverWindow",32)));
+            double sourcePid=args.GetNamedNumber(L"hoverSourcePid",0);DWORD actualPid=0;GetWindowThreadProcessId(source,&actualPid);
+            if(!sourcePid||sourcePid!=actualPid||!IsWindowVisible(source))return hoverResult(false,L"source-expired");
+            auto bounds=args.GetNamedObject(L"hoverBounds");
+            auto coordinate=[&](wchar_t const*k){double n=bounds.GetNamedNumber(k);if(!std::isfinite(n)||n!=std::trunc(n)||n < -32768||n>32767)throw std::invalid_argument("Hover bounds outside callback coordinates");return LONG(n);};
+            RECT rect{coordinate(L"left"),coordinate(L"top"),coordinate(L"right"),coordinate(L"bottom")},sourceRect{},clipped{};
+            if(IsRectEmpty(&rect)||!GetWindowRect(source,&sourceRect)||!IntersectRect(&clipped,&rect,&sourceRect)||!EqualRect(&rect,&clipped)||!GetCursorPos(&hoverPoint)||!PtInRect(&rect,hoverPoint)||GetAncestor(WindowFromPoint(hoverPoint),GA_ROOT)!=source)
+                return hoverResult(false,L"pointer-left-source");
+        }
+    }
+    if(hoverEnter&&impl->hoveredLease==lease&&impl->hoveredIcon==id)return hoverResult(true,L"already-entered");
+    bool ownerForegroundGranted = !hover && AllowSetForegroundWindow(offered.ownerPid) != FALSE;
     auto number = [&](wchar_t const *key) {
         double n = args.GetNamedNumber(key, 0);
         if (!std::isfinite(n) || n < -32768 || n > 32767)
@@ -580,8 +680,16 @@ JsonObject TrayProvider::Action(JsonObject const &args)
     ResetEvent(impl->response);
     impl->shared->action = action;
     impl->shared->actionToken = offered.token;
-    impl->shared->x = number(L"x");
-    impl->shared->y = number(L"y");
+    impl->shared->x = hoverEnter ? hoverPoint.x : number(L"x");
+    impl->shared->y = hoverEnter ? hoverPoint.y : number(L"y");
+    if (action == 2 && upwardMenu && offered.version == NOTIFYICON_VERSION_4 && !args.GetNamedBoolean(L"anchorResolved", false))
+    {
+        POINT point{impl->shared->x, impl->shared->y};
+        MONITORINFO mi{sizeof(mi)};
+        if (GetMonitorInfoW(MonitorFromPoint(point, MONITOR_DEFAULTTONULL), &mi) &&
+            point.y < mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top) / 2)
+            impl->shared->y = std::clamp<LONG>(mi.rcWork.bottom - 1, -32768, 32767);
+    }
     LONG request = InterlockedIncrement(&impl->shared->request);
     UINT message = RegisterWindowMessageW(MAGIC_TRAY_COMMAND);
     DWORD_PTR sent = 0;
@@ -591,6 +699,8 @@ JsonObject TrayProvider::Action(JsonObject const &args)
     LONG error = impl->shared->result;
     if (error != ERROR_SUCCESS)
         winrt::throw_hresult(HRESULT_FROM_WIN32(error));
+    if(hoverEnter){impl->hoveredLease=lease;impl->hoveredIcon=id;}
+    else if(hoverLeave||!hover){impl->hoveredLease.clear();impl->hoveredIcon.clear();}
     JsonObject result;
     Flag(result, L"accepted", true);
     Flag(result, L"ownerForegroundGranted", ownerForegroundGranted);

@@ -11,7 +11,7 @@ public sealed partial class CommunitySettingsWindow
     {
         var prefs = preferences.NotificationPlacement;
         var screens = controller.Screens.OrderByDescending(s => s.Primary).ToArray();
-        var group = Group("位置");
+        var group = Group("位置", "map-pin");
         Row(group, "主副屏自动切换", subtitle: "跟随当前交互窗口，使用对应屏幕保存的位置", control: Toggle(prefs.AutoSwitch, v => prefs.AutoSwitch = v,rebuild:true));
         if (screens.Length == 0) { Row(group,"暂未检测到显示器"); return; }
         var screen = screens.FirstOrDefault(s => s.Id == notificationEditingMonitor) ?? screens[0];
@@ -31,20 +31,20 @@ public sealed partial class CommunitySettingsWindow
         }
         var position=prefs.For(screen.Id);
         bool portrait=screen.PixelHeight>screen.PixelWidth;
-        var preview=new Grid { Height=portrait?300:222, MaxWidth=portrait?270:540, Margin=new(16,12,16,10), HorizontalAlignment=HorizontalAlignment.Stretch };
+        var preview=new Grid { Height=portrait?300:222, MaxWidth=portrait?270:540, Margin=new(0,12,0,10), HorizontalAlignment=HorizontalAlignment.Stretch };
         preview.RowDefinitions.Add(new(){Height=GridLength.Auto});preview.RowDefinitions.Add(new(){Height=new(1,GridUnitType.Star)});preview.RowDefinitions.Add(new(){Height=GridLength.Auto});
         for(int c=0;c<3;c++)preview.ColumnDefinitions.Add(new(){Width=new(1,GridUnitType.Star)});
-        var frame=new Border { CornerRadius=new(18), Background=dark?new SolidColorBrush(Color.FromRgb(49,52,58)):new SolidColorBrush(Color.FromRgb(235,238,244)), BorderBrush=muted,BorderThickness=new(1),Opacity=.6};
+        var frame = new NativeSmoothBorder { Background = new NativeWpfTheme(dark).WindowSidebar, BorderBrush = divider, BorderThickness = new(1) };
         Grid.SetColumnSpan(frame,3);Grid.SetRowSpan(frame,3);preview.Children.Add(frame);
         string[] anchors=["top-left","top-center","top-right","bottom-left","bottom-center","bottom-right"];
         string[] labels=["左上","中上","右上","左下","中下","右下"];
         for(int i=0;i<6;i++)
         {
-            string anchor=anchors[i]; var button=new Button { Content=labels[i], MinHeight=36,Margin=new(5,12,5,12),Padding=new(6,4,6,4),Background=position.Anchor==anchor?SystemColors.HighlightBrush:surface,Foreground=position.Anchor==anchor?SystemColors.HighlightTextBrush:ink,IsEnabled=!controller.Store.ReadOnly };
+            string anchor=anchors[i]; var button=new Button { Content=labels[i], MinHeight=36,Margin=new(5,12,5,12),Padding=new(6,4,6,4),Background=position.Anchor==anchor?new NativeWpfTheme(dark).Accent:surface,Foreground=position.Anchor==anchor?SystemColors.HighlightTextBrush:ink,IsEnabled=!controller.Store.ReadOnly };
             Grid.SetColumn(button,i%3);Grid.SetRow(button,i<3?0:2);
             button.Click+=(_,_)=>SaveNotificationPosition(()=>prefs.Set(screen.Id,new(){Anchor=anchor}));preview.Children.Add(button);
         }
-        var center=new TextBlock { Text=(screen.Primary?"主屏幕":"副屏幕")+" · "+(portrait?"竖屏":"横屏")+"\n"+labels[Array.IndexOf(anchors,position.Anchor)]+" · 偏移 "+position.X+", "+position.Y+" px",TextAlignment=TextAlignment.Center,TextWrapping=TextWrapping.Wrap,FontSize=13,Foreground=ink,VerticalAlignment=VerticalAlignment.Center,Margin=new(8)};
+        var center=new TextBlock { Text=(screen.Primary?"主屏幕":"副屏幕")+" · "+(portrait?"竖屏":"横屏")+"\n"+labels[Array.IndexOf(anchors,position.Anchor)]+" · 偏移 "+position.X+", "+position.Y+" px",TextAlignment=TextAlignment.Center,TextWrapping=TextWrapping.Wrap,FontSize=SettingsType.Body,Foreground=ink,VerticalAlignment=VerticalAlignment.Center,Margin=new(8)};
         Grid.SetRow(center,1);Grid.SetColumnSpan(center,3);preview.Children.Add(center);group.Children.Add(preview);
         var fine=new Grid { Width=150,Height=120,Margin=new(0,8,0,8) };
         for(int i=0;i<3;i++){fine.RowDefinitions.Add(new());fine.ColumnDefinitions.Add(new());}
@@ -55,16 +55,51 @@ public sealed partial class CommunitySettingsWindow
         }
         Adjust("←",-4,0,0,1);Adjust("↑",0,-4,1,0);Adjust("归零",0,0,1,1,true);Adjust("↓",0,4,1,2);Adjust("→",4,0,2,1);
         Row(group,"微调位置",subtitle:"每次移动 4 px，自动限制在可用范围",control:fine);
-        Row(Group("统一应用"),"通知、音量、亮度与输入法提示",subtitle:"音量与亮度仍支持拖动滑块及鼠标滚轮调节");
-        Link(Group("恢复"),"恢复所有通知位置",()=>SaveNotificationPosition(()=>{preferences.NotificationPlacement=new();notificationEditingMonitor=null;}));
+        RenderNotificationHints();
+        Link(Group("恢复", "refresh-cw"),"恢复所有通知位置",()=>SaveNotificationPosition(()=>{preferences.NotificationPlacement=new();notificationEditingMonitor=null;}));
     }
+    private void RenderNotificationHints()
+    {
+        var group = Group("社区版提醒", "bell");
+        var message = new TextBlock { Foreground = muted, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        var hints = controller.NotificationHints.Current;
+        var switches = new List<(ToggleButton Button, Func<NotificationHintPreferences, bool> Read)>();
+        Add("输入法与大小写", NotificationHintKind.InputMethod, p => p.InputMethod, "输入法切换及 Caps Lock 大写锁定状态变化");
+        Add("音量调节", NotificationHintKind.Volume, p => p.Volume);
+        Add("亮度调节", NotificationHintKind.Brightness, p => p.Brightness);
+        Add("应用通知", NotificationHintKind.Application, p => p.Application, "关闭后由 Windows 弹出通知，受免打扰设置约束");
+        Add("浏览器网站通知", NotificationHintKind.Browser, p => p.Browser, "适用于通过 Windows 发送的浏览器通知，关闭后交回 Windows");
+        group.Children.Add(message);
+
+        void Add(string title, NotificationHintKind kind, Func<NotificationHintPreferences, bool> read, string subtitle = "")
+        {
+            var button = Toggle(read(hints), null);
+            button.IsEnabled = !gallery && !controller.Store.ReadOnly;
+            switches.Add((button, read));
+            button.Click += async (_, _) =>
+            {
+                message.Visibility = Visibility.Collapsed;
+                try { await controller.NotificationHints.Set(kind, button.IsChecked == true); }
+                catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException)
+                {
+                    var actual = controller.NotificationHints.Current;
+                    foreach (var toggle in switches) toggle.Button.IsChecked = toggle.Read(actual);
+                    controller.Log("notification_hint_save_failed", new { kind, error = error.GetType().Name });
+                    message.Text = "提醒设置未保存。";
+                    message.Visibility = Visibility.Visible;
+                }
+            };
+            Row(group, title, subtitle: subtitle, control: button);
+        }
+    }
+
     private Button PositionButton(string label)=>new(){Content=label,MinWidth=110,MaxWidth=220,MinHeight=36,Padding=new(12,5,12,5),Margin=new(0,6,0,6),Background=surface,Foreground=ink};
     private Button ScreenChoice(Display[] screens,Display selected,Action<Display> choose)
     {
         var button=PositionButton(selected.Label+" ▾");
         button.IsEnabled=screens.Length>1&&!controller.Store.ReadOnly;
         button.Click+=(_,_)=>{
-            var menu=new ContextMenu{Background=surface,Foreground=ink,PlacementTarget=button,Placement=PlacementMode.Bottom};
+            var menu=new ContextMenu{Background=surface,Foreground=ink,FontSize=SettingsType.Body,FontFamily=FontFamily,PlacementTarget=button,Placement=PlacementMode.Bottom};
             foreach(var screen in screens){var item=new MenuItem{Header=screen.Label,Foreground=ink,Background=surface,IsCheckable=true,IsChecked=screen.Id==selected.Id};item.Click+=(_,_)=>choose(screen);menu.Items.Add(item);}
             menu.IsOpen=true;
         };
@@ -80,7 +115,7 @@ public sealed partial class CommunitySettingsWindow
     private void SaveNotificationPosition(Action change)
     {
         if(controller.Store.ReadOnly)return;
-        try {change();preferences.Save(controller);}catch(Exception error){MessageBox.Show(this,error.Message,"通知位置未保存");}
+        try {change();preferences.SaveAppearance(controller);}catch(Exception error){MessageBox.Show(this,error.Message,"通知位置未保存");}
         Render();
     }
 }

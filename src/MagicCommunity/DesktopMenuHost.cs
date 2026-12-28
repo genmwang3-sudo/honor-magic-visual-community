@@ -1,8 +1,7 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
 using System.Collections.Concurrent;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -16,6 +15,7 @@ namespace MagicCommunity;
 public sealed partial class DesktopMenuHost(string root,bool startSuspended=false,bool reuseQueries=true,Action<string,object>? trace=null) : IDisposable
 {
     private const string FullQueryBudgetMessage="Windows 扩展菜单暂未响应，已停止加载。请点击“重试加载更多选项”，或在资源管理器中操作。";
+    private const string LaunchBudgetMessage="Windows 尚未确认打开结果，请确认目标是否已打开后再重试。";
     internal static readonly TimeSpan QueryBudget=TimeSpan.FromSeconds(10);
     private static readonly TimeSpan WarmRetention=TimeSpan.FromSeconds(10);
     private const int MaximumQueriesPerWorker=8;
@@ -26,17 +26,20 @@ public sealed partial class DesktopMenuHost(string root,bool startSuspended=fals
     private readonly CancellationTokenSource lifetime=new();
     private readonly HashSet<string> cancelled=[];
     private readonly Queue<string> order=new();
-    private Process? worker;
+    private DesktopMenuWorker? worker;
     private Timer? warmExpiry;
     private long warmGeneration;
     private bool querying;
+    private bool quickResponse,standbyQueued;
+    private DesktopMenuWorker? retireAfterUse;
     private int queries;
     private bool suspended=startSuspended,disposed;
     private long epoch;
     private string? active;
     private int starts;
+    private long workerLaunchedTicks;
+    private double workerLaunchMs;
     private readonly ConcurrentDictionary<int,Process> invoking=new();
-    private readonly ConcurrentDictionary<int,StreamReader> responses=new();
     internal bool IsInvokingProcess(uint pid)=>invoking.ContainsKey((int)pid)||prefetchCommands.Keys.Any(host=>host.IsInvokingProcess(pid));
     public long CaptureEpoch(){lock(stateGate)return epoch;}
     public void EnsureEpoch(long expected){lock(stateGate)VerifyEpoch(expected);}
@@ -48,7 +51,7 @@ public sealed partial class DesktopMenuHost(string root,bool startSuspended=fals
     }
     private bool IsCurrentEpoch(long expected){lock(stateGate)return !disposed&&!suspended&&epoch==expected;}
     private void CancelRequest(string id){if(cancelled.Add(id)){order.Enqueue(id);if(order.Count>256)cancelled.Remove(order.Dequeue());}}
-    public async Task<object> Route(string route,JsonElement body,CancellationToken stopping,string? target=null,string? destination=null,bool folderBackground=false,long? expectedEpoch=null,string[]? targets=null)
+    public async Task<object> Route(string route,JsonElement body,CancellationToken stopping,string? target=null,string? destination=null,bool folderBackground=false,long? expectedEpoch=null,string[]? targets=null,bool virtualBackground=false)
     {
         string id=body.TryGetProperty("requestId",out var request)?request.GetString()??throw new InvalidDataException():throw new InvalidDataException();
         if(id.Length!=32||!id.All(Uri.IsHexDigit))throw new InvalidDataException();
@@ -65,22 +68,25 @@ public sealed partial class DesktopMenuHost(string root,bool startSuspended=fals
                 if(active==id)
                 {
                     CancelPrefetch();
-                    if(querying||!reuseQueries||queries>=MaximumQueriesPerWorker)StopWorker();
+                    if(querying||!reuseQueries||queries>=MaximumQueriesPerWorker||worker==retireAfterUse)StopWorker();
                     else RetainWorker();
+                    ForgetSelection();
+                    QueueStandby();
                 }
                 return new{ok=true};
             }
         }
         string[]? selection=targets is null?null:ShellDesktop.ValidateSelection(targets);
-        if(selection is {Length:>1}&&route is not ("/desktop-context-open" or "/desktop-context-prefetch" or "/desktop-properties" or "/desktop-clipboard-command" or "/desktop-clipboard-prepare" or "/desktop-group-drop"))throw new InvalidDataException("此命令需要单个项目。");
+        if(selection is {Length:>1}&&route is not ("/desktop-context-open" or "/desktop-context-prefetch" or "/desktop-context-native-open" or "/desktop-context-locate" or "/desktop-properties" or "/desktop-clipboard-command" or "/desktop-clipboard-prepare" or "/desktop-group-drop"))throw new InvalidDataException("此命令需要单个项目。");
         bool fullFileMenu=route=="/desktop-context-open"&&body.TryGetProperty("fullFileMenu",out var full)&&full.GetBoolean();
+        string? timeoutMessage=fullFileMenu?FullQueryBudgetMessage:route=="/desktop-open-item"?LaunchBudgetMessage:null;
         if(route=="/desktop-context-prefetch")return await Prefetch(id,target,selection,folderBackground,requestEpoch,stopping).ConfigureAwait(false);
         if(fullFileMenu){var ready=await PrefetchedFull(id,target,selection,folderBackground,requestEpoch,stopping).ConfigureAwait(false);if(ready is not null)return ready;}
         if(body.TryGetProperty("path",out var prefetchedPath)&&prefetchedPath.ValueKind==JsonValueKind.Array&&prefetchedPath.GetArrayLength()>0&&prefetchedPath[0].GetInt32()>=PrefetchIndex)
             return await RoutePrefetched(route,id,body,requestEpoch,stopping).ConfigureAwait(false);
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stopping,lifetime.Token);
         // Package activation is not a file transaction: its owned worker must remain cancelable.
-        bool command=route is "/desktop-context-native-track" or "/desktop-context-invoke" or "/desktop-file-operation" or "/desktop-create-item" or "/desktop-properties" or "/desktop-clipboard-command" or "/desktop-clipboard-prepare" or "/desktop-import-files" or "/desktop-group-drop";
+        bool command=route is "/desktop-context-locate" or "/desktop-context-native-track" or "/desktop-context-invoke" or "/desktop-file-operation" or "/desktop-create-item" or "/desktop-properties" or "/desktop-clipboard-command" or "/desktop-clipboard-prepare" or "/desktop-import-files" or "/desktop-group-drop";
         // Includes queueing, worker startup, COM bind/query and metadata read.
         // Cancellation cannot interrupt a synchronous third-party COM call;
         // the catch path terminates only this menu's owned worker instead.
@@ -89,47 +95,67 @@ public sealed partial class DesktopMenuHost(string root,bool startSuspended=fals
         // Use the same bounded lifetime as folder/background menus: the former
         // 1.8 s deadline also charged queueing/startup and rejected valid menus.
         if(!command)timeout.CancelAfter(QueryBudget);
+        double queuedAtMs=timing.Elapsed.TotalMilliseconds;
         try{await gate.WaitAsync(timeout.Token).ConfigureAwait(false);}
-        catch(OperationCanceledException)when(fullFileMenu&&timeout.IsCancellationRequested&&IsCurrentEpoch(requestEpoch)&&!stopping.IsCancellationRequested&&!lifetime.IsCancellationRequested){throw new LayoutEditException(FullQueryBudgetMessage);}
-        bool held=true;Process? executing=null,running=null;
+        catch(OperationCanceledException)when(timeoutMessage is not null&&timeout.IsCancellationRequested&&IsCurrentEpoch(requestEpoch)&&!stopping.IsCancellationRequested&&!lifetime.IsCancellationRequested){throw new LayoutEditException(timeoutMessage);}
+        double gateWaitMs=timing.Elapsed.TotalMilliseconds-queuedAtMs;
+        bool held=true,workerReused=true;DesktopMenuWorker? executing=null,running=null;
         try
         {
             lock(stateGate)
             {
                 VerifyEpoch(requestEpoch);
-                if(route is "/desktop-jump-list" or "/desktop-jump-open" or "/desktop-sort-properties" or "/desktop-context-open" or "/desktop-file-operation" or "/desktop-create-item" or "/desktop-properties" or "/desktop-clipboard-command" or "/desktop-clipboard-prepare" or "/desktop-import-files" or "/desktop-group-drop")
+                if(route is "/desktop-jump-list" or "/desktop-jump-open" or "/desktop-open-item" or "/desktop-sort-properties" or "/desktop-context-open" or "/desktop-context-native-open" or "/desktop-context-locate" or "/desktop-file-operation" or "/desktop-create-item" or "/desktop-properties" or "/desktop-clipboard-command" or "/desktop-clipboard-prepare" or "/desktop-import-files" or "/desktop-group-drop")
                 {
                     if(cancelled.Contains(id))return new{requestId=id,cancelled=true,compact=Array.Empty<object>(),more=Array.Empty<object>()};
                     // More is a fresh query of the same authenticated lease.
                     // Reuse only initialized code; Open releases the old HMENU
                     // and rebuilds IDs. A different active request still cancels.
-                    bool reuse=route=="/desktop-context-open"&&reuseQueries&&(active is null||active==id&&fullFileMenu)&&!querying&&queries<MaximumQueriesPerWorker&&worker is {HasExited:false};
+                    // A pristine standby can also handle a fresh non-menu action.
+                    // Never recycle a previously used Shell context for such actions.
+                    bool pristine=quickResponse&&active is null&&queries==0&&warmExpiry is null;
+                    bool reopen=route=="/desktop-context-open"&&(active is null||active==id&&fullFileMenu);
+                    bool reuse=(pristine||reopen)&&reuseQueries&&!querying&&queries<MaximumQueriesPerWorker&&worker is {HasExited:false};
+                    workerReused=reuse;
                     CancelPrefetch();
                     CancelRetention();if(!reuse){StopWorker();StartWorker();}active=id;
-                    if(route=="/desktop-context-open"){menuTarget=target;menuTargets=selection??[];menuBackground=folderBackground;menuCanPrefetch=false;}
-                    if(route=="/desktop-context-open")queries++;
+                    if(route is "/desktop-context-open" or "/desktop-context-native-open"){menuTarget=target;menuTargets=selection??[];menuBackground=folderBackground;menuCanPrefetch=false;}
+                    if(route=="/desktop-context-open")queries++;if(route=="/desktop-context-native-open")queries=MaximumQueriesPerWorker;
                 }
                 else if(active!=id||worker is null)throw new InvalidDataException("Menu expired.");
                 running=worker??throw new InvalidOperationException();
                 querying=!command;
             }
-            string op=route switch{"/desktop-jump-list"=>"jump-list","/desktop-jump-open"=>"jump-open","/desktop-sort-properties"=>"sort-properties","/desktop-context-open"=>"open","/desktop-context-items"=>"children","/desktop-context-invoke"=>"invoke","/desktop-context-native-track"=>"track","/desktop-file-operation"=>"file","/desktop-create-item"=>"create","/desktop-properties"=>"properties","/desktop-clipboard-command"=>"clipboard","/desktop-clipboard-prepare"=>"prepare","/desktop-import-files"=>"import","/desktop-group-drop"=>"group",_=>throw new InvalidDataException()};
+            string op=route switch{"/desktop-jump-list"=>"jump-list","/desktop-jump-open"=>"jump-open","/desktop-open-item"=>"open-item","/desktop-sort-properties"=>"sort-properties","/desktop-context-open"=>"open","/desktop-context-native-open"=>"native-open","/desktop-context-locate"=>"locate","/desktop-context-items"=>"children","/desktop-context-invoke"=>"invoke","/desktop-context-native-track"=>"track","/desktop-file-operation"=>"file","/desktop-create-item"=>"create","/desktop-properties"=>"properties","/desktop-clipboard-command"=>"clipboard","/desktop-clipboard-prepare"=>"prepare","/desktop-import-files"=>"import","/desktop-group-drop"=>"group",_=>throw new InvalidDataException()};
             int[] path=body.TryGetProperty("path",out var value)?value.EnumerateArray().Select(x=>x.GetInt32()).ToArray():[];
-            if(op is "children" or "invoke"&&path.Length is <1 or >16)throw new InvalidDataException();
+            // Reading [] refreshes the root (notably the Recycle Bin state).
+            // Execution still requires a specific command in this menu lease.
+            if(op=="children"&&path.Length>16||op=="invoke"&&path.Length is <1 or >16)throw new InvalidDataException("Windows 菜单命令路径无效。");
             string? action=body.TryGetProperty("action",out var actionValue)?actionValue.GetString():null;
-            JsonElement? transfer=op is "jump-list" or "jump-open" or "import" or "group" or "track" or "sort-properties"?body.Clone():null;
+            JsonElement? transfer=op is "jump-list" or "jump-open" or "import" or "group" or "track" or "native-open" or "sort-properties" or "invoke"?body.Clone():null;
             if(command)
             {
                 // Claim before sending a command to the worker. Once committed,
                 // a temporary desktop pause must not kill an actual file move,
                 // create operation or user-owned property dialog mid-command.
-                lock(stateGate){VerifyEpoch(requestEpoch);if(worker!=running||active!=id)throw new OperationCanceledException();CancelPrefetch();executing=running;invoking[running.Id]=running;worker=null;active=null;}
+                lock(stateGate){VerifyEpoch(requestEpoch);if(worker!=running||active!=id)throw new OperationCanceledException();CancelPrefetch();executing=running;invoking[running.Id]=running.Child;worker=null;active=null;retireAfterUse=null;ForgetSelection();QueueStandby();}
+                // The renderer grants this controller foreground eligibility
+                // for the selected verb. Pass it only to the claimed command worker;
+                // Windows may still deny activation, which must not fail the verb.
+                if(op is "invoke" or "properties" or "track" or "locate")AllowSetForegroundWindow((uint)running.Id);
                 gate.Release();held=false;
             }
+            if(op is "open-item" or "jump-open")AllowSetForegroundWindow((uint)running.Id);
             double queuedAndStartMs=timing.Elapsed.TotalMilliseconds;
-            await running.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new{op,requestId=id,path,target,targets=selection,destination,action,folderBackground,fullFileMenu,transfer,providerBackoff=op=="open"?providerFailures.Export():null},Wire).AsMemory(),timeout.Token).ConfigureAwait(false);
+            long sentTicks=Stopwatch.GetTimestamp();
+            double launchMs=workerLaunchMs,workerAgeMs=workerLaunchedTicks>0?Stopwatch.GetElapsedTime(workerLaunchedTicks,sentTicks).TotalMilliseconds:0;
+            await running.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new{op,requestId=id,path,target,targets=selection,destination,action,folderBackground,virtualBackground,fullFileMenu,transfer,providerBackoff=op=="open"?providerFailures.Export():null},Wire).AsMemory(),timeout.Token).ConfigureAwait(false);
             await running.StandardInput.FlushAsync(timeout.Token).ConfigureAwait(false);
-            string line=await responses[running.Id].ReadLineAsync(timeout.Token).ConfigureAwait(false)??throw new IOException("Shell menu worker ended.");
+            double sendMs=Stopwatch.GetElapsedTime(sentTicks).TotalMilliseconds;
+            long waitingTicks=Stopwatch.GetTimestamp();
+            string line=await running.Reply.ReadLineAsync(timeout.Token).ConfigureAwait(false)??throw new IOException("Shell menu worker ended.");
+            double replyWaitMs=Stopwatch.GetElapsedTime(waitingTicks).TotalMilliseconds;
+            long parseTicks=Stopwatch.GetTimestamp();
             if(line.Length>2_097_152)throw new InvalidDataException();
             using var response=JsonDocument.Parse(line);
             if(!response.RootElement.GetProperty("ok").GetBoolean()){
@@ -140,22 +166,26 @@ public sealed partial class DesktopMenuHost(string root,bool startSuspended=fals
                     backgroundSource=response.RootElement.TryGetProperty("backgroundSource",out var source)?source.GetInt32():-1,
                     errorType=response.RootElement.TryGetProperty("errorType",out var type)?type.GetString():null,
                     backgroundFailures=response.RootElement.TryGetProperty("backgroundFailures",out var failures)?failures:(JsonElement?)null,
+                    workerTiming=response.RootElement.TryGetProperty("workerTiming",out var failedTiming)?failedTiming.Clone():(JsonElement?)null,
                     pathDepth=path.Length,selectionCount=selection?.Length??(target is null?0:1)});
                 throw new QueryFailure(response.RootElement.GetProperty("error").GetString(),hresult);
             }
             if(!command)lock(stateGate){VerifyEpoch(requestEpoch);if(worker!=running||active!=id)throw new OperationCanceledException("Menu expired.");querying=false;}
-            if(op=="open"&&response.RootElement.TryGetProperty("providerBackoff",out var failed)&&failed.ValueKind==JsonValueKind.Array)
+            if(op=="open"&&response.RootElement.TryGetProperty("providerBackoff",out var failed)&&failed.ValueKind==JsonValueKind.Array&&failed.GetArrayLength()!=0)
                 providerFailures.Import(failed.Deserialize<ShellMenuFailureBackoff.Failure[]>(Wire)??[]);
             var data=response.RootElement.GetProperty("data").Clone();
             if(op=="open")lock(stateGate){VerifyEpoch(requestEpoch);if(worker!=running||active!=id)throw new OperationCanceledException("Menu expired.");menuCanPrefetch=data.TryGetProperty("optimizedFile",out var eligible)&&eligible.GetBoolean();}
-            if(!command)trace?.Invoke("desktop_menu_query",new{operation=op,queuedAndStartMs,workerRoundTripMs=timing.Elapsed.TotalMilliseconds-queuedAndStartMs,totalMs=timing.Elapsed.TotalMilliseconds,pathDepth=path.Length,selectionCount=selection?.Length??(target is null?0:1),stages=data.TryGetProperty("timings",out var stages)?stages:(System.Text.Json.JsonElement?)null});
+            if(!command)trace?.Invoke("desktop_menu_query",new{operation=op,fullFileMenu,queuedAndStartMs,workerRoundTripMs=timing.Elapsed.TotalMilliseconds-queuedAndStartMs,totalMs=timing.Elapsed.TotalMilliseconds,
+                hostTiming=new{gateWaitMs,workerReused,launchMs,workerAgeMs,sendMs,replyWaitMs,parseAndAcceptMs=Stopwatch.GetElapsedTime(parseTicks).TotalMilliseconds,responseChars=line.Length},
+                workerTiming=response.RootElement.TryGetProperty("workerTiming",out var workerTiming)?workerTiming.Clone():(JsonElement?)null,
+                pathDepth=path.Length,selectionCount=selection?.Length??(target is null?0:1),stages=data.TryGetProperty("timings",out var stages)?stages:(System.Text.Json.JsonElement?)null,contentsLogged=false});
             else if(op=="group")trace?.Invoke("desktop_group_drop_worker",new{queuedAndStartMs,workerRoundTripMs=timing.Elapsed.TotalMilliseconds-queuedAndStartMs,totalMs=timing.Elapsed.TotalMilliseconds,selectionCount=selection?.Length??0,contentsLogged=false});
             return data;
         }
-        catch(OperationCanceledException)when(fullFileMenu&&timeout.IsCancellationRequested&&IsCurrentEpoch(requestEpoch)&&!stopping.IsCancellationRequested&&!lifetime.IsCancellationRequested)
+        catch(OperationCanceledException)when(timeoutMessage is not null&&timeout.IsCancellationRequested&&IsCurrentEpoch(requestEpoch)&&!stopping.IsCancellationRequested&&!lifetime.IsCancellationRequested)
         {
             lock(stateGate){if(epoch==requestEpoch&&worker==running&&active==id)StopWorker();}
-            throw new LayoutEditException(FullQueryBudgetMessage);
+            throw new LayoutEditException(timeoutMessage);
         }
         catch(Exception error)
         {
@@ -169,33 +199,70 @@ public sealed partial class DesktopMenuHost(string root,bool startSuspended=fals
         }
         finally
         {
-            if(executing is not null){try{executing.StandardInput.Close();await executing.WaitForExitAsync(lifetime.Token).ConfigureAwait(false);}finally{invoking.TryRemove(executing.Id,out _);if(responses.TryRemove(executing.Id,out var reader))reader.Dispose();executing.Dispose();}}
+            if(executing is not null){try{executing.StandardInput.Close();await executing.Child.WaitForExitAsync(lifetime.Token).ConfigureAwait(false);}finally{invoking.TryRemove(executing.Id,out _);executing.Dispose();}}
             if(held)gate.Release();
         }
     }
+    [DllImport("user32.dll")]private static extern bool AllowSetForegroundWindow(uint process);
     private void StartWorker()
     {
         if(disposed||suspended||lifetime.IsCancellationRequested)throw new OperationCanceledException();
-        using var parent=Process.GetCurrentProcess();
-        var pipe=new AnonymousPipeServerStream(PipeDirection.In,HandleInheritability.Inheritable);
-        var info=new ProcessStartInfo(Environment.ProcessPath!){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
-        if(Path.GetFileNameWithoutExtension(info.FileName).Equals("dotnet",StringComparison.OrdinalIgnoreCase))info.ArgumentList.Add(Assembly.GetExecutingAssembly().Location);
-        foreach(string value in new[]{"--shell-menu-worker","--root",root,"--parent",parent.Id.ToString(),"--parent-created",parent.StartTime.ToFileTimeUtc().ToString(),"--menu-pipe",pipe.GetClientHandleAsString()})info.ArgumentList.Add(value);
-        try{worker=Process.Start(info)??throw new InvalidOperationException("Shell menu worker did not start.");_ = DrainOutput(worker.StandardOutput.BaseStream);_ = DrainOutput(worker.StandardError.BaseStream);pipe.DisposeLocalCopyOfClientHandle();responses[worker.Id]=new StreamReader(pipe,Encoding.UTF8);starts++;}
-        catch{try{StopWorker();}finally{pipe.Dispose();}throw;}
+        workerLaunchedTicks=Stopwatch.GetTimestamp();
+        worker=DesktopMenuWorker.Start(root);
+        workerLaunchMs=Stopwatch.GetElapsedTime(workerLaunchedTicks).TotalMilliseconds;
+        starts++;
         if(suspended||lifetime.IsCancellationRequested){StopWorker();throw new OperationCanceledException();}
     }
-    private static async Task DrainOutput(Stream stream)
+    private void ForgetSelection()
     {
-        // Extensions also write unterminated/binary diagnostics. Consume bytes,
-        // never lines: inheriting an unread launcher pipe can stall QueryContextMenu.
-        // The protocol remains on its separate pipe. No output is retained in RAM.
-        try{await stream.CopyToAsync(Stream.Null).ConfigureAwait(false);}
-        catch(Exception error)when(error is IOException or ObjectDisposedException){Debug.WriteLine("Shell diagnostic stream ended: "+error.GetType().Name);}
+        menuTarget=null;menuTargets=[];menuCanPrefetch=false;menuBackground=false;
+    }
+
+    internal void SetQuickResponse(bool enabled)
+    {
+        lock(stateGate)
+        {
+            if(disposed||quickResponse==enabled)return;
+            quickResponse=enabled;
+            retireAfterUse=enabled?null:worker;
+            if(enabled)QueueStandby();
+            else if(worker is not null&&active is null&&!querying)
+                _=Task.Run(()=>{
+                    lock(stateGate)
+                    {
+                        if(quickResponse||worker is null||worker!=retireAfterUse||active is not null||querying)return;
+                        try{StopWorker();}
+                        catch(Exception error)when(error is not OutOfMemoryException){Debug.WriteLine("Menu retirement: "+error.GetType().Name);}
+                    }
+                });
+        }
+    }
+
+    // Called under stateGate only. Reserve the same primary worker slot, never
+    // an extra pool. No query is written until a real request supplies an ID.
+    // A used process keeps the normal 10 s / 8 query ceiling even in quick mode.
+    private bool NeedsStandby=>quickResponse&&reuseQueries&&!disposed&&!suspended&&worker is null&&active is null&&!querying;
+    private void QueueStandby()
+    {
+        if(!NeedsStandby||standbyQueued)return;
+        standbyQueued=true;
+        _=Task.Run(()=>{
+            lock(stateGate)
+            {
+                standbyQueued=false;
+                if(!NeedsStandby)return;
+                try{queries=0;StartWorker();}
+                catch(Exception error)when(error is not OutOfMemoryException)
+                {
+                    // No restart loop. The next real open can use normal startup.
+                    Debug.WriteLine("Menu standby unavailable: "+error.GetType().Name);
+                }
+            }
+        });
     }
     private void StopWorker()
     {
-        CancelRetention();bool interrupt=querying;var old=Interlocked.Exchange(ref worker,null);active=null;querying=false;queries=0;if(old is null)return;
+        CancelRetention();bool interrupt=querying;var old=Interlocked.Exchange(ref worker,null);active=null;querying=false;queries=0;retireAfterUse=null;ForgetSelection();if(old is null)return;
         try
         {
             // A cancelled query may still be writing its request. Closing that
@@ -203,17 +270,17 @@ public sealed partial class DesktopMenuHost(string root,bool startSuspended=fals
             // Interrupt owned in-flight workers directly; completed ones can
             // exit gracefully when their input is closed.
             if(!interrupt)try{old.StandardInput.Close();}catch(IOException){}catch(InvalidOperationException){interrupt=true;}
-            if(interrupt?!old.HasExited:!old.WaitForExit(200))
+            if(interrupt?!old.HasExited:!old.Child.WaitForExit(200))
             {
-                // Process.Start retained the owned process handle. Never look
+                // Launch verified and retained the owned process handle. Never look
                 // up a PID/name again, and never terminate a process tree.
-                try{old.Kill(entireProcessTree:false);}
+                try{old.Child.Kill(entireProcessTree:false);}
                 catch(InvalidOperationException)when(old.HasExited){}
                 catch(System.ComponentModel.Win32Exception)when(old.HasExited){}
-                if(!old.WaitForExit(1000))throw new TimeoutException("The owned Shell menu worker did not exit after cancellation.");
+                if(!old.Child.WaitForExit(1000))throw new TimeoutException("The owned Shell menu worker did not exit after cancellation.");
             }
         }
-        finally{if(responses.TryRemove(old.Id,out var reader))reader.Dispose();old.Dispose();}
+        finally{old.Dispose();}
     }
     private void CancelRetention(){warmGeneration++;warmExpiry?.Dispose();warmExpiry=null;}
     private void RetainWorker()
@@ -230,7 +297,7 @@ public sealed partial class DesktopMenuHost(string root,bool startSuspended=fals
             lock(stateGate)
             {
                 if(generation!=warmGeneration||active is not null||querying)return;
-                try{StopWorker();}
+                try{StopWorker();QueueStandby();}
                 catch(Exception error)when(error is not OutOfMemoryException){Debug.WriteLine("Shell menu expiry: "+error);}
             }
         },null,WarmRetention,Timeout.InfiniteTimeSpan);
@@ -241,7 +308,7 @@ public sealed partial class DesktopMenuHost(string root,bool startSuspended=fals
     }
     public void Resume()
     {
-        lock(stateGate){ObjectDisposedException.ThrowIf(disposed,this);if(suspended){epoch++;suspended=false;}}
+        lock(stateGate){ObjectDisposedException.ThrowIf(disposed,this);if(suspended){epoch++;suspended=false;QueueStandby();}}
     }
     public void Dispose()
     {
@@ -251,21 +318,61 @@ public sealed partial class DesktopMenuHost(string root,bool startSuspended=fals
         try{foreach(var process in committed)try{if(!process.HasExited)process.Kill(entireProcessTree:false);}catch(InvalidOperationException){}}
         finally{lifetime.Cancel();}
     }
-    public static int RunWorker(int parentId,long created,string responseHandle)
+    public static int RunWorker(int parentId,long created,string responseHandle,Action? initializeAppearance=null)
     {
+        long workerEnteredTicks=Stopwatch.GetTimestamp();
+        double? processToWorkerMs=null;
+        try{using var self=Process.GetCurrentProcess();double age=(DateTime.UtcNow-self.StartTime.ToUniversalTime()).TotalMilliseconds;if(age is >=0 and <=60000)processToWorkerMs=age;}
+        catch(Exception error)when(error is System.ComponentModel.Win32Exception or InvalidOperationException){/* Optional process-age diagnostic only. */}
+        long oleStartedTicks=Stopwatch.GetTimestamp();
         using var ole=new OleScope();
+        long oleReadyTicks=Stopwatch.GetTimestamp();
         if(Environment.GetEnvironmentVariable("MAGIC_MENU_TRACE")=="1")DesktopContextMenu.Trace=phase=>File.AppendAllText(Path.Combine(Path.GetTempPath(),"magic-menu-trace-"+Environment.ProcessId+".log"),DateTime.UtcNow.ToString("O")+" "+phase+Environment.NewLine);
         using var parent=Process.GetProcessById(parentId);
         if(parent.StartTime.ToFileTimeUtc()!=created||parent.HasExited)return 2;
         parent.Exited+=(_,_)=>Environment.Exit(0);parent.EnableRaisingEvents=true;
+        long parentReadyTicks=Stopwatch.GetTimestamp();
         using var menu=new DesktopContextMenu();bool opened=false;
+        long menuReadyTicks=Stopwatch.GetTimestamp();
         using var reader=new StreamReader(Console.OpenStandardInput(),Encoding.UTF8);
         // Native extensions write arbitrary, sometimes unterminated text to
         // stdout. Keep protocol bytes on a private inherited pipe instead.
         using var reply=new AnonymousPipeClientStream(PipeDirection.Out,responseHandle);
         using var writer=new StreamWriter(reply,new UTF8Encoding(false)){AutoFlush=true};
+        long readyTicks=Stopwatch.GetTimestamp();int requestSequence=0;
         while(reader.ReadLine() is { } line)
         {
+            long readTicks=Stopwatch.GetTimestamp(),dispatchTicks=0;requestSequence++;
+            void Reply(object payload)
+            {
+                long workEnded=Stopwatch.GetTimestamp();
+                string encoded=payload switch{
+                    MenuReply<MenuRoot> rootReply=>JsonSerializer.Serialize(rootReply,MenuWire.Default.Root),
+                    MenuReply<MenuChildren> childReply=>JsonSerializer.Serialize(childReply,MenuWire.Default.Children),
+                    _=>JsonSerializer.Serialize(payload,Wire)
+                };
+                double encodingMs=Stopwatch.GetElapsedTime(workEnded).TotalMilliseconds;
+                // Fixed scalar diagnostics need no new reflection-based JSON
+                // contract on every cold worker. Never let optional metadata
+                // invalidate a payload that fitted the existing wire bound.
+                using var bytes=new MemoryStream(768);
+                using(var json=new Utf8JsonWriter(bytes)){
+                    json.WriteStartObject();json.WriteNumber("sequence",requestSequence);
+                    json.WriteNumber("workerEnteredTicks",workerEnteredTicks);
+                    json.WriteNumber("readyTicks",readyTicks);json.WriteNumber("readTicks",readTicks);
+                    if(processToWorkerMs is {} processAge)json.WriteNumber("processToWorkerMs",processAge);else json.WriteNull("processToWorkerMs");
+                    json.WriteNumber("startupProbeMs",Stopwatch.GetElapsedTime(workerEnteredTicks,oleStartedTicks).TotalMilliseconds);
+                    json.WriteNumber("oleMs",Stopwatch.GetElapsedTime(oleStartedTicks,oleReadyTicks).TotalMilliseconds);
+                    json.WriteNumber("parentMs",Stopwatch.GetElapsedTime(oleReadyTicks,parentReadyTicks).TotalMilliseconds);
+                    json.WriteNumber("menuConstructMs",Stopwatch.GetElapsedTime(parentReadyTicks,menuReadyTicks).TotalMilliseconds);
+                    json.WriteNumber("ioSetupMs",Stopwatch.GetElapsedTime(menuReadyTicks,readyTicks).TotalMilliseconds);
+                    if(dispatchTicks>0){json.WriteNumber("parseMs",Stopwatch.GetElapsedTime(readTicks,dispatchTicks).TotalMilliseconds);json.WriteNumber("dispatchMs",Stopwatch.GetElapsedTime(dispatchTicks,workEnded).TotalMilliseconds);}
+                    else{json.WriteNull("parseMs");json.WriteNull("dispatchMs");}
+                    json.WriteNumber("encodingMs",encodingMs);json.WriteNumber("responseChars",encoded.Length);json.WriteEndObject();
+                }
+                string diagnostic=Encoding.UTF8.GetString(bytes.GetBuffer(),0,checked((int)bytes.Length));
+                writer.WriteLine(encoded.Length+diagnostic.Length+16<=2_097_152?encoded[..^1]+",\"workerTiming\":"+diagnostic+"}":encoded);
+            }
             try
             {
                 if(line.Length>2_097_152)throw new InvalidDataException();using var doc=JsonDocument.Parse(line);var body=doc.RootElement;
@@ -273,29 +380,56 @@ public sealed partial class DesktopMenuHost(string root,bool startSuspended=fals
                 object result;
                 string? target=body.TryGetProperty("target",out var selected)?selected.GetString():null;
                 string[]? targets=body.TryGetProperty("targets",out var selectedMany)&&selectedMany.ValueKind!=JsonValueKind.Null?ShellDesktop.ValidateSelection(selectedMany.EnumerateArray().Select(value=>value.GetString()??throw new InvalidDataException())):null;
+                dispatchTicks=Stopwatch.GetTimestamp();
+                // Query-only leases never create a Community window. Preserve
+                // the original root on this STA before native UI or commands.
+                if(initializeAppearance is not null && op is not ("open" or "children" or "dismiss")){
+                    initializeAppearance();
+                    initializeAppearance=null;
+                }
                 if(op=="dismiss"&&opened){menu.Dismiss(id);opened=false;continue;}
                 // Open always releases the previous HMENU/COM selection and
                 // builds fresh command IDs. Only loaded extension code is reused.
                 if(op=="jump-list"&&!opened)result=NativeJumpLists.Read(body.GetProperty("transfer"));
                 else if(op=="jump-open"&&!opened)result=NativeJumpLists.OpenPackage(body.GetProperty("transfer"),body.GetProperty("destination").GetString()!);
+                else if(op=="open-item"&&!opened){AppController.LaunchTarget(target??throw new InvalidDataException());result=new{ok=true};}
                 else if(op=="sort-properties"&&!opened)result=DesktopSort.ReadProperties(body.GetProperty("transfer"));
                 else if(op=="open"){
-                    if(body.TryGetProperty("providerBackoff",out var failed)&&failed.ValueKind==JsonValueKind.Array)ShellExplorerCommands.Failures.Import(failed.Deserialize<ShellMenuFailureBackoff.Failure[]>(Wire)??[]);
-                    opened=true;result=menu.Open(id,target,body.TryGetProperty("folderBackground",out var background)&&background.GetBoolean(),body.TryGetProperty("fullFileMenu",out var full)&&full.GetBoolean(),targets);}
-                else if(op=="children"&&opened){var clock=Stopwatch.StartNew();var items=menu.Children(id,body.GetProperty("path").EnumerateArray().Select(x=>x.GetInt32()).ToArray());result=new{items,timings=new{childrenMs=clock.Elapsed.TotalMilliseconds}};}
+                    if(requestSequence==1)MenuWire.PrepareRoot();
+                    if(body.TryGetProperty("providerBackoff",out var failed)&&failed.ValueKind==JsonValueKind.Array&&failed.GetArrayLength()!=0)ShellExplorerCommands.Failures.Import(failed.Deserialize<ShellMenuFailureBackoff.Failure[]>(Wire)??[]);
+                    opened=true;result=menu.Open(id,target,body.TryGetProperty("folderBackground",out var background)&&background.GetBoolean(),body.TryGetProperty("fullFileMenu",out var full)&&full.GetBoolean(),targets,virtualBackground:body.TryGetProperty("virtualBackground",out var collection)&&collection.GetBoolean());}
+                else if(op=="native-open"){opened=true;var args=body.GetProperty("transfer");result=menu.OpenNativeDirect(id,targets??(target is null?null:[target]),args.TryGetProperty("extended",out var extended)&&extended.GetBoolean());}
+                else if(op=="locate"&&!opened)result=ShellExplorerSelection.Open(targets??(target is null?[]:[target]));
+                else if(op=="children"&&opened){var clock=Stopwatch.StartNew();var items=menu.Children(id,body.GetProperty("path").EnumerateArray().Select(x=>x.GetInt32()).ToArray());result=new MenuChildren(items,new(clock.Elapsed.TotalMilliseconds,menu.ChildrenTiming));}
                 else if(op=="track"&&opened){using var commandLifetime=new ShellCommandLifetime();var point=body.GetProperty("transfer");result=menu.TrackNative(id,point.GetProperty("x").GetInt32(),point.GetProperty("y").GetInt32());}
-                else if(op=="invoke"&&opened){using(var commandLifetime=new ShellCommandLifetime())menu.Invoke(id,body.GetProperty("path").EnumerateArray().Select(x=>x.GetInt32()).ToArray());result=new{ok=true,createdPath=menu.CreatedPath};}
+                else if(op=="invoke"&&opened){
+                    var invoke=body.GetProperty("transfer");bool permanent=invoke.TryGetProperty("permanentDelete",out var deleteMode)&&deleteMode.GetBoolean();
+                    using(var commandLifetime=new ShellCommandLifetime())menu.Invoke(id,body.GetProperty("path").EnumerateArray().Select(x=>x.GetInt32()).ToArray(),permanent);
+                    var createdItems=menu.CreatedItems;
+                    result=new{ok=true,createdPath=createdItems is null?menu.CreatedPath:createdItems.LastOrDefault()?.Path,createdItems,cutSequence=menu.CutSequence,cutToken=menu.CutToken,startPin=menu.StartPin};
+                }
                 else if(op=="file"&&!opened)result=DesktopFileChanges.Execute(body.GetProperty("action").GetString()!,target!,body.GetProperty("destination").GetString());
-                else if(op=="create"&&!opened){string action=body.GetProperty("action").GetString()!;if(action is not ("folder" or "text"))throw new InvalidDataException();string? createdPath=ShellFileMove.Create(target!,action=="folder");result=new{ok=true,createdPath};}
+                else if(op=="create"&&!opened){string action=body.GetProperty("action").GetString()!;if(action is not ("folder" or "text"))throw new InvalidDataException();string? createdPath=ShellFileMove.Create(target!,action=="folder");var createdItems=body.TryGetProperty("virtualBackground",out var virtualNew)&&virtualNew.GetBoolean()&&createdPath is not null?new[]{ShellNewItemSite.Capture(createdPath)}:null;result=new{ok=true,createdPath,createdItems};}
                 else if(op=="properties"&&!opened){using var commandLifetime=new ShellCommandLifetime();ShellProperties.Show(targets??[target??throw new InvalidDataException()]);result=new{ok=true};}
-                else if(op is "clipboard" or "prepare"&&!opened){using var commandLifetime=new ShellCommandLifetime();result=op=="clipboard"&&body.GetProperty("action").GetString()=="undo"?menu.Undo(id):ShellClipboardCommands.Execute(body.GetProperty("action").GetString()!,target,op=="prepare",targets);}
-                else if(op=="group"&&!opened){var transfer=body.GetProperty("transfer");using var commandLifetime=new ShellCommandLifetime();result=ShellClipboardCommands.TransferSelection(targets??throw new InvalidDataException(),body.GetProperty("destination").GetString()!,transfer.GetProperty("control").GetBoolean(),transfer.GetProperty("shift").GetBoolean());}
+                else if(op is "clipboard" or "prepare"&&!opened){using var commandLifetime=new ShellCommandLifetime();result=op=="clipboard"&&body.GetProperty("action").GetString()=="undo"?menu.Undo(id):ShellClipboardCommands.Execute(body.GetProperty("action").GetString()!,target,op=="prepare",targets,body.GetProperty("destination").GetString());}
+                else if(op=="group"&&!opened){
+                    var transfer=body.GetProperty("transfer");using var commandLifetime=new ShellCommandLifetime();var sources=targets??throw new InvalidDataException();string destination=body.GetProperty("destination").GetString()!;
+                    if(transfer.TryGetProperty("ordinaryDirectories",out var ordinary)){
+                        if(ordinary.ValueKind!=JsonValueKind.Array||ordinary.GetArrayLength()>101)throw new InvalidDataException("展开目录校验无效。");
+                        foreach(var directory in ordinary.EnumerateArray())WindowsFolderExpansion.RequireOrdinaryDirectory(directory.GetString()??throw new InvalidDataException());
+                    }
+                    result=transfer.TryGetProperty("preferredEffect",out var chosen)&&chosen.ValueKind!=JsonValueKind.Null?
+                        ShellClipboardCommands.TransferNegotiatedSelection(sources,destination,chosen.GetUInt32()):
+                        ShellClipboardCommands.TransferSelection(sources,destination,transfer.GetProperty("control").GetBoolean(),transfer.GetProperty("shift").GetBoolean());
+                }
                 else if(op=="import"&&!opened){var transfer=body.GetProperty("transfer");result=ShellClipboardCommands.TransferFiles(transfer.GetProperty("paths").EnumerateArray().Select(p=>p.GetString()!).ToArray(),target!,transfer.GetProperty("control").GetBoolean(),transfer.GetProperty("shift").GetBoolean());}
                 else throw new InvalidDataException();
-                writer.WriteLine(JsonSerializer.Serialize(new{ok=true,data=result,providerBackoff=op=="open"?ShellExplorerCommands.Failures.Export():null},Wire));
-                if(op is "jump-open" or "track" or "invoke" or "file" or "create" or "properties" or "clipboard" or "prepare" or "import" or "group")return 0;
+                if(result is MenuRoot rootPage)Reply(new MenuReply<MenuRoot>(true,rootPage,ShellExplorerCommands.Failures.Export()));
+                else if(result is MenuChildren children)Reply(new MenuReply<MenuChildren>(true,children,null));
+                else Reply(new{ok=true,data=result,providerBackoff=op=="open"?ShellExplorerCommands.Failures.Export():null});
+                if(op is "locate" or "jump-open" or "open-item" or "track" or "invoke" or "file" or "create" or "properties" or "clipboard" or "prepare" or "import" or "group")return 0;
             }
-            catch(Exception error){DesktopContextMenu.Trace?.Invoke(error.ToString());writer.WriteLine(JsonSerializer.Serialize(new{ok=false,error=error.Message,hresult=error.HResult,errorType=error.GetType().Name,phase=menu.QueryStage,backgroundSource=menu.BackgroundSource,backgroundFailures=menu.BackgroundFailures,cancelled=error is OperationCanceledException||error.HResult==unchecked((int)0x80270000)||error.HResult==unchecked((int)0x800704C7)},Wire));return 1;}
+            catch(Exception error){DesktopContextMenu.Trace?.Invoke(error.ToString());Reply(new{ok=false,error=error.Message,hresult=error.HResult,errorType=error.GetType().Name,phase=menu.QueryStage,backgroundSource=menu.BackgroundSource,backgroundFailures=menu.BackgroundFailures,cancelled=error is OperationCanceledException||error.HResult==unchecked((int)0x80270000)||error.HResult==unchecked((int)0x800704C7)});return 1;}
         }
         return 0;
     }
@@ -376,7 +510,12 @@ public sealed partial class DesktopMenuHost(string root,bool startSuspended=fals
         await Dismiss(queuedId);Check("old dismissal cannot close the replacement lease",host.active==retryId&&host.worker is {HasExited:false});
         await Dismiss(retryId);int before=host.starts;var late=await Open(retryId,text);
         Check("cancelled late open cannot restart a worker",late.GetProperty("cancelled").GetBoolean()&&host.starts==before);
-        return new{allPass=true,checks,timings,queryBudgetMilliseconds=QueryBudget.TotalMilliseconds,fixture,scope="Owned text/shortcut files and transient queries only; no Shell commands, clipboard, desktop state or Explorer Refresh invoked."};
+        string missing=Path.Combine(fixture,"missing.txt");
+        bool openingFailed=false;
+        try { await host.Route("/desktop-open-item",Body(Guid.NewGuid().ToString("N")),CancellationToken.None,target:missing); }
+        catch(QueryFailure error) when(error.HResult==unchecked((int)0x80070002)) { openingFailed=true; }
+        Check("missing desktop target returns an error and releases its worker without a dialog",openingFailed&&host.worker is null);
+        return new{allPass=true,checks,timings,queryBudgetMilliseconds=QueryBudget.TotalMilliseconds,fixture,scope="Owned text/shortcut files, transient queries and rejection of a missing target; no applications launched or desktop state changed."};
     }
     public static async Task<object> TestWarmQueries(string root,string? source=null)
     {
@@ -394,7 +533,7 @@ public sealed partial class DesktopMenuHost(string root,bool startSuspended=fals
         }
         Task<object> Dismiss(string id)=>host.Route("/menu-dismiss",Body(id),CancellationToken.None);
         string firstId=Guid.NewGuid().ToString("N");var first=await Open(firstId);int firstPid=host.worker!.Id;
-        await Dismiss(firstId);Check("completed query retains exactly one temporary worker",host.worker is {HasExited:false}&&host.active is null&&!host.querying&&host.responses.Count==1);
+        await Dismiss(firstId);Check("completed query retains exactly one temporary worker",host.worker is {HasExited:false}&&host.active is null&&!host.querying&&host.worker.Reply.BaseStream.CanRead&&host.invoking.IsEmpty);
         try{await host.Route("/desktop-context-items",JsonSerializer.SerializeToElement(new{requestId=firstId,path=new[]{0}}),CancellationToken.None);throw new InvalidDataException("closed lease accepted command path");}catch(InvalidDataException error)when(error.Message=="Menu expired."){}
         Check("closed lease cannot use retained command IDs",host.worker?.Id==firstPid);
         for(int n=0;n<3;n++)
@@ -405,7 +544,7 @@ public sealed partial class DesktopMenuHost(string root,bool startSuspended=fals
             Check("warm query rebuilds full native menu with a new lease "+n,host.worker?.Id==firstPid&&host.starts==1&&response.GetProperty("requestId").GetString()==id&&response.GetProperty("more").EnumerateArray().Any(row=>row.GetProperty("key").GetString()=="properties")&&response.GetProperty("fullFileMenu").GetBoolean());
             await Dismiss(id);await Dismiss(firstId);Check("old dismissal cannot evict a newer retained query "+n,host.worker?.Id==firstPid);
         }
-        var retained=host.worker!;retained.Refresh();long workingSet=retained.WorkingSet64,privateBytes=retained.PrivateMemorySize64;var cpu=retained.TotalProcessorTime;var idle=Stopwatch.StartNew();
+        var retained=host.worker!.Child;retained.Refresh();long workingSet=retained.WorkingSet64,privateBytes=retained.PrivateMemorySize64;var cpu=retained.TotalProcessorTime;var idle=Stopwatch.StartNew();
         await Task.Delay(400);retained.Refresh();double idleCpuMs=(retained.TotalProcessorTime-cpu).TotalMilliseconds,idleSampleMs=idle.Elapsed.TotalMilliseconds;
         cpu=retained.TotalProcessorTime;idle.Restart();await Task.Delay(2000);retained.Refresh();double settledIdleCpuMs=(retained.TotalProcessorTime-cpu).TotalMilliseconds,settledIdleSampleMs=idle.Elapsed.TotalMilliseconds;
         uint gdi=GetGuiResources(retained.Handle,0),user=GetGuiResources(retained.Handle,1);

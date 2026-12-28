@@ -10,12 +10,25 @@ internal sealed partial class NativeSystemUiSession{
     private readonly object jumpGate=new();private readonly Dictionary<string,JumpCache> jumpLists=new(StringComparer.Ordinal);private long jumpVersion;private int jumpPending,jumpAction;
     private static string JumpExecutable(JsonElement row)=>Text(row,"iconExecutable",Text(Object(row,"nativeLaunch"),"executable",Text(row,"path")));
     private static string JumpFingerprint(JsonElement row)=>string.Join('\n',Text(row,"path"),Text(row,"umid"),JumpExecutable(row));
-    private static bool JumpCanOpen(JsonElement row)=>Text(row,"umid").Contains('!')||NativeJumpLists.LocalPath(JumpExecutable(row))&&Path.GetExtension(JumpExecutable(row)).Equals(".exe",StringComparison.OrdinalIgnoreCase);
+    private static bool JumpCanOpen(JsonElement row)=>JumpCanOpen(Text(row,"umid"),JumpExecutable(row));
+    private static bool JumpCanOpen(string umid,string exe)=>umid.Contains('!')||NativeJumpLists.LocalPath(exe)&&Path.GetExtension(exe).Equals(".exe",StringComparison.OrdinalIgnoreCase);
     private static JsonElement JumpRequest(JsonElement row,string? aumid=null)=>JsonSerializer.SerializeToElement(new{requestId=Guid.NewGuid().ToString("N"),aumid=aumid??Text(row,"umid"),shortcut=Text(row,"path"),executable=JumpExecutable(row),window=(long)Number(Array(row,"windows").FirstOrDefault(),"hwnd")});
+    // Read only the identity used by JumpRequest. Serializing the whole row
+    // duplicates the icon and all window metadata on every unrelated refresh.
+    internal static bool MatchesJump(JsonObject row,string expected)
+    {
+        static string Field(JsonNode? node,string fallback="") =>
+            node is JsonValue value && value.TryGetValue<string>(out var text) ? text : fallback;
+        if(Field(row["type"])!="AppOrFile")return false;
+        string path=Field(row["path"]),umid=Field(row["umid"]);
+        string exe=Field(row["iconExecutable"],Field((row["nativeLaunch"] as JsonObject)?["executable"],path));
+        return string.Join('\n',path,umid,exe)==expected &&
+            JumpCanOpen(umid,exe);
+    }
     private void ProjectJumpLists(JsonObject view){
         lock(jumpGate)foreach(string surface in new[]{"toolbar","dock"})foreach(string section in new[]{"left","center","right"})foreach(var row in view[surface]![section]!.AsArray().OfType<JsonObject>()){
             row.Remove("jumpRecent");row.Remove("jumpTasks");row.Remove("jumpPinned");row.Remove("jumpFrequent");string id=row["id"]?.GetValue<string>()??"";if(!jumpLists.TryGetValue(id,out var cached)||Environment.TickCount64-cached.At>60000)continue;
-            var value=JsonSerializer.SerializeToElement(row);if(Text(value,"type")!="AppOrFile"||JumpFingerprint(value)!=cached.Fingerprint||!JumpCanOpen(value))continue;
+            if(!MatchesJump(row,cached.Fingerprint))continue;
             if(cached.Data.Tasks.Length>0)row["jumpTasks"]=new JsonArray(cached.Data.Tasks.Select(x=>(JsonNode)new JsonObject{["id"]=cached.Version+":"+x.Id,["label"]=x.Label}).ToArray());
             if(cached.Data.Recent.Length>0)row["jumpRecent"]=new JsonArray(cached.Data.Recent.Select(x=>(JsonNode)new JsonObject{["id"]=cached.Version+":"+x.Id,["label"]=x.Label}).ToArray());
             if(cached.Data.Pinned.Length>0)row["jumpPinned"]=new JsonArray(cached.Data.Pinned.Select(x=>(JsonNode)new JsonObject{["id"]=cached.Version+":"+x.Id,["label"]=x.Label}).ToArray());
@@ -40,7 +53,13 @@ internal sealed partial class NativeSystemUiSession{
             if(stop.IsCancellationRequested||Offered(id) is not {} current||JumpFingerprint(current)!=fingerprint)return;
             lock(jumpGate){if(!jumpLists.ContainsKey(id)&&jumpLists.Count>=8)jumpLists.Remove(jumpLists.MinBy(p=>p.Value.At).Key);jumpLists[id]=new(fingerprint,Environment.TickCount64,++jumpVersion,result);}
             log("independent_jump_list_read",new{count=result.Recent.Length,tasks=result.Tasks.Length,pinned=result.Pinned.Length,frequent=result.Frequent.Length,shellMs=result.Milliseconds,totalMs=clock.Elapsed.TotalMilliseconds,scope=result.Source});
-            if(CurrentView.ValueKind==JsonValueKind.Object)await Publish(JsonNode.Parse(CurrentView.GetRawText())!.AsObject(),stop.Token);
+            var snapshot=CurrentView;
+            if(snapshot.ValueKind==JsonValueKind.Object)
+            {
+                var projected=JsonObject.Create(snapshot)!;
+                ProjectJumpLists(projected);
+                await Publish(projected,stop.Token,projectionOnly:true);
+            }
         }catch(Exception e)when(e is not OutOfMemoryException){if(!stop.IsCancellationRequested)log("independent_jump_projection_failed",new{type=e.GetType().Name});}finally{Volatile.Write(ref jumpPending,0);}
     }
     private async Task OpenJump(JsonElement row,string offeredId){

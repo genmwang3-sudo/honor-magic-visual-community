@@ -11,6 +11,7 @@ namespace MagicCommunity;
 public sealed class DesktopWorkAreaWatch : IDisposable
 {
     private readonly HwndSource source;
+    internal HwndSource BroadcastSource=>source;
     private readonly bool ownsSource;
     private readonly Dispatcher dispatcher;
     private readonly DispatcherTimer debounce;

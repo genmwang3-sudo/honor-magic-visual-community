@@ -212,7 +212,8 @@ class TrialProvider final : public IRawElementProviderSimple,
         }
         else
         {
-            auto rect = window->Bounds(key);
+            auto tile=window->Find(key);auto rect = tile&&tile->card?window->CardBounds(key):window->Bounds(key);
+            if(window->folderId.empty()){rect=window->RootSurfaceBounds(key);if(tile&&tile->HasFolderCaption())rect.bottom=window->NameBounds(*tile,window->RootBounds(key),false,window->RootUnit()).bottom;}
             POINT origin{0, 0};
             ClientToScreen(window->hwnd, &origin);
             double scale = window->dpi / 96;

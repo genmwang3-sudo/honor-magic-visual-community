@@ -4,6 +4,13 @@
 // Windows networking headers require this order; do not sort these includes.
 #include <winsock2.h>
 #include <windows.h>
+#include "input-gesture.h"
+#include "start-shortcut-policy.h"
+#include "input-lock-state.h"
+#include "volume-keys.h"
+#include "desktop-shortcut.h"
+#include "taskbar-prompt.h"
+#include <array>
 #include <ws2ipdef.h>
 #include <iphlpapi.h>
 #include <netioapi.h>
@@ -52,10 +59,19 @@ struct Handle
 };
 struct ChangeState
 {
+    VolumeKeyQueue volumeKeys;
     Handle changed{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
     Handle stop{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
     std::atomic<uint64_t> revision{1};
     std::atomic<unsigned> topics{0};
+    // Snapshot of the HWNDs behind the last published tray rows.
+    std::mutex trayOwnersGate;
+    std::set<HWND> trayOwners;
+    void TrayWindowDestroyed(HWND window)
+    {
+        std::scoped_lock lock(trayOwnersGate);
+        if (trayOwners.erase(window)) Notify(512);
+    }
     void Notify(unsigned topic = 1)
     {
         topics.fetch_or(topic);
@@ -80,11 +96,19 @@ inline uint64_t Created(HANDLE process)
 }
 inline std::wstring Image(HANDLE process)
 {
-    std::wstring s(32768, L'\0');
-    DWORD n = DWORD(s.size());
-    Check(QueryFullProcessImageNameW(process, 0, s.data(), &n) != FALSE);
-    s.resize(n);
-    return s;
+    // Window, tray and progress records keep this string after the lookup.
+    // resize() on a 32K string left 64 KiB attached to each live record.
+    wchar_t path[512];
+    DWORD n = static_cast<DWORD>(std::size(path));
+    if (QueryFullProcessImageNameW(process, 0, path, &n))
+        return {path, n};
+    const DWORD error = GetLastError();
+    if (error != ERROR_INSUFFICIENT_BUFFER)
+        winrt::throw_hresult(HRESULT_FROM_WIN32(error));
+    n = 32768;
+    auto full = std::make_unique_for_overwrite<wchar_t[]>(n);
+    Check(QueryFullProcessImageNameW(process, 0, full.get(), &n) != FALSE);
+    return {full.get(), n};
 }
 inline void Text(JsonObject const &o, wchar_t const *key, std::wstring_view v)
 {
@@ -110,7 +134,7 @@ struct WindowInfo
     HWND hwnd{};
     DWORD pid{};
     uint64_t created{};
-    std::wstring id, title, path, aumid;
+    std::wstring id, title, path, aumid, applicationName;
     RECT rect{};
     UINT dpi = 96;
     bool minimized = false;
@@ -118,16 +142,19 @@ struct WindowInfo
 JsonArray ReadBatteryDetails();
 void ReadPowerMode(JsonObject const &,SYSTEM_POWER_STATUS const &);
 class Metrics;
+class DockProgressProvider;
+class DesktopParking;
 class Broker
 {
     static inline Broker *current = nullptr;
     std::unique_ptr<Metrics> metrics;
+    std::unique_ptr<DockProgressProvider> dockProgress;
     std::map<uint64_t, std::pair<uint64_t, uint64_t>> priorNetwork;
     ULONGLONG networkTick = 0;
     ULONGLONG batteryDetailsTick = 0;
     JsonArray batteryDetails;
     HWND relay = nullptr;
-    WindowInfo authorization{};
+    TaskbarPrompts taskbarPrompts, collectingPrompts;
     // One short-lived input target, independent of the taskbar window list.
     // Desktop/tool windows can receive input without being Dock applications.
     WindowInfo inputTarget{};
@@ -136,17 +163,48 @@ class Broker
     uint64_t inputGeneration = 0;
     std::atomic<uintptr_t> movingWindow{0};
     HHOOK keyboardHook = nullptr;
-    bool winHeld = false, winCombo = false, swallowA = false, capturedChord = false;
+    bool winHeld = false, winCombo = false;
+    DWORD swallowedChord = 0, capturedChord = 0;
     bool shortcutsSubscribed = false;
-    std::atomic<unsigned> shortcutModes{0}; // 1: standalone Win, 2: Win+A
+    std::atomic<unsigned> shortcutModes{0}; // 1: standalone Win, 2: Win+A, 4: Win+N, 8: Win+Shift+S
     std::atomic<bool> shortcutHookActive{false};
-    std::atomic<uint64_t> quickSettingsEpoch{0};
+    std::atomic<bool> volumeKeyCapture{false}, volumeKeyHookActive{false};
+    unsigned capturedVolumeKeys = 0;
+    DesktopShortcutChord desktopChord;
+    DesktopShortcutEvents desktopEvents;
+    DesktopShortcutRepair<> desktopRepair;
+    std::mutex parkingConfiguration;
+    std::atomic<bool> parkingActive{false};
+    std::atomic<std::shared_ptr<DesktopParking>> desktopParking{};
+    std::shared_ptr<DesktopParking> Parking() const {
+        return parkingActive.load()?desktopParking.load():nullptr;
+    }
+    std::array<DesktopShortcutPress,8> desktopPresses{};
+    unsigned desktopPressCount=0;
+    bool desktopPressOverflow=false,desktopTimerArmed=false;
+    std::atomic<bool> desktopShortcutObserverActive{false};
+    std::atomic<bool> desktopRepairPending{false};
+    std::array<DesktopShortcutForeground,16> desktopForegrounds{};
+    unsigned desktopForegroundSerial=0;
+    ULONGLONG desktopChordSeen=0;
+    void RecoverDesktopTransition(DesktopShortcutForeground const &event,ULONGLONG now);
+    void ArmDesktopRepair();
+    std::atomic<uint64_t> quickSettingsEpoch{0}, notificationsEpoch{0}, displayEpoch{0};
     DWORD foregroundDelegate;
     bool startHotkeyRegistered = false;
-    std::vector<unsigned> pendingShortcutModes;
+    StartShortcutQueue pendingShortcutModes;
+    std::atomic<uint64_t> startKeyDowns{0},startKeyUps{0},startQueued{0},startDelivered{0},startInputFailures{0},startBackupPosted{0},startBackupUsed{0},startQueueFull{0},startStateRecoveries{0},startPassThrough{0};
     unsigned winKeys = 0;
-    std::atomic<uint64_t> startMenuEpoch{0};
+    std::atomic<uint64_t> startMenuEpoch{0},shortcutDelivery{0};
     static LRESULT CALLBACK KeyboardEvent(int, WPARAM, LPARAM);
+    std::atomic<bool> wantInput{false}, rawInputActive{false}, shellInputActive{false};
+    std::atomic<DWORD> rawInputError{0}, shellInputError{0};
+    UINT shellInputMessage = 0, taskbarCreatedMessage = RegisterWindowMessageW(L"TaskbarCreated");
+    InputSwitchGesture inputGesture;
+    InputCapsCause inputCapsCause;
+    unsigned inputSamplesPending = 0;
+    bool inputTimerArmed = false;
+    void QueueInputSamples();
     std::vector<HWINEVENTHOOK> hooks;
     HPOWERNOTIFY ac = nullptr, battery = nullptr, saver = nullptr;
     HANDLE network = nullptr;
@@ -172,7 +230,7 @@ class Broker
     void ConfigureOnThread();
     void Refresh();
     void Flush();
-    bool ReadWindow(HWND, WindowInfo &) const;
+    bool ReadWindow(HWND, WindowInfo &, TaskbarPrompt * = nullptr) const;
     void Signal()
     {
         wake->Notify();
@@ -184,11 +242,15 @@ class Broker
     Handle &stop = wake->stop;
     explicit Broker(DWORD foregroundDelegate = 0);
     ~Broker();
-    void Configure(bool windowsEnabled, bool systemEnabled);
+    void Configure(bool windowsEnabled, bool systemEnabled, bool inputEnabled = false);
     void ConfigureShortcuts(bool enabled);
-    void SetShortcutModes(bool win, bool winA);
+    void ConfigureVolumeKeys(bool enabled);
+    void SetShortcutModes(bool win, bool winA, bool winN, bool winShiftS, std::wstring const& winDDesktop);
+    void AppendInputLocks(JsonObject const &input);
     void ConfigureMetrics(bool gpu, bool storage);
+    DockProgressProvider &DockProgress() { return *dockProgress; }
     JsonObject Snapshot(bool sampleSystem);
+    void AppendDesktopEvents(JsonObject const& result);
     JsonObject Health();
     JsonObject Action(JsonObject const &request);
     WindowInfo ResolveWindow(std::wstring const &id);

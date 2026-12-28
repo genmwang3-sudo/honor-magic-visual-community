@@ -13,6 +13,34 @@ namespace magic::system
 using namespace winrt::Windows::Devices::Enumeration;
 namespace
 {
+constexpr wchar_t ClassMajorProperty[] = L"System.Devices.Aep.Bluetooth.Cod.Major";
+constexpr wchar_t ClassMinorProperty[] = L"System.Devices.Aep.Bluetooth.Cod.Minor";
+constexpr wchar_t AudioServiceProperty[] = L"System.Devices.Aep.Bluetooth.Cod.Services.Audio";
+
+unsigned ClassCode(DeviceInformation const &device, wchar_t const *key)
+{
+    using namespace winrt::Windows::Foundation;
+    auto property = device.Properties().TryLookup(key);
+    auto value = property ? property.try_as<IPropertyValue>() : nullptr;
+    if (!value)
+        return 0;
+    if (value.Type() == PropertyType::UInt16)
+        return value.GetUInt16();
+    return value.Type() == PropertyType::UInt32 ? value.GetUInt32() : 0;
+}
+
+bool UsesWindowsAudioConnection(DeviceInformation const &device, unsigned major)
+{
+    using namespace winrt::Windows::Foundation;
+    if (major == COD_MAJOR_AUDIO)
+        return true;
+    if (major != COD_MAJOR_MISCELLANEOUS && major != COD_MAJOR_UNCLASSIFIED)
+        return false;
+    auto property = device.Properties().TryLookup(AudioServiceProperty);
+    auto value = property ? property.try_as<IPropertyValue>() : nullptr;
+    return value && value.Type() == PropertyType::Boolean && value.GetBoolean();
+}
+
 struct RadioObservation{winrt::Windows::Devices::Radios::Radio radio{nullptr};winrt::Windows::Devices::Radios::Radio::StateChanged_revoker changed;};
 struct BluetoothWatcher
 {
@@ -172,7 +200,9 @@ JsonObject BluetoothProvider::Read()
     for (auto const &selector : selectors)
     {
       try {
-        auto properties = winrt::single_threaded_vector<winrt::hstring>({L"System.Devices.Aep.IsConnected",L"System.Devices.Aep.DeviceAddress",L"System.Devices.Aep.Bluetooth.Cod.Major",L"System.Devices.Aep.Bluetooth.Cod.Minor"});
+        auto properties = winrt::single_threaded_vector<winrt::hstring>({
+            L"System.Devices.Aep.IsConnected", L"System.Devices.Aep.DeviceAddress",
+            ClassMajorProperty, ClassMinorProperty, AudioServiceProperty});
         auto collection =
             Await(DeviceInformation::FindAllAsync(selector, properties, DeviceInformationKind::AssociationEndpoint),
                   impl->state, deadline);
@@ -187,10 +217,10 @@ JsonObject BluetoothProvider::Read()
             JsonObject row;
             Text(row, L"id", id);
             Text(row, L"name", std::wstring(device.Name()).substr(0, 512));
-            // The Windows AEP class properties are UInt16, not JSON doubles.
-            auto code=[&](wchar_t const *key){auto property=device.Properties().TryLookup(key);if(!property)return 0u;auto value=property.try_as<winrt::Windows::Foundation::IPropertyValue>();if(!value)return 0u;using P=winrt::Windows::Foundation::PropertyType;return value.Type()==P::UInt16?static_cast<unsigned>(value.GetUInt16()):value.Type()==P::UInt32?value.GetUInt32():0u;};
-            unsigned major=code(L"System.Devices.Aep.Bluetooth.Cod.Major"),minor=code(L"System.Devices.Aep.Bluetooth.Cod.Minor");
-            Text(row,L"deviceIcon",major==4?L"IoHeadset":major==2?L"IoPhonePortraitOutline":major==1?L"FaComputer":major==5&&(minor&0x20)?L"BsMouse":major==5&&(minor&0x10)?L"BsKeyboard":L"TbBluetooth");
+            unsigned major = ClassCode(device, ClassMajorProperty), minor = ClassCode(device, ClassMinorProperty);
+            bool audio = UsesWindowsAudioConnection(device, major);
+            Text(row,L"deviceIcon",audio?L"IoHeadset":major==2?L"IoPhonePortraitOutline":major==1?L"FaComputer":major==5&&(minor&0x20)?L"BsMouse":major==5&&(minor&0x10)?L"BsKeyboard":L"TbBluetooth");
+            Flag(row, L"connectUsingWindows", audio);
             Flag(row, L"paired", device.Pairing().IsPaired());
             auto connected = device.Properties().TryLookup(L"System.Devices.Aep.IsConnected");
             if (connected)
@@ -342,6 +372,15 @@ JsonObject BluetoothProvider::Action(JsonObject const &args)
         }
         else if (action == L"connect")
         {
+            auto const &offered = found->second;
+            // Reconnecting A2DP/HFP is handled by Windows. The RFCOMM query
+            // below can discover serial services, but cannot select an audio profile.
+            if (UsesWindowsAudioConnection(offered, ClassCode(offered, ClassMajorProperty)))
+            {
+                Flag(result, L"accepted", false);
+                Text(result, L"status", L"windows-bluetooth-settings-required");
+                return result;
+            }
             using namespace winrt::Windows::Devices::Bluetooth;
             ULONGLONG deadline = GetTickCount64() + 4000;
             bool connected = false;

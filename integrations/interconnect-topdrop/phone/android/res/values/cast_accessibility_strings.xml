@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cast_accessibility_description">允许配对电脑在你授权的投屏会话中点击、滑动和输入文字。</string>
+</resources>

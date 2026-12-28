@@ -17,20 +17,20 @@ inline std::pair<std::wstring,int> NativeWeekHit(JsonObject const &data,float x,
 }
 inline void PaintNativeWeek(Window &window,NativePaint &p,Tile const &tile,float width,float height){
     auto data=NativeTodoData(window,tile);auto dates=NativeWeekDates(data);auto selected=NativeWeekSelected(window,tile),today=NativeTodoToday();bool large=height>220;
-    float cell=(width-24)/7;auto orange=D2D1::ColorF(p.theme.dark?0xf0a46b:0xb96c36);auto values=NativeTodoItems(data);
+    float cell=(width-24)/7;auto orange=D2D1::ColorF(p.theme.dark?0xe8913c:0xd4691f);auto values=NativeTodoItems(data);
     auto lunar=data.GetNamedArray(L"weekDays",JsonArray{});
-    for(int i=0;i<7;i++){float x=12+i*cell,cx=x+cell/2,cy=large?38.f:32.f;bool isToday=dates[i]==today,isSelected=dates[i]==selected;
-        p.Text(std::wstring(1,L"日一二三四五六"[i]),{x,8,x+cell,22},9,isToday?orange:p.theme.MaterialMuted(),400,DWRITE_TEXT_ALIGNMENT_CENTER);
+    for(int i=0;i<7;i++){float x=12+i*cell,cx=x+cell/2,cy=large?42.f:37.f;bool isToday=dates[i]==today,isSelected=dates[i]==selected;
+        p.Text(std::wstring(1,L"日一二三四五六"[i]),{x,large?12.f:10.f,x+cell,large?29.f:27.f},9,isToday?orange:p.theme.MaterialMuted(),400,DWRITE_TEXT_ALIGNMENT_CENTER);
         if(isToday)p.c->FillEllipse({{cx,cy},large?14.f:12.f,large?14.f:12.f},p.Color(orange));else if(isSelected){p.c->FillEllipse({{cx,cy},large?14.f:12.f,large?14.f:12.f},p.Color(p.theme.SectionFilm()));p.c->DrawEllipse({{cx,cy},large?14.f:12.f,large?14.f:12.f},p.Color(p.theme.MaterialMuted()),1);}
         p.Text(std::to_wstring(_wtoi(dates[i].substr(8).c_str())),{x,cy-12,x+cell,cy+12},14,isToday?D2D1::ColorF(0xffffff):p.theme.Ink(),isToday?700:500,DWRITE_TEXT_ALIGNMENT_CENTER,1);
-        if(large&&i<static_cast<int>(lunar.Size()))p.Text(Str(lunar.GetAt(i).GetObject(),L"lunar"),{x,54,x+cell,70},8.5f,p.theme.MaterialMuted(),400,DWRITE_TEXT_ALIGNMENT_CENTER);
+        if(large&&i<static_cast<int>(lunar.Size()))p.Text(Str(lunar.GetAt(i).GetObject(),L"lunar"),{x,55,x+cell,72},8.5f,p.theme.MaterialMuted(),400,DWRITE_TEXT_ALIGNMENT_CENTER);
         bool dot=std::any_of(values.begin(),values.end(),[&](auto const &item){return !item.done&&item.date==dates[i];});if(dot)p.c->FillEllipse({{cx,large?72.f:50.f},1.6f,1.6f},p.Color(orange));
     }
     float y=large?77.f:56.f;p.Line(12,y-2,width-12,y-2,p.theme.Edge(),.6f);
     auto at=std::find(dates.begin(),dates.end(),selected);int day=at==dates.end()?0:static_cast<int>(std::distance(dates.begin(),at));
-    auto count=NativeTodoVisible(data,selected).size();auto title=L"周"+std::wstring(1,L"日一二三四五六"[day])+L" · "+std::to_wstring(_wtoi(selected.substr(5,2).c_str()))+L"月"+std::to_wstring(_wtoi(selected.substr(8,2).c_str()))+L"日  "+std::to_wstring(count)+L" 项";
-    p.Text(title,{12,y,width-46,y+26},11,p.theme.Ink(),500);p.c->FillEllipse({{width-26,y+12},12,12},p.Color(orange));p.Icon(L"add",{width-33,y+5,width-19,y+19},D2D1::ColorF(0xffffff));
+    NativeTodoFilter(values,selected);auto count=values.size();auto title=L"周"+std::wstring(1,L"日一二三四五六"[day])+L" · "+std::to_wstring(_wtoi(selected.substr(5,2).c_str()))+L"月"+std::to_wstring(_wtoi(selected.substr(8,2).c_str()))+L"日  "+std::to_wstring(count)+L" 项";
+    p.Text(title,{12,y,width-46,y+26},11,p.theme.Ink(),600);p.Fill({width-38,y+1,width-16,y+23},orange,6);p.Icon(L"add",{width-33,y+5,width-19,y+19},D2D1::ColorF(0xffffff));
     float offset=window.todoScrolls[tile.key];auto error=Str(data,L"error");if(!error.empty())p.Text(error,NativeWeekBody(width,height),11.5f,p.theme.MaterialMuted(),400,DWRITE_TEXT_ALIGNMENT_CENTER,0,true);
     else if(!count)p.Text(L"今天还没有待办，点击添加",NativeWeekBody(width,height),12,p.theme.MaterialMuted(),400,DWRITE_TEXT_ALIGNMENT_CENTER);
-    else PaintNativeTodoRows(p,data,NativeWeekBody(width,height),31,offset,selected);
+    else PaintNativeTodoRows(p,values,NativeWeekBody(width,height),31,offset,selected,true);
 }

@@ -1,6 +1,7 @@
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 
 namespace MagicCommunity;
@@ -13,12 +14,12 @@ internal sealed class GitHubCommunityUpdateSource : ICommunityUpdateSource
     internal static readonly Uri ReleasesPage = new("https://github.com/" + Repository + "/releases");
     internal static readonly Uri ManifestUrl = new("https://raw.githubusercontent.com/" + Repository + "/main/updates/update.json");
     private const int PageSize = 100, PageLimit = 5, ResponseLimit = 2 * 1024 * 1024;
-    private static readonly HttpClient shared = new(new HttpClientHandler { AllowAutoRedirect = false });
+    internal static readonly HttpClient SharedClient = new(new HttpClientHandler { AllowAutoRedirect = false });
     private readonly HttpClient http;
     private readonly GitHubReleaseVersion current;
     internal GitHubCommunityUpdateSource(HttpClient? http = null, string? version = null)
     {
-        this.http = http ?? shared;
+        this.http = http ?? SharedClient;
         current = GitHubReleaseVersion.Parse(version ?? AppController.Version)
             ?? throw new InvalidDataException("当前版本号无效，无法比较更新。");
     }
@@ -38,7 +39,7 @@ internal sealed class GitHubCommunityUpdateSource : ICommunityUpdateSource
             }
         }
     }
-    private static bool Retryable(Exception error) => error is HttpRequestException or OperationCanceledException or TimeoutException or JsonException or InvalidDataException;
+    internal static bool Retryable(Exception error) => error is HttpRequestException or OperationCanceledException or TimeoutException or JsonException or InvalidDataException;
     internal async Task<CommunityUpdateResult> CheckApi(CancellationToken cancellation)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -48,26 +49,8 @@ internal sealed class GitHubCommunityUpdateSource : ICommunityUpdateSource
         GitHubReleaseVersion? bestVersion = null;
         try
         {
-            for (int page = 1; ; page++)
-            {
-                if (page > PageLimit) throw new InvalidDataException("发布记录过多，请打开 GitHub 发布页查看。");
-                using var request = new HttpRequestMessage(HttpMethod.Get,
-                    $"https://api.github.com/repos/{Repository}/releases?per_page={PageSize}&page={page}");
-                request.Headers.UserAgent.ParseAdd("MagicCommunity/" + AppController.Version);
-                request.Headers.Accept.ParseAdd("application/vnd.github+json");
-                request.Headers.Add("X-GitHub-Api-Version", "2026-03-10");
-                using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
-                if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
-                    throw new HttpRequestException("GitHub 暂时限制了检查请求，请稍后重试。");
-                response.EnsureSuccessStatusCode();
-                await response.Content.LoadIntoBufferAsync(ResponseLimit, token).ConfigureAwait(false);
-                using var data = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false), new JsonDocumentOptions { MaxDepth = 24 });
-                var releases = data.RootElement;
-                if (releases.ValueKind != JsonValueKind.Array || releases.GetArrayLength() > PageSize)
-                    throw new InvalidDataException("GitHub 返回的发布列表无效。");
+            await foreach (var releases in ReadPublicReleasePages(Repository, http, token).ConfigureAwait(false))
                 Select(releases, ref best, ref bestVersion);
-                if (releases.GetArrayLength() < PageSize) break;
-            }
         }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
         {
@@ -76,6 +59,31 @@ internal sealed class GitHubCommunityUpdateSource : ICommunityUpdateSource
         cancellation.ThrowIfCancellationRequested();
         return Result(best, bestVersion);
     }
+    internal static async IAsyncEnumerable<JsonElement> ReadPublicReleasePages(string repository, HttpClient http,
+        [EnumeratorCancellation] CancellationToken token)
+    {
+        for (int page = 1; ; page++)
+        {
+            if (page > PageLimit) throw new InvalidDataException("发布记录过多，请打开 GitHub 发布页查看。");
+            using var request = new HttpRequestMessage(HttpMethod.Get,
+                $"https://api.github.com/repos/{repository}/releases?per_page={PageSize}&page={page}");
+            request.Headers.UserAgent.ParseAdd("MagicCommunity/" + AppController.Version);
+            request.Headers.Accept.ParseAdd("application/vnd.github+json");
+            request.Headers.Add("X-GitHub-Api-Version", "2026-03-10");
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+                throw new HttpRequestException("GitHub 暂时限制了检查请求，请稍后重试。");
+            response.EnsureSuccessStatusCode();
+            await response.Content.LoadIntoBufferAsync(ResponseLimit, token).ConfigureAwait(false);
+            using var data = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false), new JsonDocumentOptions { MaxDepth = 24 });
+            var releases = data.RootElement;
+            if (releases.ValueKind != JsonValueKind.Array || releases.GetArrayLength() > PageSize)
+                throw new InvalidDataException("GitHub 返回的发布列表无效。");
+            yield return releases;
+            if (releases.GetArrayLength() < PageSize) break;
+        }
+    }
+
     private async Task<CommunityUpdateResult> CheckManifest(CancellationToken cancellation)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, ManifestUrl);
@@ -123,12 +131,12 @@ internal sealed class GitHubCommunityUpdateSource : ICommunityUpdateSource
             ? new(CommunityUpdateState.Available, best, "更新来源：GitHub Releases。请在发布页查看安装包与更新说明。")
             : new(CommunityUpdateState.Latest, Detail: "当前版本不低于 GitHub 已发布的最新适用版本。");
     }
-    private static bool Flag(JsonElement value, string key) => value.TryGetProperty(key, out var flag) && flag.ValueKind == JsonValueKind.True;
-    private static string Text(JsonElement value, string key) => value.TryGetProperty(key, out var text) && text.ValueKind == JsonValueKind.String ? text.GetString() ?? "" : "";
+    internal static bool Flag(JsonElement value, string key) => value.TryGetProperty(key, out var flag) && flag.ValueKind == JsonValueKind.True;
+    internal static string Text(JsonElement value, string key) => value.TryGetProperty(key, out var text) && text.ValueKind == JsonValueKind.String ? text.GetString() ?? "" : "";
 }
 
-// SemVer precedence includes numeric prerelease identifiers (preview.10 >
-// preview.9). Build metadata does not affect precedence; invalid tags are skipped.
+// Release ordering supports Windows revisions and numeric prerelease identifiers.
+// Build metadata does not affect precedence.
 internal sealed class GitHubReleaseVersion : IComparable<GitHubReleaseVersion>
 {
     private readonly string[] core, pre;
@@ -145,8 +153,9 @@ internal sealed class GitHubReleaseVersion : IComparable<GitHubReleaseVersion>
         int hyphen = build[0].IndexOf('-');
         var core = (hyphen < 0 ? build[0] : build[0][..hyphen]).Split('.');
         var pre = hyphen < 0 ? [] : build[0][(hyphen + 1)..].Split('.');
-        if (core.Length != 3 || core.Any(p => !Numeric(p) || p.Length > 1 && p[0] == '0') ||
+        if (core.Length is not (3 or 4) || core.Any(p => !Numeric(p) || p.Length > 1 && p[0] == '0') ||
             pre.Any(p => !Identifier(p) || Numeric(p) && p.Length > 1 && p[0] == '0')) return null;
+        if (core.Length == 3) core = [.. core, "0"];
         return new(core, pre);
     }
     private static int Number(string a, string b) => a.Length == b.Length ? string.CompareOrdinal(a, b) : a.Length.CompareTo(b.Length);

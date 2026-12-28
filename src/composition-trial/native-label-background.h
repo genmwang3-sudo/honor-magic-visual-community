@@ -1,4 +1,5 @@
 #pragma once
+#include "native-contrast-policy.h"
 // Read the configured wallpaper once per settings/display event, never capture the
 // desktop. A bounded thumbnail supplies local label contrast without a polling loop.
 struct NativeLabelBackground {
@@ -17,13 +18,14 @@ struct NativeLabelBackground {
             MONITORINFO display{sizeof(display)};if(!GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&display))return;
             monitor=canvas=display.rcMonitor;wallpaper->GetPosition(&position);wallpaper->GetBackgroundColor(&background);
             UINT count=0;check_hresult(wallpaper->GetMonitorDevicePathCount(&count));
-            std::wstring path;
+            std::wstring path;bool matched=false;
             for(UINT i=0;i<std::min(count,32u);++i){
                 LPWSTR id=nullptr;check_hresult(wallpaper->GetMonitorDevicePathAt(i,&id));
                 RECT rect{};HRESULT hr=wallpaper->GetMonitorRECT(id,&rect);
-                LPWSTR file=nullptr;if(SUCCEEDED(hr)&&EqualRect(&rect,&monitor))hr=wallpaper->GetWallpaper(id,&file);
-                CoTaskMemFree(id);if(file){path=file;CoTaskMemFree(file);break;}
+                LPWSTR file=nullptr;if(SUCCEEDED(hr)&&EqualRect(&rect,&monitor)){hr=wallpaper->GetWallpaper(id,&file);matched=SUCCEEDED(hr);}
+                CoTaskMemFree(id);if(file){if(matched)path=file;CoTaskMemFree(file);}if(matched)break;
             }
+            if(!matched)return; // Unknown display/wallpaper is not a solid background.
             available=true; // An empty path represents the solid Windows background.
             if(path.empty())return;
             if(position==DWPOS_SPAN)canvas={GetSystemMetrics(SM_XVIRTUALSCREEN),GetSystemMetrics(SM_YVIRTUALSCREEN),GetSystemMetrics(SM_XVIRTUALSCREEN)+GetSystemMetrics(SM_CXVIRTUALSCREEN),GetSystemMetrics(SM_YVIRTUALSCREEN)+GetSystemMetrics(SM_CYVIRTUALSCREEN)};
@@ -39,8 +41,7 @@ struct NativeLabelBackground {
         }catch(...){available=false;pixels.clear();}
     }
     double Luminance(double x,double y)const{
-        auto linear=[](double v){v/=255;return v<=.04045?v/12.92:std::pow((v+.055)/1.055,2.4);};
-        auto luminance=[&](int r,int g,int b){return .2126*linear(r)+.7152*linear(g)+.0722*linear(b);};
+        auto luminance=NativeContrastPolicy::Luminance;
         if(pixels.empty())return luminance(GetRValue(background),GetGValue(background),GetBValue(background));
         double w=canvas.right-canvas.left,h=canvas.bottom-canvas.top,sx=w/imageWidth,sy=h/imageHeight;
         x-=canvas.left;y-=canvas.top;
@@ -55,10 +56,19 @@ struct NativeLabelBackground {
         UINT px=std::min(pixelWidth-1,static_cast<UINT>(x*pixelWidth/imageWidth)),py=std::min(pixelHeight-1,static_cast<UINT>(y*pixelHeight/imageHeight));
         auto p=&pixels[(py*pixelWidth+px)*4];return luminance(p[2],p[1],p[0]);
     }
-    bool LightInk(Graphics &graphics,HWND window,D2D1_RECT_F label,float dpi){
-        Load(graphics,window);if(!available)return true;
-        POINT origin{};ClientToScreen(window,&origin);double total=0;float scale=dpi/96;
+    bool LightInkAt(D2D1_RECT_F label,float dpi,POINT origin)const{
+        if(!available||!std::isfinite(dpi)||dpi<=0||label.right<=label.left||label.bottom<=label.top)return true;
+        double total=0;float scale=dpi/96;
         for(int y=0;y<3;++y)for(int x=0;x<5;++x)total+=Luminance(origin.x+(label.left+(label.right-label.left)*(x+.5f)/5)*scale,origin.y+(label.top+(label.bottom-label.top)*(y+.5f)/3)*scale);
-        double l=total/15;return 1.05/(l+.05)>=(l+.05)/.05;
+        return NativeContrastPolicy::Light(total/15);
+    }
+    bool LightInk(Graphics &graphics,HWND window,D2D1_RECT_F label,float dpi){
+        Load(graphics,window);POINT origin{};if(!ClientToScreen(window,&origin))return true;
+        return LightInkAt(label,dpi,origin);
     }
 };
+inline D2D1_RECT_F NativeLabelSampleBounds(D2D1_RECT_F bounds,DWRITE_TEXT_METRICS const &metrics){
+    float left=std::clamp(bounds.left+metrics.left,bounds.left,bounds.right);
+    float top=std::clamp(bounds.top+metrics.top,bounds.top,bounds.bottom);
+    return {left,top,std::clamp(left+metrics.width,left,bounds.right),std::clamp(top+metrics.height,top,bounds.bottom)};
+}

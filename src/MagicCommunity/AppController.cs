@@ -1,11 +1,22 @@
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
+using System.Windows.Media.Imaging;
 
 namespace MagicCommunity;
-public sealed class AppController
+// Cumulative monotonic milliseconds from managed entry. Only the first installed
+// desktop launch records marks, on the UI dispatcher, through lease admission.
+internal sealed class DesktopStartupTiming(long entryTicks,DateTime entryUtc)
 {
-    public const string Version = "0.5.1";
+    internal DateTime EntryUtc { get; }=entryUtc;
+    internal long? ProcessCreatedFileTimeUtc { get; set; }
+    internal Dictionary<string,double> Elapsed { get; }=new(24);
+    internal void Mark(string phase)=>Elapsed[phase]=Stopwatch.GetElapsedTime(entryTicks).TotalMilliseconds;
+}
+
+public sealed partial class AppController
+{
+    public static string Version => CommunityVersion.Current;
     public bool DesktopActive { get; set; }
     public string PowerMode { get; internal set; }="暂不可用";
     public string Root { get; }
@@ -16,59 +27,137 @@ public sealed class AppController
     public List<DesktopItem> Desktop { get; private set; } = [];
     public List<Display> Screens { get; private set; } = [];
     public string Status { get; private set; } = "正在读取桌面…";
+    internal NotificationHintSettings NotificationHints { get; }
     internal ShortcutPreferences KeyboardPreferences {get;set;}=new();
     internal Func<ShortcutPreferences,Task>? ApplyKeyboardPreferences {get;set;}
+    private Func<Task>? authorizeDesktopWindows;
+    internal Func<Task>? AuthorizeDesktopWindows
+    {
+        get => authorizeDesktopWindows;
+        set
+        {
+            if (authorizeDesktopWindows == value) return;
+            authorizeDesktopWindows = value;
+            if (value != null) WindowAccessChanged?.Invoke();
+        }
+    }
+    internal WindowAccess WindowAccessStatus {get; private set;}
+    internal event Action? WindowAccessChanged;
+    internal void SetWindowAccess(WindowAccess value)
+    {
+        if (WindowAccessStatus == value) return;
+        WindowAccessStatus = value;
+        WindowAccessChanged?.Invoke();
+    }
+    internal string EffectiveStartMenuMode {get;set;}=NativeWindowsStart.Community;
+    internal Func<string,Task>? ApplyStartMenuMode {get;set;}
     public event Action? Changed;
+    internal event Action<string>? MonitorLayoutNotice;
+    internal void PublishMonitorLayoutNotice(DesktopMonitorLayout.Result result)
+    {
+        if(result.Borrowed>0&&result.Overflow>0)MonitorLayoutNotice?.Invoke(result.Status);
+    }
+    internal BitmapSource? AccountAvatar { get; private set; }
+    internal event Action<BitmapSource?>? AccountAvatarChanged;
+    internal void SetAccountAvatar(BitmapSource? avatar)
+    {
+        if (ReferenceEquals(AccountAvatar, avatar)) return;
+        AccountAvatar = avatar;
+        AccountAvatarChanged?.Invoke(avatar);
+    }
     public Action<LayoutState>? PrepareDesktopChange { get; set; }
     private bool desktopLoaded;
     internal DesktopUndoPositions UndoPositions { get; }=new();
-    public AppController(string root)
+    internal Func<DesktopItem,DesktopShortcutInfo?>? ShortcutInfo {get;set;}
+    internal DesktopStartupTiming? Boot {get;set;}
+    public AppController(string root):this(root,null){}
+    internal AppController(string root,DesktopStartupTiming? boot)
     {
+        Boot=boot;
         Root = Path.GetFullPath(root);
         Store = new(Path.Combine(Root, "data"));
+        NotificationHints = new(Root);
         State = Store.Load();
+        boot?.Mark("layoutLoaded");
         if(!Store.ReadOnly)DesktopFileChanges.Recover(Root,Store,State);
         Collections=new(Store.DirectoryPath,ManagedDesktopFiles.DesktopRoots());Collections.Recover(State,Store.ReadOnly);
+        boot?.Mark("fileRecovery");
+        if(!Store.ReadOnly)RecoverWindowsFolderChanges();
+        boot?.Mark("folderRecovery");
         RefreshDisplays();
-        Log("startup", new { version = Version, runtime = Environment.Version.ToString(), render = State.SoftwareRendering ? "SoftwareOnly" : "Default", readOnly = Store.ReadOnly });
+        boot?.Mark("displays");
+        Log("startup", new { version = Version, pid=Environment.ProcessId, entryUtc=boot?.EntryUtc, startupMs=boot?.Elapsed, runtime = Environment.Version.ToString(), render = State.SoftwareRendering ? "SoftwareOnly" : "Default", readOnly = Store.ReadOnly });
     }
     public void RefreshDisplays()
     {
-        if(Collections.IsBusy||!DesktopSessionState.CanRefresh())return;
-        var screens=Displays.Read();
-        if (!Displays.CanReconcile(screens)) return;
-        var next = StateStore.Copy(State);
+        if(FilesBusy||!DesktopSessionState.CanRefresh())return;
+        ApplyDisplaySnapshot(Displays.Read());
+    }
+    // Only the native registration handshake may reuse a completed reconciliation.
+    // Still read the physical displays on every leg. Normal workspace signals always
+    // reconcile and invalidate the proof, including identical-geometry recovery.
+    private WeakReference<LayoutState>? registeredLayout;
+    private long registeredRevision;
+    internal bool RefreshRegistrationDisplays()
+    {
+        if(FilesBusy||!DesktopSessionState.CanRefresh()){registeredLayout=null;return false;}
+        try{return ApplyRegistrationDisplays(Displays.Read());}
+        catch{registeredLayout=null;throw;}
+    }
+    internal bool ApplyRegistrationDisplays(IReadOnlyList<Display> screens)
+    {
+        if(!Displays.CanReconcile(screens)){registeredLayout=null;return false;}
+        if(!Store.ReadOnly&&registeredLayout is {} proof&&proof.TryGetTarget(out var previous)&&
+            ReferenceEquals(previous,State)&&registeredRevision==State.Revision&&Screens.SequenceEqual(screens))return true;
+        var before=State;
+        if(ApplyDisplaySnapshotCore(screens)&&!Store.ReadOnly&&ReferenceEquals(before,State)&&Screens.SequenceEqual(screens))
+        {
+            registeredLayout=new(State);
+            registeredRevision=State.Revision;
+        }
+        return false;
+    }
+    internal void ApplyDisplaySnapshot(IReadOnlyList<Display> screens)=>ApplyDisplaySnapshotCore(screens);
+    private bool ApplyDisplaySnapshotCore(IReadOnlyList<Display> screens)
+    {
+        registeredLayout=null;
+        if (!Displays.CanReconcile(screens)) return false;
+        using var originalLayout = StateStore.Capture(State, out var next);
         var notices = Store.ReadOnly ? new List<string>() : DesktopDisplayRecovery.Reconcile(next, screens);
         foreach (var display in screens)
             if (!next.Boards.Any(x => x.Id == display.Id)) next.Boards.Add(new() { Id = display.Id, Name = display.Label });
-        if (JsonSerializer.Serialize(next, StateStore.Json) != JsonSerializer.Serialize(State, StateStore.Json))
+        DesktopMonitorLayout.Result? monitorResult = null;
+        if (!Store.ReadOnly)
+        {
+            try
+            {
+                if (DesktopDisplayRecovery.RecoverRemoteShortcuts(next, screens, ClonedDisplayIdentity.IsRemoteOutput,
+                    ClonedDisplayIdentity.UniqueInternalPanel, () =>
+                    {
+                        if (System.IO.File.Exists(Store.FilePath))
+                            System.IO.File.Copy(Store.FilePath, Store.FilePath + ".before-remote-primary-" + Guid.NewGuid().ToString("N") + ".json");
+                    }))
+                    notices.Add("远程桌面上的快捷方式已放回本机主屏空位。");
+            }
+            catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException)
+            {
+                notices.Add("未能备份布局，远程桌面快捷方式暂留原处。");
+            }
+            var monitor = monitorResult = DesktopMonitorLayout.Reconcile(next, screens);
+            if ((monitor.Changed || monitor.Pending > 0 || monitor.Deferred) && monitor.Status.Length > 0)
+                notices.Add(monitor.Status);
+        }
+        if (originalLayout.Changed(next))
         {
             if (!Store.ReadOnly){next.Revision=State.Revision+1;Store.Save(next);}
             State = next;
         }
         // Publish the topology only after its layout transaction succeeded.
-        Screens = screens;
+        Screens = screens.ToList();
         if(notices.Count>0){Status=string.Join(" ",notices);Log("desktop_display_recovery",new{revision=State.Revision,notices,boards=State.Boards.Select(b=>new{b.Id,pages=b.Pages?.Count??1,active=b.ActivePageId,placements=DesktopPages.Grids(b).Sum(g=>g.Placements.Count),cards=DesktopCards.Items(b).Count(),customGrid=b.IconGrid is not null})});}
         Changed?.Invoke();
-    }
-    public void RefreshDesktop()
-    {
-        if(Collections.IsBusy||!DesktopSessionState.CanRefresh()||Screens.Count==0)return;
-        var timing=Stopwatch.StartNew();
-        try
-        {
-            var desktop = ShellDesktop.Enumerate(DesktopActive);
-            if(!Store.ReadOnly)
-            {
-                UndoPositions.Capture(State);var next=StateStore.Copy(State);UnifiedDesktopGrid.PruneUnshownRoots(next,ShellDesktop.HiddenTargets);UndoPositions.Restore(next,desktop,Screens);DesktopGridActions.Reconcile(next,desktop,Screens);
-                if(Store.NeedsMigration||JsonSerializer.Serialize(next,StateStore.Json)!=JsonSerializer.Serialize(State,StateStore.Json)){next.Revision=State.Revision+1;Store.Save(next);State=next;}
-            }
-            Desktop=desktop;desktopLoaded=true;
-            SetStatus($"已读取 {Desktop.Count} 个桌面项目，包含文件夹、公共桌面和 Shell 虚拟项。");
-            Log("desktop_enumerated", new { count = Desktop.Count, folders = Desktop.Count(x => x.IsFolder), virtualItems = Desktop.Count(x => x.IsVirtual), elapsedMs=timing.Elapsed.TotalMilliseconds });
-        }
-        catch(DesktopEnumerationUnavailableException ex){Log("desktop_snapshot_deferred",new{reason=ex.Message,retainedItems=Desktop.Count,revision=State.Revision,elapsedMs=timing.Elapsed.TotalMilliseconds});}
-        catch (Exception ex) { Error("读取桌面失败", ex); }
+        if(monitorResult is not null)PublishMonitorLayoutNotice(monitorResult);
+        return monitorResult is { Pending:0, Deferred:false, Changed:false }&&notices.Count==0;
     }
     public void Change(Action<LayoutState> action, string status)
     {
@@ -80,12 +169,27 @@ public sealed class AppController
     }
     public void Commit(Action<LayoutState> action,string status)
     {
-        if(Collections.IsBusy)throw new LayoutEditException("文件移动或系统权限确认尚未完成，请稍候再修改布局。");
+        if(FilesBusy)throw new LayoutEditException("文件移动或系统权限确认尚未完成，请稍候再修改布局。");
         CommitCollection(action,status);
     }
-    private void CommitCollection(Action<LayoutState> action,string status)
+    private void CommitCollection(Action<LayoutState> action,string status,string? restoredWindowsFolderId=null,string? directoryBindingFolderId=null)
     {
-        UndoPositions.Capture(State);var next=StateStore.Copy(State);action(next);if(desktopLoaded)DesktopGridActions.Reconcile(next,Desktop,Screens);PrepareDesktopChange?.Invoke(next);Collections.ProtectReferences(State,next);next.Revision=State.Revision+1;Store.Save(next);State=next;SetStatus(status);
+        UndoPositions.Capture(State);
+        var next=StateStore.Copy(State);
+        action(next);
+        VirtualFolderDirectory.Protect(State,next,directoryBindingFolderId);
+        WindowsFolderExpansion.ProtectMembershipChange(State,next,restoredWindowsFolderId,directoryBindingFolderId);
+        DesktopMonitorLayout.ReconcileMembership(State,next);
+        if(desktopLoaded)DesktopGridActions.Reconcile(next,Desktop,Screens,desktopDirectories);
+        PrepareDesktopChange?.Invoke(next);
+        // Registration prepares the real grid before an offline screen lends icons.
+        var monitor=DesktopMonitorLayout.Reconcile(next,Screens);
+        Collections.ProtectReferences(State,next);
+        next.Revision=State.Revision+1;
+        Store.Save(next);
+        State=next;
+        SetStatus((monitor.Borrowed>0||monitor.Returned>0||monitor.Pending>0||monitor.Deferred)&&monitor.Status.Length>0?status+" "+monitor.Status:status);
+        PublishMonitorLayoutNotice(monitor);
     }
     private static void RemoveTargets(LayoutState state,IEnumerable<string> targets)
     {
@@ -106,7 +210,7 @@ public sealed class AppController
     }
     public void RestoreBackup()
     {
-        try { if(Collections.HasStoredFiles||Collections.Problem is not null)throw new LayoutEditException("存在已移动收纳的项目或未完成记录，恢复旧布局前需先核对操作记录，避免路径错配。");State = Store.RestoreBackup(); SetStatus("已恢复备份，原损坏文件保留在数据目录。"); }
+        try { if(FilesBusy)throw new LayoutEditException("文件操作尚未完成，请稍候再恢复布局。");if(WindowsFolderDissolve.HasLayoutSensitiveChanges(Root))throw new LayoutEditException("存在 Windows 文件夹解散记录，文件实际地址可能已改变；请先核对文件位置与操作记录，不能直接覆盖为旧布局。");if(Collections.HasStoredFiles||Collections.Problem is not null)throw new LayoutEditException("存在已移动收纳的项目或未完成记录，恢复旧布局前需先核对操作记录，避免路径错配。");State = Store.RestoreBackup(); SetStatus("已恢复备份，原损坏文件保留在数据目录。"); }
         catch (Exception ex) { Error("恢复失败", ex); }
     }
     public void SetStatus(string text) { Status = text; Changed?.Invoke(); }
@@ -128,17 +232,21 @@ public sealed class AppController
     }
     public void Open(string target)
     {
-        try
-        {
-            if (!target.StartsWith("::", StringComparison.Ordinal) && !File.Exists(target) && !Directory.Exists(target)) throw new FileNotFoundException("项目已移动或删除，可从收纳盒移除引用。", target);
-            if (target.StartsWith("::", StringComparison.Ordinal))
-            {
-                var start = new ProcessStartInfo("explorer.exe") { UseShellExecute = true };
-                start.ArgumentList.Add("shell:" + target); Process.Start(start);
-            }
-            else Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
-        }
+        try { LaunchTarget(target); }
         catch (Exception ex) { Error("无法打开", ex); }
+    }
+    internal static void LaunchTarget(string target)
+    {
+        if (target.StartsWith("::", StringComparison.Ordinal))
+        {
+            var start = new ProcessStartInfo("explorer.exe") { UseShellExecute = true };
+            start.ArgumentList.Add("shell:" + target);
+            Process.Start(start)?.Dispose();
+            return;
+        }
+        if (!File.Exists(target) && !Directory.Exists(target))
+            throw new FileNotFoundException("无法访问该项目。若已移动或删除，可右键移除失效引用。", target);
+        Process.Start(new ProcessStartInfo(target) { UseShellExecute = true })?.Dispose();
     }
     public void Reveal(DesktopItem item)
     {

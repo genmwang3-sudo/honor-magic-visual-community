@@ -5,7 +5,7 @@ public static class UnifiedDesktopGrid
     public const double Cell=96,Inset=8,MarginX=14,MarginY=8;
     public static void PruneUnshownRoots(LayoutState state,IReadOnlySet<string> hidden)
     {
-        // Only remove auto-exposed root entries; an explicit folder reference survives.
+        // The snapshot only removes desktop entries. Folder references are independent.
         foreach(var board in state.Boards)board.RootItems.RemoveAll(item=>hidden.Contains(item.Target));
     }
     public static (double X,double Y,int Column,int Row) ProjectDrop(Display source,double sourceScale,double clientX,double clientY,Display destination,double destinationScale,double scrollX,double scrollY,double offsetX,double offsetY,AccessoryProjection? actual=null)
@@ -55,7 +55,7 @@ public static class UnifiedDesktopGrid
         }
         DesktopGridActions.ReconcileBoard(board);grid.NativeInitialized=true;
     }
-    public static bool Overlap(GridRect a,GridRect b)=>a.X<b.X+b.W&&a.X+a.W>b.X&&a.Y<b.Y+b.H&&a.Y+a.H>b.Y;
+    public static bool Overlap(GridRect a,GridRect b)=>(long)a.X<(long)b.X+b.W&&(long)a.X+a.W>b.X&&(long)a.Y<(long)b.Y+b.H&&(long)a.Y+a.H>b.Y;
     public static void Collect(LayoutState state,Board board,string folderId,IEnumerable<DesktopItem> items)
     {
         var destination=board.Boxes.Single(box=>box.Id==folderId);

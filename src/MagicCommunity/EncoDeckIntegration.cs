@@ -13,7 +13,7 @@ namespace MagicCommunity;
 
 // App discovery is separate from optional card-IPC readiness. No idle process
 // polling, registry scan, shell strings, arbitrary arguments or forced kills.
-internal sealed class EncoDeckIntegration(string root, string? activationPipe = null)
+internal sealed class EncoDeckIntegration(string root, string? activationPipe = null, bool rememberDiscovered = true)
 {
     internal sealed record Location(string Status, string? Path, int ProcessId = 0, long Created = 0)
     {
@@ -47,28 +47,52 @@ internal sealed class EncoDeckIntegration(string root, string? activationPipe = 
         if (new FileInfo(settingsPath).Length > 8192) throw new InvalidDataException("EncoDeck 配置文件过大。");
         using var json = JsonDocument.Parse(File.ReadAllText(settingsPath), new JsonDocumentOptions { MaxDepth = 4 });
         if (json.RootElement.GetProperty("schema").GetInt32() != 1) throw new InvalidDataException("EncoDeck 配置版本不受支持。");
-        return ValidateExecutable(json.RootElement.GetProperty("executable").GetString() ?? "");
+        string saved = json.RootElement.GetProperty("executable").GetString() ?? "";
+        string validated = ValidateExecutable(saved);
+        if (!string.Equals(saved, validated, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("EncoDeck 安装位置已变化，请重新指定。");
+        return validated;
     }
-    internal void Configure(string path)
+    private bool TryReadSelection(out string? path)
     {
-        path = ValidateExecutable(path);
+        try { path = ConfiguredPath(); return true; }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException or Win32Exception or FormatException or ArgumentException)
+        { path = null; return false; }
+    }
+    internal string? PickerPath() => TryReadSelection(out var path) ? path : null;
+    internal void Configure(string path) => Save(ValidateExecutable(path), overwrite: true);
+
+    // Only called after a verified connection. Never remember a cached device,
+    // an arbitrary process name, or replace a concurrent manual selection.
+    internal void RememberConnected(Location location)
+    {
+        if (!rememberDiscovered || !location.Running || location.Path is null || File.Exists(settingsPath)) return;
+        try
+        {
+            using var verified = Verify(location);
+            Save(location.Path, overwrite: false);
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or Win32Exception or InvalidOperationException or ArgumentException)
+        { /* A lost race or read-only location must not break a working subscription. */ }
+    }
+    private void Save(string path, bool overwrite)
+    {
+        byte[] json = JsonSerializer.SerializeToUtf8Bytes(new { schema = 1, executable = path });
+        if (path.Length > 2048 || json.Length > 8192) throw new InvalidDataException("EncoDeck 安装路径过长，请选择较短的本地路径。");
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(settingsPath)!);
         string temporary = settingsPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         // A failed replace preserves the prior user selection; no settings from
         // the external application are read or changed.
         try
         {
-            File.WriteAllText(temporary, JsonSerializer.Serialize(new { schema = 1, executable = path }), new UTF8Encoding(false));
-            File.Move(temporary, settingsPath, true);
+            File.WriteAllBytes(temporary, json);
+            File.Move(temporary, settingsPath, overwrite);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
     internal Location Locate()
     {
-        string? selected;
-        try { selected = ConfiguredPath(); }
-        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException or Win32Exception or FormatException or ArgumentException)
-        { return new("invalid-path", null); }
+        if (!TryReadSelection(out var selected)) return new("invalid-path", null);
         using var current = Process.GetCurrentProcess();
         Location? found = null;
         foreach (var process in Process.GetProcessesByName("EncoDeck"))
@@ -130,6 +154,7 @@ internal sealed class EncoDeckIntegration(string root, string? activationPipe = 
         // Fixed allowlist, never accept a command line from the renderer/config.
         await pipe.WriteAsync(Encoding.UTF8.GetBytes(action switch { "exit" => "--exit", "main" => "--page\nHome", "panel" => "--show-panel", _ => throw new InvalidDataException("不支持的 EncoDeck 操作。") }), cancellation).ConfigureAwait(false);
         await pipe.FlushAsync(cancellation).ConfigureAwait(false);
+        if (action != "exit") RememberConnected(location);
     }
     internal async Task<bool> ShowPanel(CancellationToken cancellation)
     {
@@ -144,21 +169,31 @@ internal sealed class EncoDeckIntegration(string root, string? activationPipe = 
         await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
         return await SHA256.HashDataAsync(file, cancellation).ConfigureAwait(false);
     }
-    internal async Task<string> Perform(bool restart, CancellationToken cancellation)
+    private enum Activation { Open, Restart, Connect }
+    internal Task<string> Perform(bool restart, CancellationToken cancellation) =>
+        Activate(restart ? Activation.Restart : Activation.Open, cancellation);
+    internal Task<string> StartForConnection(CancellationToken cancellation) => Activate(Activation.Connect, cancellation);
+    private async Task<string> Activate(Activation activation, CancellationToken cancellation)
     {
+        bool restart = activation == Activation.Restart;
         if (!await actions.WaitAsync(0, cancellation).ConfigureAwait(false)) return "EncoDeck 正在处理上一次操作，请稍候。";
         try
         {
             var location = Locate();
             if (location.Status == "multiple-instances") return "检测到多个 EncoDeck 实例，请先指定安装位置。";
-            if (location.Path is null) return "请先指定有效的 EncoDeck 安装位置。";
+            if (location.Path is null) return "请在卡片右键菜单的“配置 EncoDeck”中重新指定安装位置。";
+            if (location.Running && !restart)
+            {
+                if (activation == Activation.Connect) return "EncoDeck 已运行，正在重新连接耳机卡片。";
+                await Signal(location, "main", cancellation).ConfigureAwait(false);
+                return "已请求 EncoDeck 打开主界面。";
+            }
             string path = ValidateExecutable(location.Path);
             byte[] fingerprint = await Fingerprint(path, cancellation).ConfigureAwait(false);
             if (location.Running)
             {
                 using var process = Verify(location);
-                await Signal(location, restart ? "exit" : "main", cancellation).ConfigureAwait(false);
-                if (!restart) return "已请求 EncoDeck 打开主界面。";
+                await Signal(location, "exit", cancellation).ConfigureAwait(false);
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
                 deadline.CancelAfter(TimeSpan.FromSeconds(8));
                 try { await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false); }
@@ -167,14 +202,19 @@ internal sealed class EncoDeckIntegration(string root, string? activationPipe = 
             }
             cancellation.ThrowIfCancellationRequested();
             var after = Locate();
-            if (after.Running || after.Status == "multiple-instances") return "EncoDeck 实例已变化，请重新操作。";
+            // A manually restarted, previously unconfigured process has exited by now.
+            bool restartingDiscovered = location.Running && after.Status == "not-found";
+            if (!restartingDiscovered && (after.Status != "installed-not-running" ||
+                !string.Equals(after.Path, path, StringComparison.OrdinalIgnoreCase)))
+                return "EncoDeck 实例或位置已变化，请重新操作。";
             byte[] currentFingerprint = await Fingerprint(path, cancellation).ConfigureAwait(false);
             if (!string.Equals(ValidateExecutable(path), path, StringComparison.OrdinalIgnoreCase) ||
                 !CryptographicOperations.FixedTimeEquals(fingerprint, currentFingerprint))
                 return "EncoDeck 程序在操作期间发生变化，已取消启动。";
             var start = new ProcessStartInfo(path) { UseShellExecute = false, WorkingDirectory = System.IO.Path.GetDirectoryName(path)! };
-            start.ArgumentList.Add(restart ? "--background" : "--page");
-            if (!restart) start.ArgumentList.Add("Home");
+            start.ArgumentList.Add(activation switch { Activation.Restart => "--background", Activation.Connect => "--show-panel", _ => "--page" });
+            if (activation == Activation.Open) start.ArgumentList.Add("Home");
+            cancellation.ThrowIfCancellationRequested();
             using var launched = Process.Start(start) ?? throw new IOException("无法启动 EncoDeck。");
             return restart ? "已请求正常重启 EncoDeck，请稍后连接卡片。" : "已启动 EncoDeck。";
         }

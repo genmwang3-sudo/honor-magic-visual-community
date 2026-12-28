@@ -104,7 +104,7 @@ export function createCardManager({document,client,create,getProjection=()=>null
   function describe(row){
    if(row.placeholder)return '系统卡片尚未接入，当前仅展示示意，暂时无法添加。';
    const custom=row.definition.custom;
-   if(!custom)return ({'system.clock':'透明时钟，显示本地日期与时间；支持小、中、大三档字号。','system.calendar':'周一开始的当月日历，自动标记今天并在日期变化后更新。','system.status':'CPU 与 GPU 使用率；当前接口未提供温度时显示“—”。','system.storage':'显示物理内存及固定磁盘容量、占用比例；可打开电脑管家清理页，实际清理由你确认。','system.todo':'记录待办事项，支持完成状态、已完成列表、编辑、删除与撤销。'})[row.definition.type]||'已安装的系统卡片。选择尺寸后可添加到桌面。';
+   if(!custom)return ({'system.clock':'透明时钟，显示本地日期与时间；支持小、中、大三档字号。','system.calendar':'周一开始的当月日历，自动标记今天并在日期变化后更新。','system.status':'显示 CPU 与 GPU 使用率及可用温度。温度传感器缺失时显示“—”。','system.storage':'显示物理内存及固定磁盘容量、占用比例；可打开电脑管家清理页，实际清理由你确认。','system.todo':'记录待办事项，支持完成状态、已完成列表、编辑、删除与撤销。'})[row.definition.type]||'已安装的系统卡片。选择尺寸后可添加到桌面。';
    return ({text:'展示卡片包中的文字，适合便签、座右铭或提醒。',clock:'按卡片包设置显示本地时间，支持 12 / 24 小时制。',countdown:'按卡片包设置的目标时间倒计时，到点显示完成提示。',shortcut:'点击桌面卡片中的入口，打开常用目录或网页。'})[custom.kind]||'来自本机卡片目录。';
   }
   function select(row){

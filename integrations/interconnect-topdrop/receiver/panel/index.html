@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>互传</title>
+  <link rel="icon" href="icons/arrow-down-up.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="panel.css">
+  <script src="cast-video.js" defer></script>
+  <script src="cast-feed.js" defer></script>
+  <script src="panel.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar" id="sidebar" aria-label="互传">
+      <div class="brand">
+        <img class="glyph" src="icons/arrow-down-up.svg" alt="">
+        <span class="brand-label">互传</span>
+      </div>
+      <nav id="navigation" aria-label="互联功能"></nav>
+      <div class="sidebar-actions">
+        <button id="theme" class="icon-button" type="button" aria-label="切换深色" title="切换深色"></button>
+      </div>
+    </aside>
+    <div class="splitter" id="sidebar-splitter" role="separator" tabindex="0"
+      aria-label="导航栏宽度" aria-orientation="vertical" aria-controls="sidebar"
+      title="拖动调整导航栏宽度"></div>
+    <main class="workspace" aria-labelledby="page-title">
+      <header class="page-header">
+        <h1><img id="page-icon" class="glyph" src="icons/arrow-down-up.svg" alt=""><span id="page-title"></span></h1>
+        <div class="page-actions" id="page-actions"></div>
+      </header>
+      <div class="view" id="view-content"></div>
+      <footer class="workspace-footer">
+        <button class="device-link" data-view="devices" aria-label="我的设备">
+          <img class="glyph" src="icons/smartphone.svg" alt="">
+          <span id="device-name">我的手机</span>
+          <span class="connection-label" id="connection-status" role="status"></span>
+        </button>
+      </footer>
+    </main>
+  </div>
+  <input type="file" id="file-input" multiple hidden>
+  <dialog id="detail-dialog" aria-labelledby="dialog-title"></dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

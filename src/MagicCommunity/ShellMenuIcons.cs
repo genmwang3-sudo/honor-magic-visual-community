@@ -1,9 +1,6 @@
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.RegularExpressions;
-using System.Windows.Interop;
-using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 
 namespace MagicCommunity;
@@ -18,7 +15,7 @@ public sealed class ShellMenuIcons
     private static readonly object resourceGate=new();
     private static readonly Dictionary<string,Resource> resources=new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string,string?> cache=new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string,string?> labels=new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string,string> labelLocations=new(StringComparer.OrdinalIgnoreCase);
     private bool backgroundLoaded;
     public static string? Stock(string? key){
         if(key is null||key.Length>64||key.Any(c=>!char.IsAsciiLetterOrDigit(c)&&c!='-'))return null;
@@ -46,11 +43,13 @@ public sealed class ShellMenuIcons
                         using var key=parent!.OpenSubKey(child);if(key?.GetValue("Icon") is not string location)continue;
                         string text=key.GetValue("MUIVerb") as string??key.GetValue(null) as string??child;
                         if(text.StartsWith('@')){var resolved=new StringBuilder(1024);if(SHLoadIndirectString(text,resolved,(uint)resolved.Capacity,IntPtr.Zero)>=0)text=resolved.ToString();}
-                        labels.TryAdd(Clean(text),Extract(location));
+                        // Resolve pixels only for an actual menu row, not every
+                        // registered background verb on this machine.
+                        labelLocations.TryAdd(Clean(text),location);
                     }
                 }
             }
-            return labels.GetValueOrDefault(Clean(label));
+            return labelLocations.TryGetValue(Clean(label),out var resource)?Extract(resource):null;
         }
         if(string.IsNullOrWhiteSpace(verb)||verb.Length>128||verb.IndexOfAny(['\\','/','\0'])>=0)return null;
         string signature=(target is null?"background":Directory.Exists(target)?"directory":Path.GetExtension(target))+"|"+verb;
@@ -63,7 +62,7 @@ public sealed class ShellMenuIcons
         }
         cache[signature]=result;return result;
     }
-    private static string Clean(string label)=>Regex.Replace(label.Split('\t')[0],@"\(&.\)|&","").Trim();
+    private static string Clean(string label)=>DesktopContextMenu.Normalize(label);
     private static IEnumerable<string> Classes(string? target)
     {
         if(target is null){yield return "DesktopBackground";yield return @"Directory\Background";yield break;}
@@ -93,9 +92,7 @@ public sealed class ShellMenuIcons
         {
             if(SHDefExtractIcon(location,index,0,out large,out small,16|(16u<<16))<0)return null;
             IntPtr icon=small!=IntPtr.Zero?small:large;if(icon==IntPtr.Zero)return null;
-            var bitmap=Imaging.CreateBitmapSourceFromHIcon(icon,System.Windows.Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
-            var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using var stream=new MemoryStream();encoder.Save(stream);
-            string image="data:image/png;base64,"+Convert.ToBase64String(stream.ToArray());
+            string image=NativeMenuIcon.TryEncodeSmall(icon)??ShellNewIcons.EncodeWpf(icon);
             // Keep pixels, never native handles, providers, command state or
             // selections. Bound storage to 64 small resource icons per process.
             if(cacheable&&image.Length<=32768)lock(resourceGate){if(resources.Count>=64&&!resources.ContainsKey(signature))resources.Clear();resources[signature]=new(modified,length,image);}

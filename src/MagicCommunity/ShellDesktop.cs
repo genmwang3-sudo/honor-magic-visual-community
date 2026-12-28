@@ -1,9 +1,15 @@
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
 using System.Windows.Media.Imaging;
 
 namespace MagicCommunity;
+
+internal sealed record DesktopEnumerationSnapshot(
+    List<DesktopItem> Items,HashSet<string> HiddenTargets,HashSet<string> ExplorerTargets,
+    double NamespaceMs=0,double ExplorerViewMs=0,double VerifyAndMergeMs=0,
+    DesktopDirectorySnapshot? PhysicalDesktop=null,HashSet<string>? MissingRootTargets=null);
 
 // Enumerate the Shell desktop namespace, including public desktop and virtual objects.
 // This does not inspect or alter the Explorer ListView or desktop icon visibility settings.
@@ -36,19 +42,80 @@ public static class ShellDesktop
     [DllImport("shell32.dll")]private static extern int SHBindToParent(IntPtr pidl,ref Guid iid,out IShellFolder folder,out IntPtr child);
     // The desktop namespace can supply its background menu even when Explorer's
     // current IShellView is absent, restarting, or inaccessible in this session.
-    public static object BackgroundContext(Guid iid)
+    public static object BackgroundContext(Guid iid,IntPtr owner=default)
     {
         Marshal.ThrowExceptionForHR(SHGetDesktopFolder(out var folder));IntPtr result=IntPtr.Zero;
-        try{Marshal.ThrowExceptionForHR(folder.CreateViewObject(IntPtr.Zero,ref iid,out result));if(result==IntPtr.Zero)throw new InvalidOperationException("桌面 Shell 未提供背景菜单。");return Marshal.GetObjectForIUnknown(result);}
+        try{Marshal.ThrowExceptionForHR(folder.CreateViewObject(owner,ref iid,out result));if(result==IntPtr.Zero)throw new InvalidOperationException("桌面 Shell 未提供背景菜单。");return Marshal.GetObjectForIUnknown(result);}
         finally{if(result!=IntPtr.Zero)Marshal.Release(result);Marshal.ReleaseComObject(folder);}
     }
-    public static object ContextObject(string target,Guid iid,bool unowned=false)
+    internal static string RecycleBinName()=>RenameShellItem(ShellClipboardCommands.RecycleBinTarget,null,IntPtr.Zero);
+    internal static void RenameRecycleBin(string name,IntPtr owner)=>RenameShellItem(ShellClipboardCommands.RecycleBinTarget,RecycleBinRename.ValidateName(name),owner);
+    // Namespace names are owned by their Shell folder, not filesystem rename or
+    // a hand-written registry override. The child PIDL is borrowed from absolute.
+    private static string RenameShellItem(string target,string? name,IntPtr owner)
+    {
+        IntPtr absolute=IntPtr.Zero,renamed=IntPtr.Zero;IShellFolder? parent=null;
+        try{
+            Marshal.ThrowExceptionForHR(SHParseDisplayName(target,IntPtr.Zero,out absolute,0,out _));
+            var iid=typeof(IShellFolder).GUID;
+            Marshal.ThrowExceptionForHR(SHBindToParent(absolute,ref iid,out parent,out var child));
+            uint attributes=0x10; // SFGAO_CANRENAME, checked again after editing.
+            Marshal.ThrowExceptionForHR(parent.GetAttributesOf(1,[child],ref attributes));
+            if((attributes&0x10)==0)throw new InvalidOperationException("Windows 当前不允许重命名此系统入口。");
+            string current=Name(absolute,0);
+            if(name is not null&&name!=current){
+                name=RecycleBinRename.ValidateName(name);
+                Marshal.ThrowExceptionForHR(parent.SetNameOf(owner,child,name,0,out renamed));
+            }
+            return current;
+        }
+        finally{if(renamed!=IntPtr.Zero)Marshal.FreeCoTaskMem(renamed);if(parent is not null)Marshal.ReleaseComObject(parent);if(absolute!=IntPtr.Zero)Marshal.FreeCoTaskMem(absolute);}
+    }
+
+    internal static void OpenNamespaceFolder(string parsingName)
+    {
+        const uint folder=0x20000000; // SFGAO_FOLDER
+        IntPtr pidl=IntPtr.Zero;
+        try
+        {
+            Marshal.ThrowExceptionForHR(SHParseDisplayName(parsingName,IntPtr.Zero,out pidl,folder,out uint attributes));
+            if(pidl==IntPtr.Zero||(attributes&folder)==0)
+                throw new InvalidDataException("此跳转目标已不再是文件夹。");
+            const uint idList=0x4,invokeIdList=0xC,noAsync=0x100,noErrorUi=0x400;
+            bool virtualFolder=parsingName.StartsWith("::",StringComparison.Ordinal)||
+                parsingName.StartsWith("shell:",StringComparison.OrdinalIgnoreCase);
+            Execute(new(){Mask=(virtualFolder?invokeIdList:idList)|noAsync|noErrorUi,Pidl=pidl,Verb="open",Show=1});
+        }
+        finally{if(pidl!=IntPtr.Zero)Marshal.FreeCoTaskMem(pidl);}
+    }
+
+    internal static void ShowItemProperties(string target) =>
+        Execute(new(){Mask=0x410c,Verb="properties",File=target,Show=1});
+
+    private static void Execute(ExecuteInfo info)
+    {
+        info.Size=Marshal.SizeOf<ExecuteInfo>();
+        if(!ShellExecuteEx(ref info))throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+    }
+
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+    private struct ExecuteInfo
+    {
+        public int Size;public uint Mask;public IntPtr Owner;
+        public string? Verb,File,Parameters,Directory;public int Show;
+        public IntPtr Instance,Pidl;public string? Class;public IntPtr ClassKey;
+        public uint HotKey;public IntPtr Icon,Process;
+    }
+    [DllImport("shell32.dll",EntryPoint="ShellExecuteExW",CharSet=CharSet.Unicode,SetLastError=true)]
+    private static extern bool ShellExecuteEx(ref ExecuteInfo info);
+
+    public static object ContextObject(string target,Guid iid,bool unowned=false,IntPtr owner=default)
     {
         Marshal.ThrowExceptionForHR(SHParseDisplayName(target,IntPtr.Zero,out var absolute,0,out _));IShellFolder? parent=null;IntPtr array=IntPtr.Zero,result=IntPtr.Zero;
         try
         {
             var folderId=typeof(IShellFolder).GUID;Marshal.ThrowExceptionForHR(SHBindToParent(absolute,ref folderId,out parent,out var child));array=Marshal.AllocHGlobal(IntPtr.Size);Marshal.WriteIntPtr(array,child);
-            Marshal.ThrowExceptionForHR(parent.GetUIObjectOf(unowned?IntPtr.Zero:NativeDesktop.FindDesktopListView(),1,array,ref iid,IntPtr.Zero,out result));return Marshal.GetObjectForIUnknown(result);
+            Marshal.ThrowExceptionForHR(parent.GetUIObjectOf(owner!=IntPtr.Zero?owner:unowned?IntPtr.Zero:NativeDesktop.FindDesktopListView(),1,array,ref iid,IntPtr.Zero,out result));return Marshal.GetObjectForIUnknown(result);
         }
         finally{if(result!=IntPtr.Zero)Marshal.Release(result);if(array!=IntPtr.Zero)Marshal.FreeHGlobal(array);if(parent is not null)Marshal.ReleaseComObject(parent);Marshal.FreeCoTaskMem(absolute);}
     }
@@ -68,17 +135,16 @@ public static class ShellDesktop
         if(result.Count==0)throw new InvalidDataException("未选择桌面项目。");
         return result.ToArray();
     }
-    public static object ContextObjects(IEnumerable<string> targets,Guid iid,bool unowned=false)
+    public static object ContextObjects(IEnumerable<string> targets,Guid iid,bool unowned=false,IntPtr owner=default)
     {
-        string[] selection=ValidateSelection(targets);if(selection.Length==1)return ContextObject(selection[0],iid,unowned);
+        string[] selection=ValidateSelection(targets);if(selection.Length==1)return ContextObject(selection[0],iid,unowned,owner);
         var absolute=new List<IntPtr>();var parents=new List<IntPtr>();IShellFolder? parent=null;IntPtr array=IntPtr.Zero,result=IntPtr.Zero,desktopRoot=IntPtr.Zero;
         try
         {
             foreach(string target in selection)
             {
                 Marshal.ThrowExceptionForHR(SHParseDisplayName(target,IntPtr.Zero,out var pidl,0,out _));absolute.Add(pidl);
-                var ancestor=ILCloneFull(pidl);if(ancestor==IntPtr.Zero)throw new OutOfMemoryException();parents.Add(ancestor);
-                if(!ILRemoveLastID(ancestor))throw new InvalidDataException("无法确定所选项目的 Shell 父目录。");
+                parents.Add(CloneParentIdList(pidl));
             }
             bool flat=parents.Skip(1).All(pidl=>ILIsEqual(parents[0],pidl));
             array=Marshal.AllocHGlobal(checked(IntPtr.Size*absolute.Count));
@@ -86,7 +152,7 @@ public static class ShellDesktop
             {
                 var folderId=typeof(IShellFolder).GUID;Marshal.ThrowExceptionForHR(SHBindToParent(absolute[0],ref folderId,out parent,out _));
                 for(int index=0;index<absolute.Count;index++)Marshal.WriteIntPtr(array,index*IntPtr.Size,ILFindLastID(absolute[index]));
-                Marshal.ThrowExceptionForHR(parent.GetUIObjectOf(unowned?IntPtr.Zero:NativeDesktop.FindDesktopListView(),(uint)absolute.Count,array,ref iid,IntPtr.Zero,out result));
+                Marshal.ThrowExceptionForHR(parent.GetUIObjectOf(owner!=IntPtr.Zero?owner:unowned?IntPtr.Zero:NativeDesktop.FindDesktopListView(),(uint)absolute.Count,array,ref iid,IntPtr.Zero,out result));
             }
             else
             {
@@ -100,7 +166,7 @@ public static class ShellDesktop
                     Marshal.ThrowExceptionForHR(SHCreateDataObject(desktopRoot,(uint)absolute.Count,array,IntPtr.Zero,ref iid,out result));
                 else if(iid==new Guid("000214E4-0000-0000-C000-000000000046"))
                 {
-                    var info=new DefaultContextMenu{Window=unowned?IntPtr.Zero:NativeDesktop.FindDesktopListView(),FolderPidl=desktopRoot,Folder=parent,Count=(uint)absolute.Count,Children=array};
+                    var info=new DefaultContextMenu{Window=owner!=IntPtr.Zero?owner:unowned?IntPtr.Zero:NativeDesktop.FindDesktopListView(),FolderPidl=desktopRoot,Folder=parent,Count=(uint)absolute.Count,Children=array};
                     Marshal.ThrowExceptionForHR(SHCreateDefaultContextMenu(ref info,ref iid,out result));
                 }
                 else throw new NotSupportedException("此 Shell 接口不支持跨目录多选。");
@@ -118,6 +184,15 @@ public static class ShellDesktop
         public IntPtr Window,Callback,FolderPidl;[MarshalAs(UnmanagedType.Interface)]public IShellFolder Folder;
         public uint Count;public IntPtr Children,Association;public uint KeyCount;public IntPtr Keys;
     }
+    internal static IntPtr CloneParentIdList(IntPtr absolute)
+    {
+        var parent=ILCloneFull(absolute);
+        if(parent==IntPtr.Zero)throw new OutOfMemoryException();
+        if(ILRemoveLastID(parent))return parent;
+        Marshal.FreeCoTaskMem(parent);
+        throw new InvalidDataException("无法确定所选项目的 Shell 父目录。");
+    }
+
     // ILCloneFull is a typed SDK inline alias, not a DLL export.
     [DllImport("shell32.dll",EntryPoint="ILClone")]private static extern IntPtr ILCloneFull(IntPtr pidl);
     [DllImport("shell32.dll")][return:MarshalAs(UnmanagedType.Bool)]private static extern bool ILRemoveLastID(IntPtr pidl);
@@ -135,9 +210,9 @@ public static class ShellDesktop
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string displayName;
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)] public string typeName;
     }
-    public static HashSet<string> HiddenTargets { get; private set; }=new(StringComparer.OrdinalIgnoreCase);
-    public static List<DesktopItem> Enumerate(bool managedDesktop=false)
+    internal static DesktopEnumerationSnapshot Enumerate(bool managedDesktop=false)
     {
+        var timing=Stopwatch.StartNew();
         Marshal.ThrowExceptionForHR(SHGetDesktopFolder(out var folder));
         IEnumIDList? list = null;
         try
@@ -161,10 +236,13 @@ public static class ShellDesktop
                 finally { Marshal.FreeCoTaskMem(pidl); }
             }
             Marshal.ThrowExceptionForHR(hr);
+            double namespaceMs=timing.Elapsed.TotalMilliseconds;
             var view=NativeDesktop.Read();
+            double explorerViewMs=timing.Elapsed.TotalMilliseconds-namespaceMs;
             if(!view.Available||view.VisibleTargets is null)throw new DesktopEnumerationUnavailableException("无法核对 Explorer 当前桌面清单："+view.Error);
             var shown=view.VisibleTargets.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var physical=DesktopEnumerationGuard.ReadPhysicalTargets(ManagedDesktopFiles.DesktopRoots()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var directory=DesktopEnumerationGuard.ReadPhysicalDesktop(ManagedDesktopFiles.DesktopRoots());
+            var physical=directory.Visible;
             if(managedDesktop){
                 // Retain the guard against an incomplete Shell namespace for
                 // virtual objects; real desktop files have a separate authority.
@@ -175,12 +253,21 @@ public static class ShellDesktop
                 var visible=result.Where(item=>item.IsVirtual?shown.Contains(item.Target):physical.Contains(item.Target)||shown.Contains(item.Target)&&(File.Exists(item.Target)||Directory.Exists(item.Target))).ToList();
                 DesktopEnumerationGuard.Validate(result.Select(item=>item.Target),visible.Select(item=>item.Target),physical);
                 var visibleTargets=visible.Select(item=>item.Target).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                HiddenTargets=result.Where(item=>!visibleTargets.Contains(item.Target)).Select(item=>item.Target).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                return visible.OrderByDescending(x=>x.IsFolder).ThenBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ToList();
+                return Snapshot(visible,visibleTargets);
             }
             DesktopEnumerationGuard.Validate(result.Select(item=>item.Target),shown,physical);
-            HiddenTargets=result.Where(item=>!shown.Contains(item.Target)).Select(item=>item.Target).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            return result.Where(item=>shown.Contains(item.Target)).OrderByDescending(x => x.IsFolder).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+            return Snapshot(result.Where(item=>shown.Contains(item.Target)),shown);
+
+            DesktopEnumerationSnapshot Snapshot(IEnumerable<DesktopItem> visible,HashSet<string> visibleTargets)
+            {
+                // Explorer can still list a path whose readable desktop folder no longer contains it.
+                var items=visible.Where(item=>!directory.ConfirmsMissing(item))
+                    .OrderByDescending(item=>item.IsFolder).ThenBy(item=>item.Name,StringComparer.CurrentCultureIgnoreCase).ToList();
+                var hidden=result.Where(item=>item.IsVirtual||directory.All.Contains(item.Target)).Select(item=>item.Target)
+                    .Concat(directory.Hidden).Where(path=>!visibleTargets.Contains(path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                return new(items,hidden,shown,namespaceMs,explorerViewMs,
+                    timing.Elapsed.TotalMilliseconds-namespaceMs-explorerViewMs,directory);
+            }
         }
         finally { if (list is not null) Marshal.ReleaseComObject(list); Marshal.ReleaseComObject(folder); }
     }

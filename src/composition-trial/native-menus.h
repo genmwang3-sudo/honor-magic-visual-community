@@ -12,12 +12,33 @@ struct NativeMenus {
     struct Level {std::unique_ptr<NativePopup> popup;JsonArray values{};std::wstring opened;bool opening=false;};
     App &app;
     std::vector<Level> levels;
+    std::vector<std::unique_ptr<NativePopup>> retiring;
     size_t visibleLevels=0;
     POINT origin{};
     bool closing=false;
     std::wstring style,rootAlignX=L"Start",rootAlignY=L"Start";
     std::wstring barSide;
     int barBoundary=0;
+    bool avoidingCard=false;
+    void AvoidCard(Window &window,Tile const &tile){
+        auto r=window.CardBounds(tile.key);
+        POINT client{};ClientToScreen(window.hwnd,&client);float scale=window.dpi/96;
+        folderBounds=RECT{client.x+static_cast<LONG>(std::floor(r.left*scale)),
+            client.y+static_cast<LONG>(std::floor(r.top*scale)),
+            client.x+static_cast<LONG>(std::ceil(r.right*scale)),
+            client.y+static_cast<LONG>(std::ceil(r.bottom*scale))};
+        avoidingCard=true;
+    }
+    std::optional<RECT> folderBounds;
+    void PlaceOutsideFolder(JsonObject const &payload){
+        if(avoidingCard)payload.Insert(L"contextAvoidCard",JsonValue::CreateBooleanValue(true));
+        else if(payload.HasKey(L"contextAvoidCard"))payload.Remove(L"contextAvoidCard");
+        if(!folderBounds){if(payload.HasKey(L"contextAvoidFolder"))payload.Remove(L"contextAvoidFolder");return;}
+        JsonObject bounds;
+        Put(bounds,L"left",static_cast<double>(folderBounds->left));Put(bounds,L"top",static_cast<double>(folderBounds->top));
+        Put(bounds,L"right",static_cast<double>(folderBounds->right));Put(bounds,L"bottom",static_cast<double>(folderBounds->bottom));
+        payload.Insert(L"contextAvoidFolder",bounds);
+    }
     HHOOK outsideHook=nullptr;
     uint64_t outsideGeneration=0;
     bool outsideQueued=false;
@@ -62,23 +83,57 @@ struct NativeMenus {
         JsonObject position;Put(position,L"x",static_cast<double>(origin.x));Put(position,L"y",static_cast<double>(origin.y));payload.Insert(L"desiredPosition",position);
         Put(payload,L"alignX",rootAlignX);Put(payload,L"alignY",rootAlignY);
         Put(payload,L"contextBarSide",barSide);Put(payload,L"contextBarBoundary",static_cast<double>(barBoundary));
+        PlaceOutsideFolder(payload);
     }
     bool Family(HWND window)const {
         for(auto const &level:levels)if(level.popup->hwnd==window||IsChild(level.popup->hwnd,window))return true;
+        for(auto const &popup:retiring)if(popup->visible&&(popup->hwnd==window||IsChild(popup->hwnd,window)))return true;
         return false;
+    }
+    void RetireChild(Level &level){
+        auto &popup=*level.popup;
+        if(!popup.visible||!popup.AnimatedContext())return;
+        popup.contextDismiss={};popup.contextAction={};popup.contextHover={};
+        popup.contextPrepare={};popup.contextBack={};popup.contextOutside={};
+        popup.Hide(false);
+        popup.contextIcon={};
+        level.opened.clear();level.opening=false;
+        if(!popup.dismissing)return;
+        // Each fading child owns its previous bounds, anchor and composition
+        // surface. The new child can open immediately in its own HWND.
+        auto reusable=std::find_if(retiring.begin(),retiring.end(),[](auto const &entry){return !entry->visible;});
+        if(reusable!=retiring.end()){
+            std::swap(level.popup,*reusable);
+        }else{
+            constexpr size_t maxFadingChildren=4;
+            if(retiring.size()>=maxFadingChildren){
+                retiring.front()->FinishHide(false,false);
+                retiring.erase(retiring.begin());
+            }
+            auto incoming=std::make_unique<NativePopup>(app);
+            retiring.push_back(std::move(level.popup));
+            level.popup=std::move(incoming);
+        }
     }
     void HideFrom(size_t depth){
         for(size_t i=visibleLevels;i>depth;--i){auto &p=*levels[i-1].popup;p.contextDismiss={};p.Hide(false);levels[i-1].opened.clear();levels[i-1].opening=false;}
-        if(visibleLevels>depth&&depth){levels[depth-1].opened.clear();levels[depth-1].opening=false;}
+        if(visibleLevels>depth&&depth){levels[depth-1].opened.clear();levels[depth-1].opening=false;levels[depth-1].popup->contextExpanded.clear();levels[depth-1].popup->Draw();}
         visibleLevels=std::min(visibleLevels,depth);
     }
-    void Close(bool notify=true){
+    void Close(bool notify=true,bool immediate=false){
         if(closing)return;
         closing=true;StopOutside();NativeOwnSurfaceVeil(app,origin,false);auto callback=std::move(dismiss);choose={};prepare={};HideFrom(0);icon={};closing=false;
+        // Handing input to a Windows-owned menu must leave no visible/fading
+        // custom menu HWND to take activation or repaint above its first frame.
+        if(immediate){
+            for(auto &level:levels)level.popup->FinishHide(false,false);
+            for(auto &popup:retiring)popup->FinishHide(false,false);
+            retiring.clear();
+        }else std::erase_if(retiring,[](auto const &popup){return !popup->visible;});
         if(notify&&callback)callback();
     }
     void Begin(POINT point,std::wstring menuStyle,std::function<void(size_t,std::wstring const&)> action,std::function<void()> cancel){
-        Close();rootAlignX=rootAlignY=L"Start";barSide.clear();barBoundary=0;origin=point;style=std::move(menuStyle);choose=std::move(action);dismiss=std::move(cancel);
+        Close();rootAlignX=rootAlignY=L"Start";barSide.clear();barBoundary=0;folderBounds.reset();avoidingCard=false;origin=point;style=std::move(menuStyle);choose=std::move(action);dismiss=std::move(cancel);
     }
     void Back(size_t depth){
         if(depth==0){Close();return;}
@@ -118,14 +173,15 @@ struct NativeMenus {
         if(depth&&depth<=levels.size())levels[depth-1].opening=false;
         HideFrom(depth+1);
         while(levels.size()<=depth){Level level;level.popup=std::make_unique<NativePopup>(app);levels.push_back(std::move(level));}
+        if(depth)RetireChild(levels[depth]);
         auto &p=*levels[depth].popup;
         POINT point=origin;RECT parentRect{};bool flipped=false;float rowAnchor=static_cast<float>(origin.y);
         if(depth){
             auto &parent=*levels[depth-1].popup;RECT rect{};if(parent.AnimatedContext())rect=parent.ContentScreenRect();else GetWindowRect(parent.hwnd,&rect);
             point={rect.right-static_cast<LONG>(4*parent.dpi/96),rect.top};
-            for(auto const &row:parent.rows)if(row.id==levels[depth-1].opened)point.y+=static_cast<LONG>((row.rect.top-10)*parent.dpi/96);
+            rowAnchor=point.y+(NativeContextLayout::Padding+(NativeContextLayout::ChildRow-NativeContextLayout::Gap)/2)*parent.dpi/96;
+            for(auto const &row:parent.rows)if(row.id==levels[depth-1].opened){point.y+=static_cast<LONG>((row.rect.top-NativeContextLayout::Padding)*parent.dpi/96);rowAnchor=rect.top+(row.rect.top+row.rect.bottom)/2*parent.dpi/96;}
             parentRect=rect; // The popup selects its side after measuring its final multi-column width.
-            rowAnchor=point.y+22*parent.dpi/96;
         }
         p.contextDismiss={};p.contextFamily=[this](HWND hwnd){return Family(hwnd);};
         levels[depth].values=values;visibleLevels=std::max(visibleLevels,depth+1);
@@ -134,12 +190,14 @@ struct NativeMenus {
         Put(position,L"x",static_cast<double>(point.x));Put(position,L"y",static_cast<double>(point.y));payload.Insert(L"desiredPosition",position);
         Put(payload,L"alignX",depth?std::wstring(L"Start"):rootAlignX);Put(payload,L"alignY",depth?std::wstring(L"Start"):rootAlignY);
         Put(payload,L"contextBarSide",barSide);Put(payload,L"contextBarBoundary",static_cast<double>(barBoundary));
+        if(!depth)PlaceOutsideFolder(payload);
         Put(payload,L"contextDepth",static_cast<double>(depth));payload.Insert(L"contextFlipped",JsonValue::CreateBooleanValue(flipped));Put(payload,L"contextAnchorY",static_cast<double>(rowAnchor));
         if(depth){Put(payload,L"contextParentLeft",static_cast<double>(parentRect.left));Put(payload,L"contextParentRight",static_cast<double>(parentRect.right));}
         data.Insert(L"rows",values);data.Insert(L"dark",JsonValue::CreateBooleanValue(Preview70Theme::systemDark));Put(data,L"menuStyle",style);
         packet.Insert(L"payload",payload);packet.Insert(L"data",data);packet.Insert(L"account",JsonObject{});
         // Context menus do not dim unrelated desktop content.
         p.Show(packet);NativeOwnSurfaceVeil(app,origin,false);
+        if(!p.visible){HideFrom(depth);if(!depth)Close();return;}
         p.contextAction=[this,depth](std::wstring const &id){Dispatch(depth,id);};
         p.contextHover=[this,depth](std::wstring const &id){Hover(depth,id);};
         p.contextPrepare=[this,depth](std::wstring const &id){if(depth<visibleLevels&&prepare)prepare(depth,id);};
@@ -147,20 +205,133 @@ struct NativeMenus {
         p.contextDismiss=[this](){Close();};
         p.contextOutside=[this](uint64_t generation){OutsideMessage(generation);};
         p.contextIcon=icon;p.Draw();
+        if(depth){auto &parent=*levels[depth-1].popup;parent.contextExpanded=levels[depth-1].opened;parent.Draw();}
         WatchOutside();
     }
 };
 inline NativeMenus &Menus(App &app){if(!app.menus)app.menus=std::make_unique<NativeMenus>(app);return *app.menus;}
 inline JsonArray NativePopup::AppMenuRows(int index){
-    JsonArray result;if(index<0||index>=static_cast<int>(rows.size())||!rows[index].id.starts_with(L"app:"))return result;
-    auto value=Data().GetNamedArray(L"rows").GetAt(index).GetObject();
-    auto add=[&](int command,std::wstring const &label,bool enabled=true){JsonObject row;Put(row,L"id",std::to_wstring(command));Put(row,L"label",label);row.Insert(L"enabled",JsonValue::CreateBooleanValue(enabled));result.Append(row);};
-    if(!Bool(value,L"enabled",true)||Bool(value,L"secondaryTile"))return result;
-    add(11,L"固定到 Dock");
-    JsonObject separator;Put(separator,L"id",std::wstring(L"separator"));Put(separator,L"control",std::wstring(L"separator"));separator.Insert(L"enabled",JsonValue::CreateBooleanValue(false));result.Append(separator);
-    add(12,L"以管理员身份运行");add(13,L"打开文件所在位置",Bool(value,L"hasLocation",Bool(value,L"hasPath")));add(14,L"卸载（Windows 应用设置）");add(15,L"编辑图标");return result;
+    using NativeAppsPanel::ContextAction;
+    JsonArray result;
+    if(index<0||index>=static_cast<int>(rows.size())||Str(Data(),L"appsView")==L"edit")return result;
+    auto const &target=rows[index];
+    bool search=target.id.starts_with(L"search-result:");
+    if((!search&&!NativeAppsPanel::IsTile(target))||!target.enabled||target.offscreen)return result;
+    auto value=RowMetadata(target.id);
+    if(Bool(value,L"folder")||Bool(value,L"secondaryTile"))return result;
+    auto add=[&](ContextAction command,wchar_t const *label,wchar_t const *glyph,bool enabled=true){
+        JsonObject row;Put(row,L"id",std::to_wstring(static_cast<int>(command)));
+        Put(row,L"label",std::wstring(label));Put(row,L"detail",std::wstring(glyph));
+        row.Insert(L"enabled",JsonValue::CreateBooleanValue(enabled));result.Append(row);
+    };
+    add(ContextAction::Open,L"打开",L"folder-open");
+    bool local=Bool(value,L"hasLocation");
+    if(!search||Str(value,L"searchCategory")==L"apps"){
+        if(Bool(value,L"canRunAs"))add(ContextAction::RunAs,L"以管理员身份运行",L"shield-check");
+        if(local)add(ContextAction::OpenLocation,L"打开文件所在位置",L"folder-open");
+        auto pin=Str(value,L"startPin");
+        if(pin==L"available")add(ContextAction::PinStart,L"固定到社区版开始菜单",L"pin");
+        else if(pin==L"local")add(ContextAction::UnpinStart,L"取消社区版开始菜单固定",L"pin");
+        else if(pin==L"system")add(ContextAction::PinStart,L"已在 Windows 开始菜单固定",L"pin",false);
+        add(ContextAction::PinDock,L"固定到底部 Dock",L"pin");
+        add(ContextAction::AppSettings,L"卸载（Windows 应用设置）",L"package-minus");
+        add(ContextAction::EditIcon,L"编辑图标",L"pencil-line");
+    }else if(local){
+        add(ContextAction::OpenLocation,L"打开文件所在位置",L"folder-open");
+        add(ContextAction::CopyPath,L"复制文件路径",L"copy");
+    }
+    return result;
 }
+#include "native-hotspot-menu.h"
+inline void NativePopup::MobileHotspotMenu(int index){NativeHotspotMenu::Show(*this,index);}
 inline void NativePopup::CloseAppMenu(){if(contextMenuOpen&&app.menus){contextMenuOpen=false;app.menus->Close(false);}}
+inline void NativePopup::CenterMenu(int index,POINT point)
+{
+    if(!ControlCenterHome()||quickDevices||index<0||index>=static_cast<int>(rows.size())||
+        rows[index].control!=L"center-tile")return;
+    auto owner=life;
+    auto module=rows[index].handle;
+    JsonArray values;
+    JsonObject remove;
+    Put(remove,L"id",std::wstring(L"remove"));
+    Put(remove,L"label",Ui(L"从控制中心移除",L"Remove from Control Center"));
+    Put(remove,L"detail",std::wstring(L"minus"));
+    values.Append(remove);
+    auto &menus=Menus(app);
+    menus.Begin(point,L"desktop",[owner,module](size_t,std::wstring const &command){
+        if(!owner||!owner->owner)return;
+        auto &popup=*owner->owner;
+        popup.CloseAppMenu();
+        if(!popup.visible||popup.dismissing||command!=L"remove")return;
+        SetForegroundWindow(popup.hwnd);
+        popup.ChangeCenter(L"remove",module);
+    },[owner](){
+        if(!owner||!owner->owner)return;
+        auto &popup=*owner->owner;
+        popup.contextMenuOpen=false;
+        if(!popup.visible||popup.dismissing)return;
+        auto active=GetForegroundWindow();
+        if(popup.app.menus&&popup.app.menus->Family(active))SetForegroundWindow(popup.hwnd);
+        else if(active!=popup.hwnd&&!IsChild(popup.hwnd,active))popup.Hide();
+    });
+    contextMenuOpen=true;
+    menus.Show(0,values);
+}
+inline JsonArray NativePopup::AppsSelectorRows(bool letters) const{
+    JsonArray choices;
+    auto append=[&](std::wstring label,int index,std::wstring icon=L"",bool selected=false){
+        JsonObject choice;Put(choice,L"id",std::to_wstring(index));Put(choice,L"label",label);
+        if(!icon.empty())Put(choice,L"detail",icon);
+        if(selected)choice.Insert(L"checked",JsonValue::CreateBooleanValue(true));
+        choices.Append(choice);
+    };
+    if(letters){
+        for(int n=0;n<static_cast<int>(appsCatalog.lines.size());++n){
+            auto const &letter=appsCatalog.lines[n].letter;
+            if(!letter.empty())append(letter,n);
+        }
+    }else{
+        auto selected=Str(Data(),L"appsModePreference");
+        append(Ui(L"跟随 Windows",L"Follow Windows"),0,L"start-view-follow",selected==L"follow");
+        append(Ui(L"类别",L"Category"),1,L"start-view-category",selected==L"category");
+        append(Ui(L"网格",L"Grid"),2,L"start-view-grid",selected==L"grid");
+        append(Ui(L"列表",L"List"),3,L"start-view-list",selected==L"list");
+    }
+    return choices;
+}
+
+inline void NativePopup::ShowAppsSelector(PopupRow const &row){
+    if(!hwnd||AppsFolderOpen())return;
+    bool letters=row.id==L"apps-index";
+    auto choices=AppsSelectorRows(letters);
+    if(!choices.Size())return;
+    auto bounds=row.rect;
+    POINT point{static_cast<LONG>((contentX+bounds.left)*dpi/96),static_cast<LONG>((contentY+bounds.bottom)*dpi/96)};
+    ClientToScreen(hwnd,&point);
+    auto owner=life;auto tokenAtOpen=token;
+    auto &menus=Menus(app);menus.Begin(point,L"desktop",[owner,letters,tokenAtOpen](size_t,std::wstring const &choice){
+        if(!owner||!owner->owner)return;
+        auto &popup=*owner->owner;
+        popup.CloseAppMenu();
+        if(!popup.visible||popup.dismissing||popup.token!=tokenAtOpen)return;
+        SetForegroundWindow(popup.hwnd);popup.FocusReadyInput();
+        int index=_wtoi(choice.c_str());
+        if(letters)popup.ScrollApps(index);
+        else{
+            auto selector=std::find_if(popup.rows.begin(),popup.rows.end(),[](auto const &item){return item.id==L"apps-display";});
+            if(selector!=popup.rows.end())popup.Command(*selector,-1,index);
+        }
+    },[owner](){
+        if(!owner||!owner->owner)return;
+        auto &popup=*owner->owner;popup.contextMenuOpen=false;
+        if(!popup.visible||popup.dismissing)return;
+        auto active=GetForegroundWindow();
+        if(popup.app.menus&&popup.app.menus->Family(active)){SetForegroundWindow(popup.hwnd);popup.FocusReadyInput();}
+        else if(active!=popup.hwnd&&!IsChild(popup.hwnd,active)&&!popup.InputFamily(active))popup.Hide();
+    });
+    contextMenuOpen=true;menus.Show(0,choices);
+}
+
 inline void NativePopup::AppMenu(int index,POINT point){
     auto values=AppMenuRows(index);if(!values.Size())return;auto owner=life;auto key=rows[index].id;
     auto &menus=Menus(app);menus.Begin(point,L"desktop",[owner,key](size_t,std::wstring const &command){

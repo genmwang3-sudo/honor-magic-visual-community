@@ -61,10 +61,7 @@ internal sealed class RecycleBinWatch : IDisposable
         return SHQueryRecycleBin(null, ref info) == 0 && info.Items >= 0 ? info.Items > 0 : null;
     }
     internal static void EmptyWithConfirmation()
-    {
-        int hr = SHEmptyRecycleBin(IntPtr.Zero, null, 0);
-        if (hr != unchecked((int)0x800704C7)) Marshal.ThrowExceptionForHR(hr);
-    }
+        => RecycleBinCommand.EmptyIfNeeded(QueryFull, () => SHEmptyRecycleBin(IntPtr.Zero, null, 0));
     public void Dispose()
     {
         if (disposed) return;

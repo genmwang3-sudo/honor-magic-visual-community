@@ -9,12 +9,17 @@ namespace MagicCommunity;
 internal sealed class NativeWpfTheme
 {
     internal const double ControlRadius=6, PanelRadius=10, FloatingRadius=16;
+    internal static Thickness CompactContentPadding=>new(8,4,8,4);
     public bool Dark{get;}
     public Brush Background=>Gray(50);
     public Brush Surface=>Gray(Dark?75:25);
     public Brush Sidebar=>Gray(Dark?25:75);
     public Brush Ink=>Gray(900);
     public Brush Muted=>Gray(500);
+    public Brush Accent => SystemParameters.HighContrast ? SystemColors.HighlightBrush :
+        Dark ? SystemColors.AccentColorLight1Brush : SystemColors.AccentColorDark1Brush;
+    internal static ResourceKey AccentKey(bool dark) => SystemParameters.HighContrast ? SystemColors.HighlightBrushKey :
+        dark ? SystemColors.AccentColorLight1BrushKey : SystemColors.AccentColorDark1BrushKey;
     internal static int Personalization(string name,int fallback)
     {
         try{return Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",name,fallback) is int value?value:fallback;}
@@ -23,44 +28,95 @@ internal sealed class NativeWpfTheme
     public NativeWpfTheme(bool? dark=null)=>Dark=dark??(Personalization("AppsUseLightTheme",1)==0);
     private Brush Gray(int level){double l=level switch{25=>Dark?.18:.99,50=>Dark?.21:.96,75=>Dark?.24:.93,500=>Dark?.63:.54,_=>Dark?.92:.18};double linear=l*l*l,v=linear<=.0031308?12.92*linear:1.055*Math.Pow(linear,1/2.4)-.055;byte b=(byte)Math.Round(v*255);var brush=new SolidColorBrush(Color.FromRgb(b,b,b));brush.Freeze();return brush;}
     private static Brush Tint(uint rgb,byte alpha){var b=new SolidColorBrush(Color.FromArgb(alpha,(byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb));b.Freeze();return b;}
-    public Brush MaterialBackground(bool glass)=>Tint(Dark?0x202020u:0xffffffu,glass?(byte)(Dark?224:230):(byte)255);
+    internal Brush MaterialBackground(SurfaceTranslucency level) => level switch
+    {
+        SurfaceTranslucency.High => Tint(Dark ? 0x32343cu : 0xf8faffu, Dark ? (byte)158 : (byte)173),
+        SurfaceTranslucency.Medium => Tint(Dark ? 0x202020u : 0xffffffu, Dark ? (byte)224 : (byte)230),
+        _ => Tint(Dark ? 0x1e1e22u : 0xfafafcu, 255)
+    };
     public Brush WindowCard=>Tint(0xffffff,Dark?(byte)20:(byte)179);
     public Brush WindowSidebar=>Tint(Dark?0xffffffu:0x000000u,13);
     public Brush Selection=>Tint(Dark?0xffffffu:0x000000u,64);
     public Brush Interaction(bool selected=false){var b=new LinearGradientBrush{StartPoint=new(0,0),EndPoint=new(0,1)};b.GradientStops.Add(new(TintColor(Dark?45:80),0));b.GradientStops.Add(new(TintColor(Dark?24:40),.45));b.GradientStops.Add(new(Color.FromArgb((byte)(selected?36:28),255,238,220),1));b.Freeze();return b;}
     private static Color TintColor(int alpha)=>Color.FromArgb((byte)alpha,255,255,255);
     public Brush Divider=>Tint(Dark?0xffffffu:0x14171cu,26);
+    internal Brush ContextHover
+    {
+        get
+        {
+            var accent = SystemColors.AccentColor;
+            int peak = Math.Max(1, (int)Math.Max(accent.R, Math.Max(accent.G, accent.B)));
+            byte Channel(byte value) => Dark ? (byte)Math.Round(255 * (.13 * .57 + .30 * value / peak * .43)) : value;
+            var brush = new SolidColorBrush(Color.FromArgb(Dark ? (byte)148 : (byte)31,
+                Channel(accent.R), Channel(accent.G), Channel(accent.B)));
+            brush.Freeze();
+            return brush;
+        }
+    }
     public void Apply(Window window){window.Background=Background;window.Foreground=Ink;window.FontFamily=CommunityFont.Family;window.FontSize=12;ApplyInteractions(window.Resources);}
     // Product-wide policy: retain input/focus semantics without the old blue
     // hover/default/focus adorners. Functional accent colors are explicit values.
     public void ApplyInteractions(ResourceDictionary resources)
     {
-        resources[SystemColors.HighlightBrushKey]=Brushes.Transparent;
-        resources[SystemColors.HighlightTextBrushKey]=Ink;
-        resources[SystemColors.InactiveSelectionHighlightBrushKey]=Brushes.Transparent;
-        resources[SystemColors.InactiveSelectionHighlightTextBrushKey]=Ink;
-        resources[SystemColors.HotTrackBrushKey]=Ink;
-        foreach(var type in new[]{typeof(Button),typeof(ToggleButton),typeof(CheckBox),typeof(RadioButton),typeof(ComboBox),typeof(TextBox),typeof(ListBox),typeof(ListBoxItem),typeof(ComboBoxItem)}){
+        if(SystemParameters.HighContrast)
+        {
+            foreach(var key in new[]{SystemColors.HighlightBrushKey,SystemColors.HighlightTextBrushKey,
+                SystemColors.InactiveSelectionHighlightBrushKey,SystemColors.InactiveSelectionHighlightTextBrushKey,SystemColors.HotTrackBrushKey})
+                resources.Remove(key);
+        }
+        else
+        {
+            resources[SystemColors.HighlightBrushKey]=Brushes.Transparent;
+            resources[SystemColors.HighlightTextBrushKey]=Ink;
+            resources[SystemColors.InactiveSelectionHighlightBrushKey]=Brushes.Transparent;
+            resources[SystemColors.InactiveSelectionHighlightTextBrushKey]=Ink;
+            resources[SystemColors.HotTrackBrushKey]=Ink;
+        }
+        resources[typeof(TextBox)]=TextEntryStyle(typeof(TextBox));
+        resources[typeof(RichTextBox)]=TextEntryStyle(typeof(RichTextBox));
+        foreach(var type in new[]{typeof(Button),typeof(ToggleButton),typeof(CheckBox),typeof(RadioButton),typeof(ComboBox),typeof(ListBox),typeof(ListBoxItem),typeof(ComboBoxItem)}){
             var style=new Style(type);style.Setters.Add(new Setter(Control.FocusVisualStyleProperty,null));
             style.Setters.Add(new Setter(Control.ForegroundProperty,Ink));
-            if(type==typeof(Button)||type==typeof(TextBox)||type==typeof(ListBox)||type==typeof(ListBoxItem)||type==typeof(ComboBoxItem)){
+            if(type==typeof(Button)||type==typeof(ListBox)||type==typeof(ListBoxItem)||type==typeof(ComboBoxItem)){
                 style.Setters.Add(new Setter(Control.BackgroundProperty,type==typeof(ListBoxItem)||type==typeof(ComboBoxItem)?Brushes.Transparent:Surface));
                 style.Setters.Add(new Setter(Control.BorderBrushProperty,Divider));
                 style.Setters.Add(new Setter(Control.BorderThicknessProperty,new Thickness(type==typeof(ListBoxItem)||type==typeof(ComboBoxItem)?0:1)));
                 style.Setters.Add(new Setter(Control.TemplateProperty,NeutralTemplate(type)));
             }
             if(type==typeof(Button))style.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty,HorizontalAlignment.Center));
-            if(type==typeof(TextBox)){
-                style.Setters.Add(new Setter(TextBox.SelectionBrushProperty,Selection));
-                style.Setters.Add(new Setter(TextBox.CaretBrushProperty,Ink));
-            }
             if(type==typeof(ListBoxItem)||type==typeof(ComboBoxItem)){
+                style.Setters.Add(new Setter(Control.PaddingProperty,CompactContentPadding));
                 var selected=new Trigger { Property=type==typeof(ListBoxItem)?ListBoxItem.IsSelectedProperty:ComboBoxItem.IsSelectedProperty,Value=true };
                 selected.Setters.Add(new Setter(Control.FontWeightProperty,FontWeights.SemiBold));style.Triggers.Add(selected);
             }
             var disabled=new Trigger { Property=UIElement.IsEnabledProperty,Value=false };disabled.Setters.Add(new Setter(UIElement.OpacityProperty,.45));style.Triggers.Add(disabled);
             resources[type]=style;
         }
+        foreach(var type in new[]{typeof(ContextMenu),typeof(ToolTip)}){
+            var style=new Style(type);
+            // These controls use separate popup visual trees. Their placement
+            // target, rather than an ambient/default data root, owns the curve.
+            style.Setters.Add(new Setter(NativeContinuousCorners.SmoothingProperty,new Binding{
+                RelativeSource=new(RelativeSourceMode.Self),Path=new PropertyPath("PlacementTarget.(0)",NativeContinuousCorners.SmoothingProperty),
+                FallbackValue=NativeContinuousCorners.DefaultSmoothing,Mode=BindingMode.OneWay}));
+            style.Setters.Add(new Setter(Control.TemplateProperty,TransientTemplate(type)));
+            resources[type]=style;
+        }
+    }
+    private static ControlTemplate TransientTemplate(Type type){
+        var border=new FrameworkElementFactory(typeof(NativeContourBorder),"PopupContour");
+        border.SetValue(Border.CornerRadiusProperty,new CornerRadius(PanelRadius));
+        foreach(string property in new[]{"Background","BorderBrush","BorderThickness","Padding"})
+            border.SetBinding(property switch{"Background"=>Border.BackgroundProperty,"BorderBrush"=>Border.BorderBrushProperty,"BorderThickness"=>Border.BorderThicknessProperty,_=>Border.PaddingProperty},TemplateParent(property));
+        if(type==typeof(ContextMenu)){
+            var scroll=new FrameworkElementFactory(typeof(ScrollViewer));scroll.SetValue(ScrollViewer.CanContentScrollProperty,true);
+            scroll.SetValue(ScrollViewer.HorizontalScrollBarVisibilityProperty,ScrollBarVisibility.Disabled);scroll.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty,ScrollBarVisibility.Auto);
+            scroll.AppendChild(new FrameworkElementFactory(typeof(ItemsPresenter)));border.AppendChild(scroll);
+        }else{
+            var content=new FrameworkElementFactory(typeof(ContentPresenter));content.SetBinding(ContentPresenter.ContentProperty,TemplateParent("Content"));
+            content.SetBinding(ContentPresenter.ContentTemplateProperty,TemplateParent("ContentTemplate"));border.AppendChild(content);
+        }
+        return new(type){VisualTree=border};
     }
     private static Binding TemplateParent(string name)=>new(name) { RelativeSource=new(RelativeSourceMode.TemplatedParent) };
     private MultiBinding Feedback(bool selected=false){var binding=new MultiBinding{Converter=new FeedbackBrush(Interaction(selected))};binding.Bindings.Add(TemplateParent("Background"));binding.Bindings.Add(TemplateParent("Foreground"));return binding;}
@@ -76,21 +132,92 @@ internal sealed class NativeWpfTheme
         }
         public object[] ConvertBack(object value,Type[] targets,object parameter,System.Globalization.CultureInfo culture)=>throw new NotSupportedException();
     }
+    internal Style TextEntryStyle(Type type)
+    {
+        bool highContrast=SystemParameters.HighContrast;
+        Brush ink=highContrast?SystemColors.WindowTextBrush:Ink;
+        var style=new Style(type);
+        style.Setters.Add(new Setter(Control.FocusVisualStyleProperty,null));
+        style.Setters.Add(new Setter(Control.ForegroundProperty,ink));
+        style.Setters.Add(new Setter(TextBoxBase.CaretBrushProperty,ink));
+        style.Setters.Add(new Setter(TextBoxBase.SelectionBrushProperty,highContrast?SystemColors.HighlightBrush:Selection));
+        style.Setters.Add(new Setter(Control.PaddingProperty,CompactContentPadding));
+
+        var layers=new FrameworkElementFactory(typeof(Grid));
+        var mask=new FrameworkElementFactory(typeof(NativeSmoothBorder),"InputContour");
+        mask.SetValue(Border.CornerRadiusProperty,new CornerRadius(ControlRadius));mask.AppendChild(layers);
+        var groove=new FrameworkElementFactory(typeof(NativeSmoothBorder),"InputGroove");
+        groove.SetValue(Border.CornerRadiusProperty,new CornerRadius(ControlRadius));
+        groove.SetValue(Border.BorderThicknessProperty,new Thickness(1));
+        groove.SetValue(Border.BackgroundProperty,highContrast?SystemColors.WindowBrush:Recess(false));
+        groove.SetValue(Border.BorderBrushProperty,highContrast?SystemColors.WindowTextBrush:Tint(Dark?0xffffffu:0u,20));
+        layers.AppendChild(groove);
+
+        var halo=new FrameworkElementFactory(typeof(NativeSmoothBorder),"InputFocus");
+        halo.SetValue(Border.CornerRadiusProperty,new CornerRadius(ControlRadius-1));
+        halo.SetValue(Border.MarginProperty,new Thickness(1));
+        halo.SetValue(Border.BorderThicknessProperty,new Thickness(1.5));
+        halo.SetValue(UIElement.IsHitTestVisibleProperty,false);
+        layers.AppendChild(halo);
+
+        var host=new FrameworkElementFactory(typeof(ScrollViewer),"PART_ContentHost");
+        host.SetValue(UIElement.FocusableProperty,false);
+        host.SetValue(Control.BackgroundProperty,Brushes.Transparent);
+        host.SetBinding(FrameworkElement.MarginProperty,TemplateParent("Padding"));
+        layers.AppendChild(host);
+
+        var template=new ControlTemplate(type){VisualTree=mask};
+        var focus=new Trigger{Property=UIElement.IsKeyboardFocusWithinProperty,Value=true};
+        focus.Setters.Add(new Setter(Border.BackgroundProperty,highContrast?SystemColors.WindowBrush:Recess(true),"InputGroove"));
+        focus.Setters.Add(new Setter(Border.BorderBrushProperty,new DynamicResourceExtension(AccentKey(Dark)),"InputGroove"));
+        if(!highContrast)
+        {
+            focus.Setters.Add(new Setter(Border.BorderBrushProperty,new DynamicResourceExtension(AccentKey(Dark)),"InputFocus"));
+            focus.Setters.Add(new Setter(UIElement.OpacityProperty,Dark?.22:.18,"InputFocus"));
+        }
+        template.Triggers.Add(focus);
+        if(type==typeof(TextBox)){
+            var singleLine=new MultiTrigger();
+            singleLine.Conditions.Add(new Condition(TextBoxBase.AcceptsReturnProperty,false));
+            singleLine.Conditions.Add(new Condition(TextBox.TextWrappingProperty,TextWrapping.NoWrap));
+            singleLine.Setters.Add(new Setter(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center,"PART_ContentHost"));
+            template.Triggers.Add(singleLine);
+        }
+        var disabled=new Trigger{Property=UIElement.IsEnabledProperty,Value=false};
+        disabled.Setters.Add(new Setter(UIElement.OpacityProperty,highContrast?1d:.45));
+        if(highContrast)disabled.Setters.Add(new Setter(Control.ForegroundProperty,SystemColors.GrayTextBrush));
+        style.Triggers.Add(disabled);
+        style.Setters.Add(new Setter(Control.TemplateProperty,template));
+        return style;
+    }
+
+    private Brush Recess(bool focused)
+    {
+        bool bright=focused&&!Dark;
+        byte fill=(byte)(Dark?(focused?107:71):(focused?87:14));
+        byte top=(byte)(bright?51:fill+(Dark?23:17));
+        Color Shade(byte alpha)=>Color.FromArgb(alpha,bright?(byte)255:(byte)0,bright?(byte)255:(byte)0,bright?(byte)255:(byte)0);
+        var brush=new LinearGradientBrush(new GradientStopCollection{
+            new(Shade(top),0),new(Shade(fill),.20),new(Shade(fill),.91),
+            new(TintColor(Dark?11:46),1)
+        },new Point(0,0),new Point(0,1));
+        brush.Freeze();
+        return brush;
+    }
+
     private ControlTemplate NeutralTemplate(Type type)
     {
-        var border=new FrameworkElementFactory(typeof(Border),"GlassRegion");border.SetValue(Border.CornerRadiusProperty,new CornerRadius(type==typeof(ListBox)?PanelRadius:ControlRadius));
+        var border=new FrameworkElementFactory(typeof(NativeContourBorder),"GlassRegion");border.SetValue(Border.CornerRadiusProperty,new CornerRadius(type==typeof(ListBox)?PanelRadius:ControlRadius));
         border.SetBinding(Border.BackgroundProperty,TemplateParent("Background"));border.SetBinding(Border.BorderBrushProperty,TemplateParent("BorderBrush"));
         border.SetBinding(Border.BorderThicknessProperty,TemplateParent("BorderThickness"));
         // State feedback is an overlay. Never replace a selected/action button's
         // explicit background while leaving its white foreground in place.
         var layers=new FrameworkElementFactory(typeof(Grid));border.AppendChild(layers);
-        var interaction=new FrameworkElementFactory(typeof(Border),"InteractionRegion");
-        interaction.SetValue(Border.CornerRadiusProperty,new CornerRadius(ControlRadius));
+        var interaction=new FrameworkElementFactory(typeof(NativeSmoothBorder),"InteractionRegion");
+        interaction.SetValue(Border.CornerRadiusProperty,new CornerRadius(type==typeof(Button)?ControlRadius-1:ControlRadius));
         interaction.SetValue(UIElement.IsHitTestVisibleProperty,false);layers.AppendChild(interaction);
-        var inset=new FrameworkElementFactory(typeof(Border));inset.SetBinding(Border.PaddingProperty,TemplateParent("Padding"));layers.AppendChild(inset);
-        if(type==typeof(TextBox)){
-            var host=new FrameworkElementFactory(typeof(ScrollViewer),"PART_ContentHost");host.SetValue(UIElement.FocusableProperty,false);inset.AppendChild(host);
-        }else if(type==typeof(ListBox)){
+        var inset=new FrameworkElementFactory(typeof(NativeSmoothBorder));inset.SetBinding(Border.PaddingProperty,TemplateParent("Padding"));layers.AppendChild(inset);
+        if(type==typeof(ListBox)){
             var scroll=new FrameworkElementFactory(typeof(ScrollViewer));scroll.SetValue(ScrollViewer.CanContentScrollProperty,true);
             scroll.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty,ScrollBarVisibility.Auto);scroll.SetValue(ScrollViewer.HorizontalScrollBarVisibilityProperty,ScrollBarVisibility.Disabled);
             scroll.AppendChild(new FrameworkElementFactory(typeof(ItemsPresenter)));inset.AppendChild(scroll);
@@ -102,8 +229,8 @@ internal sealed class NativeWpfTheme
         var template=new ControlTemplate(type) { VisualTree=border };
         if(type!=typeof(ListBox)){
             var hover=new MultiTrigger();hover.Conditions.Add(new Condition(UIElement.IsMouseOverProperty,true));hover.Conditions.Add(new Condition(UIElement.IsEnabledProperty,true));hover.Setters.Add(new Setter(Border.BackgroundProperty,Feedback(),"InteractionRegion"));hover.Setters.Add(new Setter(Border.BorderBrushProperty,Divider,"GlassRegion"));template.Triggers.Add(hover);
-            var focus=new Trigger{Property=UIElement.IsKeyboardFocusWithinProperty,Value=true};focus.Setters.Add(new Setter(Border.BackgroundProperty,Feedback(true),"InteractionRegion"));focus.Setters.Add(new Setter(Border.BorderThicknessProperty,new Thickness(1),"GlassRegion"));focus.Setters.Add(new Setter(Border.BorderBrushProperty,Divider,"GlassRegion"));template.Triggers.Add(focus);
-            if(type==typeof(ListBoxItem)||type==typeof(ComboBoxItem)){var selected=new Trigger{Property=type==typeof(ListBoxItem)?ListBoxItem.IsSelectedProperty:ComboBoxItem.IsSelectedProperty,Value=true};selected.Setters.Add(new Setter(Border.BackgroundProperty,Feedback(true),"InteractionRegion"));selected.Setters.Add(new Setter(Border.BorderThicknessProperty,new Thickness(1),"GlassRegion"));selected.Setters.Add(new Setter(Border.BorderBrushProperty,Divider,"GlassRegion"));template.Triggers.Add(selected);}
+            var focus=new Trigger{Property=UIElement.IsKeyboardFocusWithinProperty,Value=true};focus.Setters.Add(new Setter(Border.BackgroundProperty,Feedback(true),"InteractionRegion"));focus.Setters.Add(new Setter(Border.CornerRadiusProperty,new CornerRadius(ControlRadius-1),"InteractionRegion"));focus.Setters.Add(new Setter(Border.BorderThicknessProperty,new Thickness(1),"GlassRegion"));focus.Setters.Add(new Setter(Border.BorderBrushProperty,Divider,"GlassRegion"));template.Triggers.Add(focus);
+            if(type==typeof(ListBoxItem)||type==typeof(ComboBoxItem)){var selected=new Trigger{Property=type==typeof(ListBoxItem)?ListBoxItem.IsSelectedProperty:ComboBoxItem.IsSelectedProperty,Value=true};selected.Setters.Add(new Setter(Border.BackgroundProperty,Feedback(true),"InteractionRegion"));selected.Setters.Add(new Setter(Border.CornerRadiusProperty,new CornerRadius(ControlRadius-1),"InteractionRegion"));selected.Setters.Add(new Setter(Border.BorderThicknessProperty,new Thickness(1),"GlassRegion"));selected.Setters.Add(new Setter(Border.BorderBrushProperty,Divider,"GlassRegion"));template.Triggers.Add(selected);}
         }
         return template;
     }

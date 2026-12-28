@@ -22,18 +22,18 @@ struct Metrics::Impl
         engine = dedicated = shared = nullptr;
         primed = false;
     }
-    std::vector<std::pair<std::wstring, double>> Values(PDH_HCOUNTER counter, DWORD format)
+    template<class Consume>
+    void Values(PDH_HCOUNTER counter, DWORD format, Consume consume)
     {
         DWORD bytes = 0, count = 0;
         auto status = PdhGetFormattedCounterArrayW(counter, format, &bytes, &count, nullptr);
-        if (status != PDH_MORE_DATA || bytes > 1024 * 1024)
-            return {};
-        std::vector<BYTE> memory(bytes);
-        auto items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W *>(memory.data());
+        if (status != PDH_MORE_DATA || !bytes || bytes > 1024 * 1024)
+            return;
+        auto memory = std::make_unique_for_overwrite<BYTE[]>(bytes);
+        auto items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W *>(memory.get());
         status = PdhGetFormattedCounterArrayW(counter, format, &bytes, &count, items);
         if (status != ERROR_SUCCESS || count > 8192)
-            return {};
-        std::vector<std::pair<std::wstring, double>> values;
+            return;
         for (DWORD n = 0; n < count; n++)
             if (items[n].FmtValue.CStatus == PDH_CSTATUS_VALID_DATA ||
                 items[n].FmtValue.CStatus == PDH_CSTATUS_NEW_DATA)
@@ -41,9 +41,8 @@ struct Metrics::Impl
                 double value =
                     format == PDH_FMT_DOUBLE ? items[n].FmtValue.doubleValue : double(items[n].FmtValue.largeValue);
                 if (std::isfinite(value) && value >= 0)
-                    values.emplace_back(items[n].szName, value);
+                    consume(items[n].szName, value);
             }
-        return values;
     }
 };
 Metrics::Metrics() : impl(std::make_unique<Impl>())
@@ -83,24 +82,28 @@ JsonObject Metrics::Sample()
         Flag(gpu, L"available", status == ERROR_SUCCESS && impl->primed);
         if (status == ERROR_SUCCESS && impl->primed)
         {
-            std::map<std::wstring, double> engines;
-            for (auto const &[name, value] : impl->Values(impl->engine, PDH_FMT_DOUBLE))
-            {
+            // PDH owns names only until Values returns. Copy each busy engine
+            // key once and use the adapter memory counters without copying names.
+            std::map<std::wstring, double, std::less<>> engines;
+            impl->Values(impl->engine, PDH_FMT_DOUBLE, [&](wchar_t const *instance, double value) {
+                if (!instance || !value) return;
+                std::wstring_view name(instance);
                 auto luid = name.find(L"luid_");
                 auto key = luid == name.npos ? name : name.substr(luid);
-                engines[key] += value;
-            }
+                auto it = engines.lower_bound(key);
+                if (it == engines.end() || it->first != key)
+                    it = engines.emplace_hint(it, key, 0.);
+                it->second += value;
+            });
             double busiest = 0;
             for (auto const &[_, value] : engines)
                 busiest = std::max(busiest, value);
             Number(gpu, L"percent", std::clamp(busiest, 0., 100.));
-            for (auto [counter, key] : std::vector<std::pair<PDH_HCOUNTER, wchar_t const *>>{
-                     {impl->dedicated, L"dedicatedBytes"}, {impl->shared, L"sharedBytes"}})
+            for (auto [counter, key] : { std::pair{impl->dedicated, L"dedicatedBytes"}, std::pair{impl->shared, L"sharedBytes"} })
             {
                 double total = 0;
                 if (counter)
-                    for (auto const &entry : impl->Values(counter, PDH_FMT_LARGE))
-                        total += entry.second;
+                    impl->Values(counter, PDH_FMT_LARGE, [&](wchar_t const *, double value) { total += value; });
                 Number(gpu, key, total);
             }
         }

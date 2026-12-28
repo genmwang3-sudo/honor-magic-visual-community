@@ -5,7 +5,8 @@ public static class DesktopFolderOrder
     {
         _=DesktopGroupBridgeActions.Resolve(board,keys,folder);
         if(!keys.Contains(anchor))throw new LayoutEditException("拖动锚点已变化。");
-        var list=board.Boxes.Single(b=>b.Id==folder).Items;int index=list.FindIndex(i=>DesktopGridActions.ItemKey(i)==target);
+        var box=board.Boxes.Single(b=>b.Id==folder);FolderSort.Manual(box);
+        var list=box.Items;int index=list.FindIndex(i=>DesktopGridActions.ItemKey(i)==target);
         if(index<0)throw new LayoutEditException("目标项目已变化。");
         if(insertionIndex.HasValue){
             var members=keys.ToHashSet(StringComparer.Ordinal);var selected=list.Where(i=>members.Contains(DesktopGridActions.ItemKey(i))).ToList();

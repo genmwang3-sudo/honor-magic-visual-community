@@ -5,6 +5,7 @@
 #include <commctrl.h>
 #include <algorithm>
 #include <vector>
+#include "permission-glass.h"
 #include "../shared/native-ui-font-dwrite.h"
 
 // On-demand Win32 dialog, using the same transient DWM material, font and
@@ -15,6 +16,7 @@ struct PermissionPresentation {
     winrt::com_ptr<IDWriteFactory> write;
     NativeUiFont::DirectWriteFonts fonts;
     winrt::com_ptr<ID2D1DCRenderTarget> target;
+    PermissionGlass liquid;
     bool dark=false,glass=false,saver=false,modernSaver=false;HFONT font=nullptr;
     std::vector<HPOWERNOTIFY> powerTokens;
     inline static GUID energy={0x550e8400,0xe29b,0x41d4,{0xa7,0x16,0x44,0x66,0x55,0x44,0,0}};
@@ -22,6 +24,7 @@ struct PermissionPresentation {
     ~PermissionPresentation(){for(auto token:powerTokens)UnregisterPowerSettingNotification(token);if(font)DeleteObject(font);}
     static DWORD Preference(wchar_t const *name,DWORD fallback){DWORD v=fallback,bytes=sizeof(v);RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",name,RRF_RT_REG_DWORD,nullptr,&v,&bytes);return v;}
     void Initialize(HWND h){
+        liquid=PermissionGlass::Read();
         winrt::check_hresult(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory.put()));
         winrt::check_hresult(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),reinterpret_cast<IUnknown**>(write.put())));fonts.Initialize(write.get());
         auto props=D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
@@ -66,8 +69,9 @@ struct PermissionPresentation {
         struct Buffer{HDC dc=nullptr;HBITMAP bitmap=nullptr;HGDIOBJ previous=nullptr;~Buffer(){if(previous&&previous!=HGDI_ERROR)SelectObject(dc,previous);if(bitmap)DeleteObject(bitmap);if(dc)DeleteDC(dc);}} buffer;
         buffer.bitmap=CreateDIBSection(destination,&info,DIB_RGB_COLORS,&pixels,nullptr,0);buffer.dc=CreateCompatibleDC(destination);if(!buffer.bitmap||!buffer.dc)winrt::throw_last_error();buffer.previous=SelectObject(buffer.dc,buffer.bitmap);auto dc=buffer.dc;
         RECT bounds{0,0,width,height};winrt::check_hresult(target->BindDC(dc,&bounds));float scale=GetDpiForWindow(h)/96.f;target->SetDpi(96*scale,96*scale);float w=width/scale,hh=height/scale;
-        target->BeginDraw();target->Clear(D2D1::ColorF(dark?0x202020:0xffffff,glass?(dark?224.f:230.f)/255:1.f));target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        target->BeginDraw();target->Clear(D2D1::ColorF(dark?0x202020:0xffffff,glass?liquid.Opacity(dark):1.f));target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         D2D1_COLOR_F ink=D2D1::ColorF(dark?0xeeeeee:0x282828);winrt::com_ptr<ID2D1SolidColorBrush> brush;target->CreateSolidColorBrush(D2D1::ColorF(0,0),brush.put());
+        if(role==0&&glass&&liquid.tier)liquid.Rim(target.get(),brush.get(),w,hh);
         if(role==0)Text(L"通知权限",{24,18,w-24,48},19,ink,false,true);
         else if(role==3)Text(text,{0,0,w,hh},13,ink);
         else{

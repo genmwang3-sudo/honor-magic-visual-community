@@ -6,10 +6,12 @@ struct NativeMarquee {
     ContainerVisual clip{nullptr};SpriteVisual text{nullptr};CompositionDrawingSurface surface{nullptr};size_t bytes=0;std::wstring key;
     void Release(){if(text)text.StopAnimation(L"Offset");if(clip&&clip.Parent())clip.Parent().Children().Remove(clip);clip=nullptr;text=nullptr;surface=nullptr;bytes=0;key.clear();}
     bool Sync(Graphics &g,ContainerVisual const &parent,std::wstring title,D2D1_RECT_F r,D2D1_RECT_F viewport,float scale,bool dark,bool enabled,size_t budget,float font=12.5f,int weight=500,bool muted=false){
-        float w=r.right-r.left,h=r.bottom-r.top;if(title.size()>512)title.resize(512);
+        float w=r.right-r.left,h=r.bottom-r.top;
+        if(!enabled||title.empty()||w<8||h<=0||r.bottom<=viewport.top||r.top>=viewport.bottom){Release();return false;}
+        if(title.size()>512)title.resize(512);
         com_ptr<IDWriteTextLayout> layout;auto format=g.Format(font,false,weight);check_hresult(g.text->CreateTextLayout(title.c_str(),static_cast<UINT32>(title.size()),format,16384,128,layout.put()));layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);DWRITE_TEXT_METRICS metrics{};check_hresult(layout->GetMetrics(&metrics));
+        if(metrics.widthIncludingTrailingWhitespace<=w+.5f){Release();return false;}
         float tw=std::ceil(metrics.widthIncludingTrailingWhitespace)+3;
-        if(!enabled||w<8||h<=0||tw<=w+.5f||r.bottom<=viewport.top||r.top>=viewport.bottom){Release();return false;}
         auto stamp=title+L":"+std::to_wstring(w)+L":"+std::to_wstring(h)+L":"+std::to_wstring(font)+L":"+std::to_wstring(weight)+L":"+std::to_wstring(muted)+L":"+std::to_wstring(scale)+L":"+std::to_wstring(dark)+L":"+std::to_wstring(Preview70Theme::revision);
         if(key!=stamp){
             Release();float period=tw+NativeMediaMarquee::Gap,renderWidth=period*2;

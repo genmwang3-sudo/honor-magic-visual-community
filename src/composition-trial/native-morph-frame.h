@@ -1,32 +1,54 @@
 #pragma once
+#include "native-contour.h"
 // Retained rounded frame: geometry changes, raster text/icons never stretch.
 struct NativeMorphFrame {
-    ContainerVisual root{nullptr};ShapeVisual rim{nullptr};SpriteVisual backdrop{nullptr};
-    CompositionRoundedRectangleGeometry clip{nullptr},outer{nullptr},inner{nullptr};
+    ContainerVisual root{nullptr},content{nullptr};ShapeVisual rim{nullptr};SpriteVisual backdrop{nullptr};
+    NativeCornerGeometry::Shape clip{nullptr},outer{nullptr},fringe{nullptr};
     float unit=1;
-    CompositionColorBrush fill{nullptr};CompositionLinearGradientBrush edge{nullptr},bevel{nullptr};
+    CompositionColorBrush fill{nullptr},edge{nullptr},rimBrush{nullptr};
+    NativePanelShadowVisual shadow;
     static Windows::UI::Color Color(D2D1_COLOR_F c){return {static_cast<BYTE>(c.a*255),static_cast<BYTE>(c.r*255),static_cast<BYTE>(c.g*255),static_cast<BYTE>(c.b*255)};}
-    void Release(){if(root&&root.Parent())root.Parent().Children().Remove(root);root=nullptr;rim=nullptr;backdrop=nullptr;clip=nullptr;outer=nullptr;inner=nullptr;fill=nullptr;edge=nullptr;bevel=nullptr;}
-    void Create(Graphics &g,ContainerVisual const &parent,float2 maximum,float2 size,float radius,D2D1_COLOR_F tint,bool dark,CompositionBrush const &blur,float pixelScale=1){
-        unit=pixelScale;
-        auto c=g.compositor;root=c.CreateContainerVisual();root.Size(maximum);parent.Children().InsertAtTop(root);
-        clip=c.CreateRoundedRectangleGeometry();clip.Size(size);clip.CornerRadius({radius,radius});root.Clip(c.CreateGeometricClip(clip));
-        if(blur){backdrop=c.CreateSpriteVisual();backdrop.Size(maximum);backdrop.Brush(blur);root.Children().InsertAtBottom(backdrop);}
+    void Release(){shadow.Release();if(root&&root.Parent())root.Parent().Children().Remove(root);root=nullptr;content=nullptr;rim=nullptr;backdrop=nullptr;clip=nullptr;outer=nullptr;fringe=nullptr;fill=nullptr;edge=nullptr;rimBrush=nullptr;}
+    void Create(Graphics &g,ContainerVisual const &parent,float2 maximum,float2 size,float radius,D2D1_COLOR_F tint,bool dark,CompositionBrush const &blur,float pixelScale=1,bool visible=true,
+        float borderWidth=0,D2D1_COLOR_F borderInk={}){
+        unit=(borderWidth>0?borderWidth:pixelScale)*.5f;
+        auto c=g.compositor;root=c.CreateContainerVisual();root.Size(maximum);root.IsVisible(visible);parent.Children().InsertAtTop(root);
+        clip=NativeCornerGeometry::Shape{c};clip.Size(size);clip.CornerRadius({radius,radius});
+        // Clip the backdrop only. Clipping the already-antialiased outline at
+        // the same edge multiplies its corner coverage for a second time.
+        if(blur){backdrop=c.CreateSpriteVisual();backdrop.BorderMode(CompositionBorderMode::Soft);backdrop.Size(maximum);backdrop.Brush(blur);backdrop.Clip(c.CreateGeometricClip(clip));root.Children().InsertAtBottom(backdrop);}
         rim=c.CreateShapeVisual();rim.Size(maximum);root.Children().InsertAtTop(rim);
-        auto gradient=[&](bool reverse,float opacity){auto b=c.CreateLinearGradientBrush();b.MappingMode(CompositionMappingMode::Absolute);b.StartPoint(reverse?float2{size.x,0}:float2{0,0});b.EndPoint(reverse?float2{0,size.y}:size);
-            for(auto stop:Preview70Theme{dark}.Contour()){stop.color.a*=opacity;b.ColorStops().Append(c.CreateColorGradientStop(stop.position,Color(stop.color)));}return b;};
-        edge=gradient(false,1);bevel=gradient(true,.38f);fill=c.CreateColorBrush(Color(tint));
-        outer=c.CreateRoundedRectangleGeometry();outer.Offset({.5f*unit,.5f*unit});outer.Size({std::max(0.f,size.x-unit),std::max(0.f,size.y-unit)});outer.CornerRadius({radius,radius});
-        auto shape=c.CreateSpriteShape(outer);shape.FillBrush(fill);shape.StrokeBrush(edge);shape.StrokeThickness(unit);rim.Shapes().Append(shape);
-        inner=c.CreateRoundedRectangleGeometry();inner.Offset({1.4f*unit,1.4f*unit});inner.Size({std::max(0.f,size.x-2.8f*unit),std::max(0.f,size.y-2.8f*unit)});inner.CornerRadius({std::max(0.f,radius-unit),std::max(0.f,radius-unit)});
-        auto second=c.CreateSpriteShape(inner);second.StrokeBrush(bevel);second.StrokeThickness(.65f*unit);rim.Shapes().Append(second);
+        edge=c.CreateColorBrush(Color(borderWidth>0?borderInk:NativeContour::Band(NativeContour::Kind::Surface,dark)));
+        fill=c.CreateColorBrush(Color(tint));
+        auto body=c.CreateSpriteShape(clip);body.FillBrush(fill);rim.Shapes().Append(body);
+        if(borderWidth<=0){
+            rimBrush=c.CreateColorBrush(Color(NativeContour::Colors(NativeContour::Kind::Surface,dark).rim));
+            fringe=NativeCornerGeometry::Shape{c};fringe.Offset({-.5f*unit,-.5f*unit});fringe.Size({size.x+unit,size.y+unit});fringe.CornerRadius({radius+.5f*unit,radius+.5f*unit});
+            auto outside=c.CreateSpriteShape(fringe);outside.StrokeBrush(rimBrush);outside.StrokeThickness(unit);rim.Shapes().Append(outside);
+        }
+        outer=NativeCornerGeometry::Shape{c};outer.Offset({unit,unit});outer.Size({std::max(0.f,size.x-2*unit),std::max(0.f,size.y-2*unit)});outer.CornerRadius({std::max(0.f,radius-unit),std::max(0.f,radius-unit)});
+        auto shape=c.CreateSpriteShape(outer);shape.StrokeBrush(edge);shape.StrokeThickness(unit*2);rim.Shapes().Append(shape);
+        // Foreground snapshots and live controls still follow the animated
+        // rounded crop, independently of the antialiased perimeter.
+        content=c.CreateContainerVisual();content.BorderMode(CompositionBorderMode::Soft);content.Size(maximum);content.Clip(c.CreateGeometricClip(clip));root.Children().InsertAtTop(content);
     }
     template<class Target>static void Vector2(Compositor const &c,Target const &object,wchar_t const *key,float2 end,int ms){auto a=c.CreateVector2KeyFrameAnimation();a.InsertExpressionKeyFrame(0,L"this.StartingValue");a.InsertKeyFrame(1,end,NativeInteractionMotion::Ease(c));a.Duration(std::chrono::milliseconds(ms));object.StartAnimation(key,a);}
+    void SetSize(float2 size,float radius){
+        auto set=[](auto &geometry,float2 end,float r){
+            geometry.Stop();geometry.Set(end,r);
+        };
+        set(clip,size,radius);
+        set(outer,{std::max(0.f,size.x-2*unit),std::max(0.f,size.y-2*unit)},std::max(0.f,radius-unit));
+        if(fringe)set(fringe,{size.x+unit,size.y+unit},radius+.5f*unit);
+        if(shadow.visual){
+            shadow.visual.StopAnimation(L"Size");shadow.visual.Size(shadow.Bounds(size));
+        }
+    }
     void Animate(Compositor const &c,float2 end,float radius,D2D1_COLOR_F tint,int ms){
-        Vector2(c,clip,L"Size",end,ms);Vector2(c,clip,L"CornerRadius",{radius,radius},ms);
-        Vector2(c,outer,L"Size",{std::max(0.f,end.x-unit),std::max(0.f,end.y-unit)},ms);Vector2(c,outer,L"CornerRadius",{radius,radius},ms);
-        Vector2(c,inner,L"Size",{std::max(0.f,end.x-2.8f*unit),std::max(0.f,end.y-2.8f*unit)},ms);Vector2(c,inner,L"CornerRadius",{std::max(0.f,radius-unit),std::max(0.f,radius-unit)},ms);
-        Vector2(c,edge,L"EndPoint",end,ms);Vector2(c,bevel,L"StartPoint",{end.x,0},ms);Vector2(c,bevel,L"EndPoint",{0,end.y},ms);
+        clip.Animate(end,radius,ms,NativeInteractionMotion::Ease(c));
+        if(shadow.visual)Vector2(c,shadow.visual,L"Size",shadow.Bounds(end),ms);
+        outer.Animate({std::max(0.f,end.x-2*unit),std::max(0.f,end.y-2*unit)},std::max(0.f,radius-unit),ms,NativeInteractionMotion::Ease(c));
+        if(fringe)fringe.Animate({end.x+unit,end.y+unit},radius+.5f*unit,ms,NativeInteractionMotion::Ease(c));
         auto color=c.CreateColorKeyFrameAnimation();color.InsertExpressionKeyFrame(0,L"this.StartingValue");color.InsertKeyFrame(1,Color(tint),NativeInteractionMotion::Ease(c));color.Duration(std::chrono::milliseconds(ms));fill.StartAnimation(L"Color",color);
     }
 };

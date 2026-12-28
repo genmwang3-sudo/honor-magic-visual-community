@@ -32,7 +32,14 @@ body[data-takeover="true"] .grid-viewport { visibility:visible; }
 
 .windows-menu-icon svg,.windows-menu-bitmap{display:block;width:16px;height:16px;object-fit:contain}
 .shortcut.drop-target{outline:2px solid #6ec99a;background:#6ec99a22}
-.desktop-inline-rename{z-index:10003;box-sizing:border-box;min-height:38px;max-height:80px;padding:2px;border:1px solid #1673d8;border-radius:0;background:#fff;color:#111;outline:1px solid #fff;text-align:center;resize:none;overflow:auto;user-select:text;touch-action:auto;white-space:pre-wrap;word-break:break-all}
+.desktop-inline-rename{z-index:10003;box-sizing:border-box;min-height:38px;max-height:80px;padding:3px 5px;border:1px solid var(--magic-folder-edge);border-radius:6px;background:linear-gradient(#0000001f,#0000000e 20% 91%,#ffffff2e),var(--magic-folder-surface);color:var(--magic-folder-text);text-align:center;resize:none;overflow:auto;user-select:text;touch-action:auto;white-space:pre-wrap;word-break:break-all}
+.desktop-inline-rename:focus{border-color:var(--magic-edit-accent);box-shadow:inset 0 0 0 1px var(--magic-edit-halo);outline:none}
+:root{--magic-edit-accent:#0067c0a6;--magic-edit-halo:#0067c02e}
+@media(prefers-color-scheme:dark){
+  :root{--magic-edit-accent:#60cdffb8;--magic-edit-halo:#60cdff38}
+  .desktop-inline-rename{background:linear-gradient(#0000005e,#00000047 20% 91%,#ffffff0b),var(--magic-folder-surface)}
+}
+@media(forced-colors:active){.desktop-inline-rename:focus{border-color:Highlight}}
 
 /* Shared neutral surfaces; static alpha keeps wallpaper visible without blur. */
 :root{--magic-folder-surface:rgba(250,251,254,.84);--magic-folder-text:#191919;--magic-folder-edge:#0000001a;--magic-folder-inset:#0000000e;--magic-menu-surface:#f9f9f9;--magic-menu-hover:#0000000d;--magic-menu-danger:#a4262c;--magic-folder-muted:#5c5c5c}

@@ -26,11 +26,10 @@ template <class Rect> Rect FolderCellBounds(Rect content, int columns, int scrol
     float y = content.top + (index / columns - scrollRow) * (cell+15);
     return {x, y, x + cell, y + cell};
 }
-inline std::pair<int, int> FolderVisibleRange(int count, int columns, int scrollRow, float height, float step)
+inline std::pair<int, int> FolderVisibleRange(int count, int columns, int scrollRow, int visibleRows)
 {
     int first = std::clamp(scrollRow * columns, 0, count);
-    int rows = std::max(0, static_cast<int>(std::floor((height+15)/step)));
-    return {first, std::min(count, first + rows * columns)};
+    return {first, std::min(count, first + visibleRows * columns)};
 }
 inline int FolderShownRows(int count,int columns,float maxHeight,float step)
 {

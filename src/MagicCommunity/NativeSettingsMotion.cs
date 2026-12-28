@@ -14,15 +14,22 @@ internal static class NativeSettingsMotion
     private static DoubleAnimation Transition(double from,double to)=>new(from,to,TimeSpan.FromMilliseconds(DurationMs))
         { EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut},FillBehavior=FillBehavior.Stop };
 
-    internal static ToggleButton Toggle(bool value,Brush off,Func<bool> animate)
+    internal static ControlTemplate ToggleTemplate(bool value, Brush off)
     {
-        var button=new ToggleButton{IsChecked=value,Width=40,Height=23,VerticalAlignment=VerticalAlignment.Center};
         var template=new ControlTemplate(typeof(ToggleButton));
         var track=new FrameworkElementFactory(typeof(Grid));track.SetValue(UIElement.SnapsToDevicePixelsProperty,true);
-        FrameworkElementFactory Shape(string name,Brush brush){var b=new FrameworkElementFactory(typeof(Border),name);b.SetValue(Border.CornerRadiusProperty,new CornerRadius(12));b.SetValue(Border.BackgroundProperty,brush);return b;}
-        track.AppendChild(Shape("OffTrack",off));var on=Shape("OnTrack",SystemColors.HighlightBrush);on.SetValue(UIElement.OpacityProperty,value?1d:0d);track.AppendChild(on);
+        FrameworkElementFactory Shape(string name,Brush brush){var b=new FrameworkElementFactory(typeof(NativeSmoothBorder),name);b.SetValue(Border.CornerRadiusProperty,new CornerRadius(12));b.SetValue(Border.BackgroundProperty,brush);return b;}
+        track.AppendChild(Shape("OffTrack",off));var on=Shape("OnTrack",SystemColors.AccentColorBrush);on.SetResourceReference(Border.BackgroundProperty,
+            SystemParameters.HighContrast ? SystemColors.HighlightBrushKey : SystemColors.AccentColorBrushKey);on.SetValue(UIElement.OpacityProperty,value?1d:0d);track.AppendChild(on);
         var thumb=Shape("Thumb",Brushes.White);thumb.SetValue(FrameworkElement.WidthProperty,19d);thumb.SetValue(FrameworkElement.HeightProperty,19d);thumb.SetValue(FrameworkElement.MarginProperty,new Thickness(2));thumb.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Left);
-        thumb.SetValue(UIElement.RenderTransformProperty,new TranslateTransform(value?17:0,0));track.AppendChild(thumb);template.VisualTree=track;button.Template=template;
+        thumb.SetValue(UIElement.RenderTransformProperty,new TranslateTransform(value?17:0,0));track.AppendChild(thumb);template.VisualTree=track;
+        return template;
+    }
+
+    internal static ToggleButton Toggle(bool value,Brush off,Func<bool> animate,ControlTemplate? shared=null)
+    {
+        var template=shared??ToggleTemplate(value,off);
+        var button=new ToggleButton{IsChecked=value,Width=40,Height=23,VerticalAlignment=VerticalAlignment.Center,Template=template};
         int revision=0;
         void Sync(bool motion){int current=++revision;button.ApplyTemplate();if(template.FindName("Thumb",button) is not Border knob||template.FindName("OnTrack",button) is not Border active)return;
             var transform=knob.RenderTransform as TranslateTransform;
@@ -38,7 +45,7 @@ internal static class NativeSettingsMotion
 
     internal sealed class Reveal
     {
-        internal Border Host{get;}=new(){ClipToBounds=true};
+        internal Border Host{get;}=new NativeSmoothBorder(){ClipToBounds=true};
         private int revision;
         internal Reveal(UIElement child,bool visible){Host.Child=child;Host.Height=visible?double.NaN:0;Host.Opacity=visible?1:0;Host.Visibility=visible?Visibility.Visible:Visibility.Collapsed;}
         internal void SetVisible(bool visible,bool animate)

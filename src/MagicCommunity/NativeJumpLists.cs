@@ -8,6 +8,7 @@ namespace MagicCommunity;
 
 // All Shell objects stay inside the disposable STA Shell worker.
 internal static partial class NativeJumpLists{
+    private const string NotepadAppId="Microsoft.WindowsNotepad_8wekyb3d8bbwe!App";
     internal sealed record Entry(string Id,string Label,string Path);
     internal sealed record TaskEntry(string Id,string Label);
     internal sealed record Result(string Aumid,Entry[] Recent,double Milliseconds,string Source="Windows Jump List")
@@ -56,6 +57,16 @@ internal static partial class NativeJumpLists{
         try { Marshal.ThrowExceptionForHR(((IApplicationActivationManager)manager).ActivateApplication(aumid, arguments, 0, out _)); }
         finally { Marshal.ReleaseComObject(manager); }
     }
+    internal static ProcessStartInfo? NotepadDocument(string aumid,string path)
+    {
+        if(!aumid.Equals(NotepadAppId,StringComparison.OrdinalIgnoreCase))return null;
+        if(!LocalPath(path)||!File.Exists(path))throw new FileNotFoundException("最近打开的文件已移动或删除。");
+        // Windows Notepad is a full-trust desktop application and accepts a
+        // filename at its command-line entry even when file-contract activation fails.
+        var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"notepad.exe")){UseShellExecute=false};
+        start.ArgumentList.Add(path);
+        return start;
+    }
     internal static object OpenPackage(JsonElement request,string id){
         if(Text(request,"aumid")==ExplorerId||IsWindowsExplorer(Text(request,"executable")))return OpenExplorer(request,id);
         if(id.StartsWith("task-",StringComparison.Ordinal)){
@@ -64,6 +75,11 @@ internal static partial class NativeJumpLists{
             return new{accepted=true};
         }
         var result=Read(request);var document=result.Recent.SingleOrDefault(x=>x.Id==id)??throw new InvalidDataException("最近项目已变化，请重新打开菜单。");
+        if(NotepadDocument(result.Aumid,document.Path) is { } notepad)
+        {
+            using var process=Process.Start(notepad)??throw new InvalidOperationException("Windows 未能启动记事本。");
+            return new{accepted=true,processId=(uint)process.Id,scope="Windows accepted Notepad command-line launch"};
+        }
         if(!result.Aumid.Contains('!'))throw new InvalidDataException("不是打包应用。");IShellItem? item=null;object? instance=null;IntPtr array=IntPtr.Zero;
         try{var iid=typeof(IShellItem).GUID;Marshal.ThrowExceptionForHR(SHCreateItemFromParsingName(document.Path,IntPtr.Zero,ref iid,out item));var arrayIid=new Guid("b63ea76d-1f85-456f-a19c-48159efa858b");Marshal.ThrowExceptionForHR(SHCreateShellItemArrayFromShellItem(item,ref arrayIid,out array));instance=Activator.CreateInstance(Type.GetTypeFromCLSID(new("45ba127d-10a8-46ea-8ab7-56ea9078943c"))!);Marshal.ThrowExceptionForHR(((IApplicationActivationManager)instance!).ActivateForFile(result.Aumid,array,"open",out uint pid));return new{accepted=true,processId=pid,scope="Windows accepted activation; application rendering not verified"};}
         finally{if(array!=IntPtr.Zero)Marshal.Release(array);if(item is not null)Marshal.ReleaseComObject(item);if(instance is not null)Marshal.ReleaseComObject(instance);}

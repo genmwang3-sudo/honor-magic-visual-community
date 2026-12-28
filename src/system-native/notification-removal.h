@@ -11,6 +11,12 @@ struct NotificationIdentity {
     int64_t created;
     std::wstring app;
     bool operator==(NotificationIdentity const &) const = default;
+    // Missing source metadata is not evidence that an otherwise identical
+    // notification disappeared. Deletion still requires strict equality above.
+    bool CouldBeSame(NotificationIdentity const &other) const {
+        return id == other.id && created == other.created &&
+               (app.empty() || other.app.empty() || app == other.app);
+    }
 };
 struct NotificationLookup { std::optional<NotificationIdentity> value; int32_t error = 0; };
 struct NotificationRemoval { size_t removed = 0, remaining = 0; int32_t error = 0; };
@@ -30,7 +36,7 @@ NotificationRemoval RemoveNotificationSnapshot(std::vector<NotificationIdentity>
     }
     auto remaining = snapshot(); // Do not manufacture an empty list on failure.
     for (auto const &target : targets)
-        if (std::find(remaining.begin(), remaining.end(), target) != remaining.end()) ++result.remaining;
+        if (std::any_of(remaining.begin(), remaining.end(), [&](auto const &value) { return target.CouldBeSame(value); })) ++result.remaining;
     result.removed = targets.size() - result.remaining;
     if (!result.remaining) result.error = 0;
     return result;

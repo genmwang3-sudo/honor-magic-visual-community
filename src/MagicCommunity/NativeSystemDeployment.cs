@@ -19,6 +19,18 @@ internal sealed class NativeSystemDeployment
     internal required string PackageFamily { get; init; }
     internal required string Nonce { get; init; }
     internal required Dictionary<string, string> Files { get; init; }
+    internal string[] MissingOptional { get; init; } = [];
+    // Installed sessions are cached. Never discover newly appeared helpers by
+    // probing the directory again after the manifest check.
+    internal bool TrayCaptureAvailable => !Installed || Files.ContainsKey("MagicTrayCapture.dll");
+    internal bool StartStyleAvailable => !Installed || (Files.ContainsKey("MagicStartStyleInjector.exe") &&
+        Files.Keys.Any(name => name.StartsWith("MagicWindowsStartStyleTap-", StringComparison.Ordinal)));
+    internal void ConfigureMotion(System.Diagnostics.ProcessStartInfo renderer)
+    {
+        if (!Installed || (Files.ContainsKey("MagicWindowMotionR1.dll") && Files.ContainsKey("MagicMotionR1Target.exe"))) return;
+        renderer.Environment.Remove("MAGIC_WINDOW_MOTION_R1");
+        renderer.Environment.Remove("MAGIC_WINDOW_MOTION_R1_TARGET_PID");
+    }
     private readonly object gate = new();
     private DateTimeOffset? deadline;
     private bool acceptanceStarted;

@@ -33,6 +33,10 @@ inline bool NativeClockShowSeconds(){
     if(!nativeClockSecondsPreference){DWORD value=0,size=sizeof(value);auto status=RegGetValueW(HKEY_CURRENT_USER,NativeClockRegistryPath,L"ShowSecondsInSystemClock",RRF_RT_REG_DWORD,nullptr,&value,&size);nativeClockSecondsPreference=status==ERROR_SUCCESS&&value==1;}
     return *nativeClockSecondsPreference;
 }
+inline bool NativeCommunityClockSeconds(JsonObject const&data){
+    auto value=data.TryLookup(L"communityClockSeconds");
+    return value&&value.ValueType()==JsonValueType::Boolean?value.GetBoolean():NativeClockShowSeconds();
+}
 inline auto &NativeClockLocaleCache(){static std::map<std::wstring,JsonObject> cache;return cache;}
 inline JsonObject NativeClockLocale(std::wstring language) {
     auto &cache=NativeClockLocaleCache();
@@ -81,8 +85,8 @@ inline std::wstring NativeWindowsClock(SYSTEMTIME const &now, bool seconds, wcha
         swprintf_s(time,seconds?L"%02u:%02u:%02u":L"%02u:%02u",now.wHour,now.wMinute,now.wSecond);
     return std::wstring(date)+L" "+time;
 }
-inline std::wstring ToolbarClock(JsonObject const &) {
+inline std::wstring ToolbarClock(JsonObject const &data) {
     SYSTEMTIME now{};GetLocalTime(&now);
-    return NativeWindowsClock(now,NativeClockShowSeconds());
+    return NativeWindowsClock(now,NativeCommunityClockSeconds(data));
 }
-inline bool ToolbarClockSeconds(JsonObject const &) { return NativeClockShowSeconds(); }
+inline bool ToolbarClockSeconds(JsonObject const &data) { return NativeCommunityClockSeconds(data); }

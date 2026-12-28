@@ -3,6 +3,14 @@
 // Slots stay fixed for one gesture. The insertion index, not a moving neighbour,
 // is the common contract for preview and the authenticated final request.
 struct NativeTrayOrder {
+    static constexpr int SlotMotionMs=260;
+    static void AnimateSlot(Compositor const &compositor,Visual const &visual,float3 destination){
+        auto animation=compositor.CreateVector3KeyFrameAnimation();
+        animation.InsertExpressionKeyFrame(0,L"this.StartingValue");
+        animation.InsertKeyFrame(1,destination,compositor.CreateCubicBezierEasingFunction({.22f,1},{.28f,1}));
+        animation.Duration(std::chrono::milliseconds(SlotMotionMs));
+        visual.StartAnimation(L"Offset",animation);
+    }
     static std::vector<int> Build(int count,int from,int to){
         std::vector<int> order;if(from<0||to<0||from>=count||to>=count)return order;
         for(int i=0;i<count;++i)if(i!=from)order.push_back(i);

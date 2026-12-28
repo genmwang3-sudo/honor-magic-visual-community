@@ -21,8 +21,8 @@ public sealed class NativeDesktopTrialWindow : CommunityWindow
     private readonly Grid workspace=new();
     private readonly Canvas desktop=new(){Background=Brushes.Transparent};
     private readonly ScrollViewer desktopScroll=new(){HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
-    private readonly Border backdrop=new(){Background=Palette("#55172B45"),Visibility=Visibility.Collapsed};
-    private readonly Border panel=new(){Background=Palette("#F5F7FB"),CornerRadius=new(20),Padding=new(16),HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,Visibility=Visibility.Collapsed};
+    private readonly Border backdrop = new NativeSmoothBorder(){Background=Palette("#55172B45"),Visibility=Visibility.Collapsed};
+    private readonly Border panel = new NativeSmoothBorder(){Background=Palette("#F5F7FB"),CornerRadius=new(20),Padding=new(16),HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,Visibility=Visibility.Collapsed};
     private readonly ListBox folderList=new(){BorderThickness=new(0),Background=Brushes.Transparent,HorizontalContentAlignment=HorizontalAlignment.Stretch};
     private readonly TextBlock folderTitle=new(){FontSize=21,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center};
     private readonly TextBlock status=new(){Margin=new(12,8,12,8),TextWrapping=TextWrapping.Wrap};
@@ -41,7 +41,7 @@ public sealed class NativeDesktopTrialWindow : CommunityWindow
     private string? requestedFocus;
     public NativeDesktopTrialWindow(NativeDesktopTrial trial,string board)
     {
-        FontFamily=CommunityFont.Family;
+        UseSharedWindowMaterial=false;FontFamily=CommunityFont.Family;
         Trial=trial;BoardId=board;Title="Magic 原生桌面试点 · 隔离数据";Width=1100;Height=800;MinWidth=360;MinHeight=420;Background=Palette("#E9EFF7");Foreground=Palette("#22364D");
         var root=new DockPanel();Content=root;
         var bar=new WrapPanel{Margin=new(8)};DockPanel.SetDock(bar,Dock.Top);root.Children.Add(bar);
@@ -95,12 +95,12 @@ public sealed class NativeDesktopTrialWindow : CommunityWindow
     private void RefreshDesktop()
     {
         if(closed)return;var board=Trial.Board(BoardId);if(board.Grid is not {} grid)return;
-        desktop.Width=grid.Columns*96+28;desktop.Height=grid.Rows*96+16;
+        desktop.Width=grid.Columns*96d+28;desktop.Height=grid.Rows*96d+16;
         var visible=new Rect(desktopScroll.HorizontalOffset,desktopScroll.VerticalOffset,Math.Max(1,desktopScroll.ViewportWidth),Math.Max(1,desktopScroll.ViewportHeight));visible.Inflate(96,96);
         var live=new HashSet<string>(StringComparer.Ordinal);
         foreach(var tile in NativeDesktopTrial.DesktopTiles(board)){
             if(!grid.Placements.TryGetValue(tile.Key,out var cell))continue;
-            var rect=new Rect(14+cell.X*96,8+cell.Y*96,cell.W*96-8,cell.H*96-8);if(!visible.IntersectsWith(rect))continue;live.Add(tile.Key);
+            var rect=new Rect(14+cell.X*96d,8+cell.Y*96d,cell.W*96d-8,cell.H*96d-8);if(!visible.IntersectsWith(rect))continue;live.Add(tile.Key);
             if(!desktopTiles.TryGetValue(tile.Key,out var control)){control=new();desktopTiles[tile.Key]=control;desktop.Children.Add(control);}
             control.DataContext=tile;control.Width=rect.Width;control.Height=rect.Height;Canvas.SetLeft(control,rect.Left);Canvas.SetTop(control,rect.Top);control.InvalidateVisual();
         }

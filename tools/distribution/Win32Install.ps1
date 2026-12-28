@@ -1,51 +1,72 @@
-﻿param([ValidateSet('Check','PrepareDestination','Secure','PrepareUser','ScanCommon','SyncUser','SyncCommon','RemoveUserData')][string]$Mode='Check',[string]$Version,[string]$ExpectedInstallRoot)
+﻿param([ValidateSet('ValidateDestination','ChooseDestination','Check','PrepareDestination','Secure','PrepareUser','ScanCommon','SyncUser','SyncCommon','RemoveUserData','RemoveLogonTasks','CheckUninstall','RetireStartTaps','RollbackStartTaps','VerifyEarlyStartup','RemoveEarlyStartup')][string]$Mode='Check',[string]$Version,[string]$ExpectedInstallRoot,[string]$PayloadManifest,[string]$InventoryHash,[switch]$Quiet)
 $ErrorActionPreference='Stop'
+$chooseDestination=$Mode -eq 'ChooseDestination'
+if($chooseDestination){$Mode='ValidateDestination'}
 . (Join-Path $PSScriptRoot 'Win32Install.Core.ps1')
 try {
     Assert-MagicInstallTarget $ExpectedInstallRoot
     $target=Get-MagicWin32Root
+    if($Mode -in @('CheckUninstall','RetireStartTaps','RollbackStartTaps')){
+        $null=@(Assert-MagicInstallAncestors $target)
+        $null=Assert-MagicExistingInstall $target $Version
+        # Recovery restores names without replacing/deleting images. Do not
+        # let a newly observed ordinary file lock prevent this rollback.
+        if($Mode -eq 'RollbackStartTaps'){Undo-MagicStartTapRetirement $target;exit 0}
+        Assert-MagicInstalledStopped
+        . (Join-Path $PSScriptRoot 'Win32Install.EarlyStartup.ps1')
+        Invoke-MagicEarlyStartupMaintenance $target Stop
+        Assert-MagicInstalledFilesFree -Uninstall
+        if($Mode -eq 'RetireStartTaps'){$null=@(Retire-MagicStartTaps $target)}
+        exit 0
+    }
+    if($Mode -in @('VerifyEarlyStartup','RemoveEarlyStartup')){
+        $null=@(Assert-MagicInstallAncestors $target)
+        $null=Assert-MagicExistingInstall $target $Version
+        Assert-MagicInstalledStopped
+        . (Join-Path $PSScriptRoot 'Win32Install.EarlyStartup.ps1')
+        $action=if($Mode -eq 'VerifyEarlyStartup'){'Verify'}else{'Remove'}
+        Invoke-MagicEarlyStartupMaintenance $target $action
+        exit 0
+    }
     if($Mode -eq 'PrepareUser'){
+        $script:MagicReceiverLocalStop=$false
         Request-MagicInstalledUserExit
-        exit (64 + (Get-MagicShortcutMask @(Get-MagicOwnedShortcuts (Get-MagicShortcutFolders))))
+        $shortcutMask=Get-MagicShortcutMask @(Get-MagicOwnedShortcuts (Get-MagicShortcutFolders))
+        # Keep the low three shortcut bits and report legacy receiver recovery.
+        if($script:MagicReceiverLocalStop){exit (72 + $shortcutMask)}
+        exit (64 + $shortcutMask)
     }
     if($Mode -eq 'ScanCommon'){exit (64 + (Get-MagicShortcutMask @(Get-MagicOwnedShortcuts (Get-MagicShortcutFolders -Common))))}
     if($Mode -eq 'SyncUser'){Sync-MagicOwnedShortcuts (Get-MagicShortcutFolders);exit 0}
     if($Mode -eq 'SyncCommon'){Sync-MagicOwnedShortcuts (Get-MagicShortcutFolders -Common) -Common;exit 0}
+    if($Mode -eq 'RemoveLogonTasks'){
+        Assert-MagicInstalledStopped
+        Remove-MagicLogonTasks $target
+        exit 0
+    }
     if($Mode -eq 'RemoveUserData'){
         Assert-MagicInstalledStopped
         . (Join-Path $PSScriptRoot 'Win32Install.Cleanup.ps1')
         Remove-MagicAccountData @(Get-MagicAccountProfiles) $target | Out-Null
         exit 0
     }
-    # Existing installations retain their registered path. A fresh target must
-    # be dedicated and below protected ancestors, before any ACL change.
-    Assert-MagicInstallAncestors $target
-    for($ancestor=$target;$ancestor;$ancestor=[IO.Path]::GetDirectoryName($ancestor)){
-        if((Test-Path -LiteralPath $ancestor) -and ((Get-Item -LiteralPath $ancestor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw '安装路径含链接，请先修复安装目录。'}
-    }
-    if($Mode -in @('Check','PrepareDestination')){
+    $missingParents=@(Assert-MagicInstallAncestors $target)
+    if($Mode -in @('ValidateDestination','Check','PrepareDestination')){
+        $targetExists=Assert-MagicExistingInstall $target $Version
+        if($Mode -eq 'ValidateDestination'){exit 0}
         Assert-MagicInstalledStopped
-        if(Test-Path -LiteralPath $target){
-            if(-not (Get-MagicRegisteredRoot) -and @(Get-ChildItem -LiteralPath $target -Force).Count){throw '首次安装请选择专用空目录，不能覆盖已有文件。'}
-            $items=@(Get-MagicInstallTree $target)
-            $privileged=@('S-1-5-18','S-1-5-32-544','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
-            foreach($item in $items){
-                if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw '现有安装中含链接，未覆盖。'}
-                $acl=Get-Acl -LiteralPath $item.FullName
-                if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $privileged){throw '现有安装目录所有者异常，请先检查并移走该目录，未覆盖。'}
-                foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
-                    if(Test-MagicUnsafeWrite $rule){throw '现有安装允许普通用户改写，请先修复目录权限，未覆盖。'}
-                }
+        . (Join-Path $PSScriptRoot 'Win32Install.EarlyStartup.ps1')
+        if($targetExists){Restore-MagicEarlyStartupLeaseDirectory $target}
+        Invoke-MagicEarlyStartupMaintenance $target Stop
+        Assert-MagicInstalledFilesFree -PayloadManifest $PayloadManifest
+        if($Mode -eq 'PrepareDestination' -and -not $targetExists){
+            $descriptor=(New-MagicInstallAcl).GetSecurityDescriptorBinaryForm()
+            foreach($part in ($missingParents+@($target))){
+                [MagicCommunity.Setup.InstallNative]::CreateProtectedDirectory($part,$descriptor)
             }
-            $current=Join-Path $target 'MagicCommunity.exe'
-            if($Version -and (Test-Path -LiteralPath $current) -and [version]([version](Get-Item -LiteralPath $current).VersionInfo.FileVersion).ToString(3) -gt [version]$Version){throw '已安装版本较新，不能用此安装包降级。'}
-        }
-        Assert-MagicInstalledFilesFree
-        if($Mode -eq 'PrepareDestination' -and -not (Test-Path -LiteralPath $target)){
-            # Windows PowerShell creates with the final ACL before file copies.
-            [void][IO.Directory]::CreateDirectory($target,(New-MagicInstallAcl))
         }
     }else{
+        if($missingParents.Count){throw '安装路径在安装期间发生变化。'}
         $admin=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
         $items=@(Get-MagicInstallTree $target)
         $acl=New-MagicInstallAcl
@@ -59,10 +80,25 @@ try {
             $security.SetAccessRuleProtection($false,$false)
             Set-Acl -LiteralPath $item.FullName -AclObject $security
         }
+        $verified=Assert-MagicInstalledPayload -Root $target -Manifest $PayloadManifest -ExpectedHash $InventoryHash -Items $items
+        [Console]::WriteLine('Verified installed files = '+$verified)
     }
     exit 0
 }catch{
-    Add-Type -AssemblyName System.Windows.Forms
-    [void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'Magic 视界社区版安装检查','OK','Warning')
+    $failure=$_.Exception.GetBaseException()
+    $message=$failure.Message
+    if($failure -is [ComponentModel.Win32Exception]){$message+='（Windows 错误 '+$failure.NativeErrorCode+'）'}
+    if($Quiet -or $Mode -eq 'Secure'){[Console]::Error.WriteLine($message)}
+    if(!$Quiet){
+        Add-Type -AssemblyName System.Windows.Forms
+        $caption='Magic 视界社区版安装检查'
+        $choice=$failure.Data['MagicInstallDirectoryChoice']
+        if($chooseDestination -and $choice -and -not (Get-MagicRegisteredRoot)){
+            $prompt=$message+[Environment]::NewLine+[Environment]::NewLine+'改用建议的安装目录，返回选择页检查吗？'
+            if([Windows.Forms.MessageBox]::Show($prompt,$caption,'YesNo','Warning','Button2') -eq 'Yes'){exit ([int]$choice)}
+        }else{
+            [void][Windows.Forms.MessageBox]::Show($message,$caption,'OK','Warning')
+        }
+    }
     exit 32
 }

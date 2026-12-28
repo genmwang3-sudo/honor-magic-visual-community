@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Content streams only. Don't suggest a file transfer for plain text or URL shares. -->
+    <share-target android:targetClass="lab.magiccalendar.HomeActivity">
+        <data android:mimeType="image/*" />
+        <data android:mimeType="video/*" />
+        <data android:mimeType="audio/*" />
+        <data android:mimeType="application/*" />
+        <category android:name="lab.magiccalendar.category.COMPUTER_FILES" />
+    </share-target>
+</shortcuts>

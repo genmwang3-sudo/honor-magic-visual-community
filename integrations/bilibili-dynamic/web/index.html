@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>B 站关注动态卡片服务 · 控制台</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{color-scheme:light dark;--bg:#f4f6f9;--card:#fff;--fg:#1f2329;--sub:#7b828c;
+--line:#e4e7ec;--pink:#fb7299;--chip:#f0f2f5}
+@media(prefers-color-scheme:dark){:root{--bg:#15181e;--card:#1e222a;--fg:#e9ecf1;
+--sub:#98a0ac;--line:#2c313a;--chip:#282d36}}
+body{font:14px/1.6 "HONOR Sans CN","HarmonyOS Sans SC",system-ui,-apple-system,
+"Segoe UI","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--fg);padding:24px}
+.wrap{max-width:1080px;margin:0 auto}
+h1{font-size:19px;font-weight:650;letter-spacing:.3px}
+.sub{font-size:12px;color:var(--sub);margin-top:4px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px;margin-top:20px}
+@media(max-width:900px){.grid{grid-template-columns:1fr}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.panel h2{font-size:13px;font-weight:650;margin-bottom:12px;display:flex;
+align-items:center;justify-content:space-between}
+.status{display:grid;grid-template-columns:repeat(2,1fr);gap:8px 14px;font-size:12px}
+.status div{display:flex;justify-content:space-between;border-bottom:1px dashed var(--line);
+padding:4px 0;gap:10px}
+.status span:first-child{color:var(--sub)}
+.status b{font-weight:600;text-align:right;word-break:break-all}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+button{border:1px solid var(--line);background:var(--chip);color:var(--fg);
+border-radius:8px;padding:7px 14px;font:inherit;font-size:12px;cursor:pointer}
+button:hover{border-color:var(--pink)}
+button.primary{background:var(--pink);border-color:var(--pink);color:#fff}
+button:disabled{opacity:.5;cursor:not-allowed}
+.msg{font-size:12px;color:var(--sub);margin-top:10px;min-height:18px;white-space:pre-wrap}
+#qrBox{text-align:center;margin-top:12px;display:none}
+#qrBox img{width:200px;height:200px;image-rendering:pixelated;border:8px solid #fff;border-radius:8px}
+#qrBox p{font-size:11px;color:var(--sub);margin-top:6px}
+iframe{width:100%;border:1px solid var(--line);border-radius:10px;background:transparent}
+#cardFrame{height:470px}
+#listFrame{height:420px;margin-top:18px}
+a{color:var(--pink)}
+.foot{font-size:11px;color:var(--sub);margin-top:22px;line-height:1.9}
+code{font-family:ui-monospace,Consolas,monospace;font-size:11px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>B 站关注动态卡片服务</h1>
+  <div class="sub" id="protocolLine">独立组件 · 控制台</div>
+
+  <div class="grid">
+    <div>
+      <div class="panel">
+        <h2>2 × 4 卡片预览 <a href="/card" target="_blank" rel="noopener noreferrer"
+            style="font-size:11px;font-weight:400">单独打开 ↗</a></h2>
+        <iframe id="cardFrame" src="/card" title="2x4 卡片"></iframe>
+      </div>
+      <div class="panel" style="margin-top:18px">
+        <h2>全部动态列表 <a href="/api/v1/cards.html" target="_blank" rel="noopener noreferrer"
+            style="font-size:11px;font-weight:400">片段 ↗</a></h2>
+        <iframe id="listFrame" src="/api/v1/cards.html" title="全部动态"></iframe>
+      </div>
+    </div>
+
+    <div>
+      <div class="panel">
+        <h2>服务状态 <button id="btnStatus" style="padding:3px 10px;font-size:11px">刷新</button></h2>
+        <div class="status" id="status">加载中…</div>
+      </div>
+
+      <div class="panel" style="margin-top:18px">
+        <h2>扫码登录</h2>
+        <div class="btns">
+          <button class="primary" id="btnQr">生成二维码</button>
+          <button id="btnLogout">退出登录</button>
+        </div>
+        <div id="qrBox"><img id="qrImg" alt="登录二维码"><p>请用 B 站 App 扫码并确认（180 秒内）</p></div>
+        <div class="msg" id="authMsg"></div>
+      </div>
+
+      <div class="panel" style="margin-top:18px">
+        <h2>采集</h2>
+        <div class="btns">
+          <button class="primary" id="btnRefresh">立即同步</button>
+          <button id="btnFull">首次回填</button>
+          <button id="btnFollowing">刷新关注列表</button>
+          <button id="btnRead">标记已读</button>
+        </div>
+        <div class="msg" id="syncMsg"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="foot">
+    接口文档 <a href="/docs" target="_blank" rel="noopener noreferrer">/docs</a> ·
+    卡片快照 <a href="/api/v1/snapshot" target="_blank" rel="noopener noreferrer">/api/v1/snapshot</a> ·
+    服务清单 <a href="/api/v1/manifest" target="_blank" rel="noopener noreferrer">/api/v1/manifest</a><br>
+    仅监听本机；登录态由当前 Windows 用户加密保存，不上传到任何第三方。点击卡片行会在新标签页打开 B 站对应内容。
+  </div>
+</div>
+
+<script>
+(function(){
+  'use strict';
+  var params = new URLSearchParams(location.search);
+  var TOKEN = params.get('token') || localStorage.getItem('biliCardToken') || '';
+  if(params.get('token')) localStorage.setItem('biliCardToken', params.get('token'));
+  var qs = TOKEN ? ('?token=' + encodeURIComponent(TOKEN)) : '';
+  var headers = TOKEN ? {'X-Card-Token': TOKEN} : {};
+
+  function api(path, opts){
+    opts = opts || {};
+    opts.headers = Object.assign({}, headers, opts.headers || {});
+    return fetch(path + (opts.noQuery ? '' : qs), opts).then(function(r){
+      if(!r.ok) return r.json().then(function(j){ throw new Error(j.detail || ('HTTP ' + r.status)); });
+      return r.json();
+    });
+  }
+  function $(id){ return document.getElementById(id); }
+  function esc(v){ return String(v == null ? '' : v).replace(/[&<>"]/g, function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+
+  function loadStatus(){
+    return api('/api/v1/health').then(function(s){
+      $('protocolLine').textContent = s.protocol + ' · v' + s.version + ' · 控制台';
+      var rows = [
+        ['登录态', s.loggedIn ? ('已登录' + (s.account ? ' · ' + s.account : '')) : '未登录'],
+        ['关注账号', s.following != null ? s.following : 0],
+        ['动态条数', s.cards],
+        ['未读', s.unread],
+        ['上次同步', s.lastSyncAt || '尚未同步'],
+        ['风控冷却', s.cooldownSeconds ? (s.cooldownSeconds + ' 秒') : '无'],
+        ['监听端口', location.port || '80']
+      ];
+      $('status').innerHTML = rows.map(function(r){
+        return '<div><span>' + esc(r[0]) + '</span><b>' + esc(r[1]) + '</b></div>';
+      }).join('');
+    }).catch(function(e){ $('status').textContent = '状态读取失败：' + e.message; });
+  }
+
+  var pollTimer = null;
+  function stopPoll(){ if(pollTimer){ clearInterval(pollTimer); pollTimer = null; } }
+  $('btnQr').onclick = function(){
+    stopPoll();
+    $('authMsg').textContent = '正在申请二维码…';
+    api('/api/v1/auth/qr', {method:'POST'}).then(function(r){
+      $('qrImg').src = r.image;
+      $('qrBox').style.display = 'block';
+      $('authMsg').textContent = '等待扫码…';
+      pollTimer = setInterval(function(){
+        api('/api/v1/auth/poll', {method:'POST'}).then(function(p){
+          if(p.status === 'ok'){
+            stopPoll(); $('qrBox').style.display = 'none';
+            $('authMsg').textContent = '登录成功：' + (p.name || '');
+            loadStatus();
+          } else if(p.status === 'scanned'){
+            $('authMsg').textContent = '已扫码，请在手机上确认…';
+          } else if(p.status === 'expired'){
+            stopPoll(); $('qrBox').style.display = 'none';
+            $('authMsg').textContent = '二维码已过期，请重新生成';
+          }
+        }).catch(function(e){ stopPoll(); $('authMsg').textContent = e.message; });
+      }, 3000);
+    }).catch(function(e){ $('authMsg').textContent = e.message; });
+  };
+  $('btnLogout').onclick = function(){
+    stopPoll(); $('qrBox').style.display = 'none';
+    api('/api/v1/auth/logout', {method:'POST'}).then(function(){
+      $('authMsg').textContent = '已退出登录'; loadStatus();
+    }).catch(function(e){ $('authMsg').textContent = e.message; });
+  };
+  function doRefresh(full){
+    $('syncMsg').textContent = '正在同步（低频串行，请稍候）…';
+    api('/api/v1/refresh?full=' + (full ? 'true' : 'false'), {method:'POST'}).then(function(r){
+      $('syncMsg').textContent = r.ok
+        ? ('完成：取回 ' + r.fetched + ' 条，新增 ' + r.added + ' 条，翻页 ' + r.pages)
+        : ('已停止：' + (r.reason || '未知原因'));
+      loadStatus();
+      $('cardFrame').contentWindow.location.reload();
+      $('listFrame').contentWindow.location.reload();
+    }).catch(function(e){ $('syncMsg').textContent = e.message; });
+  }
+  $('btnRefresh').onclick = function(){ doRefresh(false); };
+  $('btnFull').onclick = function(){ doRefresh(true); };
+  $('btnFollowing').onclick = function(){
+    $('syncMsg').textContent = '正在刷新关注列表（一次低频请求）…';
+    api('/api/v1/following/refresh', {method:'POST'}).then(function(r){
+      $('syncMsg').textContent = r.ok
+        ? ('关注列表已缓存：' + r.count + ' 位 UP 主')
+        : ('已跳过：' + (r.reason || '未知原因') + '（保留上次缓存）');
+      loadStatus();
+      $('cardFrame').contentWindow.location.reload();
+    }).catch(function(e){ $('syncMsg').textContent = e.message; });
+  };
+  $('btnRead').onclick = function(){
+    api('/api/v1/mark-read', {method:'POST'}).then(function(){
+      loadStatus(); $('cardFrame').contentWindow.location.reload();
+    });
+  };
+  $('btnStatus').onclick = loadStatus;
+
+  loadStatus();
+  setInterval(loadStatus, 30000);
+})();
+</script>
+</body>
+</html>

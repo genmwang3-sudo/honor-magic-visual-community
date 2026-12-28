@@ -166,6 +166,27 @@ internal static class DesktopGridSettingsTests
             undo.Push(before,before);controller.Commit(state=>state.Boards.Single(b=>b.Id==boardId).Name="newer","Fixture newer");
             Expect(!undo.CanUndo(controller.State.Boards.Single(b=>b.Id==boardId)),"stale undo could overwrite content");
         });
+        Check("overflow-warning-jumps-to-offending-page-without-saving-draft",()=>{
+            controller.Commit(state=>{
+                var b=Fixture();b.Id=boardId;string key=DesktopGridActions.ItemKey(b.RootItems[0]);
+                foreach(var grid in DesktopPages.Grids(b))grid.Placements.Remove(key);
+                b.Pages!.Add(new(){Id="warning-page",Grid=new(){Columns=14,Rows=9,Bounded=true,NativeInitialized=true,Placements=new(StringComparer.Ordinal){{key,new(13,8,1,1)}}}});
+                state.Boards[state.Boards.FindIndex(row=>row.Id==boardId)]=b;
+            },"Fixture warning page");
+            string original=controller.State.Boards.Single(b=>b.Id==boardId).ActivePageId!;var bytes=File.ReadAllBytes(controller.Store.FilePath);long revision=controller.State.Revision;
+            var begin=Send("begin");string token=begin.GetProperty("editId").GetString()!;var failed=Send("update",token,10,6);
+            Expect(!failed.GetProperty("canCommit").GetBoolean()&&failed.GetProperty("warningPageId").GetString()=="warning-page"&&failed.GetProperty("pageIndex").GetInt32()==2,"warning did not identify page 2");
+            var current=controller.State.Boards.Single(b=>b.Id==boardId);var view=editor.View(current);
+            Expect(view.ActivePageId=="warning-page"&&view.Grid!.Placements.Count==1&&current.ActivePageId==original,"preview failed or mutated active page");
+            Expect(failed.GetProperty("placements").GetArrayLength()==1&&revision==controller.State.Revision&&bytes.SequenceEqual(File.ReadAllBytes(controller.Store.FilePath)),"preview saved a failed resize");
+            var repeated=Send("update",token,10,6);Expect(repeated.GetProperty("pageId").GetString()=="warning-page","repeated warning oscillates pages");
+            Send("cancel",token);Expect(editor.View(current).ActivePageId==original&&bytes.SequenceEqual(File.ReadAllBytes(controller.Store.FilePath)),"cancel did not restore original page");
+        });
+        Check("valid-grid-commit-keeps-the-preview-page",()=>{
+            var begin=Send("begin");string token=begin.GetProperty("editId").GetString()!;Send("update",token,10,6);
+            Expect(Send("update",token,14,9).GetProperty("canCommit").GetBoolean(),"restored grid still invalid");
+            Send("commit",token,14,9);Expect(controller.State.Boards.Single(b=>b.Id==boardId).ActivePageId=="warning-page","commit lost chosen warning page");
+        });
         Check("metadata-worker-reads-owned-file-properties-and-exits",()=>{
             var b=Fixture();foreach(var item in b.RootItems)File.WriteAllText(item.Target,item.Name);
             foreach(string mode in new[]{"size","type","modified"}){
@@ -175,6 +196,27 @@ internal static class DesktopGridSettingsTests
             using var cancelled=new CancellationTokenSource();cancelled.Cancel();
             try{DesktopSort.Metadata(controller.Root,b,"size",cancelled.Token).GetAwaiter().GetResult();throw new Exception("cancel ignored");}catch(OperationCanceledException){}
         });
+        DesktopGridSearchTests.Run(root,Check);
+        Check("primary-editor-allows-dense-counts-and-direct-int32-maximum-commit",()=>{
+            var begin=Send("begin");string token=begin.GetProperty("editId").GetString()!;
+            Expect(begin.GetProperty("minColumns").GetInt32()==1&&begin.GetProperty("minRows").GetInt32()==1,"primary product minimum remains");
+            var dense=Send("update",token,500000,700000);
+            Expect(dense.GetProperty("canCommit").GetBoolean()&&dense.GetProperty("cell").GetDouble()<1,"subpixel grid rejected by readability limit");
+            var maximum=Send("update",token,int.MaxValue,int.MaxValue);
+            Expect(maximum.GetProperty("canCommit").GetBoolean()&&double.IsFinite(maximum.GetProperty("nextColumnCell").GetDouble()),"Int32 maximum draft overflow");
+            Send("commit",token,int.MaxValue,int.MaxValue);
+            var loaded=new StateStore(controller.Store.DirectoryPath).Load();var wide=loaded.Boards.Single(b=>b.Id==boardId);
+            Expect(loaded.SchemaVersion==14&&wide.IconGrid is {Columns:int.MaxValue,Rows:int.MaxValue}&&DesktopPages.Grids(wide).All(g=>g.Columns==int.MaxValue&&g.Rows==int.MaxValue),"maximum grid did not survive save and reload");
+        });
+        Check("editor-rejects-zero-negative-and-unrepresentable-counts-without-saving",()=>{
+            var start=Send("begin");string token=start.GetProperty("editId").GetString()!;var original=File.ReadAllBytes(controller.Store.FilePath);
+            foreach(long columns in new[]{0L,-1L,(long)int.MaxValue+1}){
+                bool rejected=false;try{editor.Handle(boardId,display,2,DesktopDockFootprint.None,JsonSerializer.SerializeToElement(new{action="update",editId=token,columns,rows=1}));}catch(LayoutEditException){rejected=true;}
+                Expect(rejected&&File.ReadAllBytes(controller.Store.FilePath).SequenceEqual(original),"invalid count changed layout");
+            }
+            Send("cancel",token);
+        });
+
         return new{allPass=true,checks,scope="Owned fixture files only; no real desktop input or runtime switch",directory=root};
     }
 }

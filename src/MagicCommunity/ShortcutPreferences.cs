@@ -3,9 +3,9 @@ using System.Text.Json;
 
 namespace MagicCommunity;
 
-internal sealed record ShortcutPreferences(bool Win=false,bool WinA=false)
+internal sealed record ShortcutPreferences(bool Win=false,bool WinA=false,bool WinN=false,bool WinShiftS=false,bool WinD=false,Guid ReservedDesktop=default)
 {
-    internal int Modes => (Win?1:0)|(WinA?2:0);
+    internal int Modes => (Win?1:0)|(WinA?2:0)|(WinN?4:0)|(WinShiftS?8:0);
     private static string FilePath(string root)=>Path.Combine(root,"data","keyboard-shortcuts.json");
     internal static bool IsReadOnly(string root)
     {
@@ -20,7 +20,7 @@ internal sealed record ShortcutPreferences(bool Win=false,bool WinA=false)
         using var json=JsonDocument.Parse(file,new JsonDocumentOptions{MaxDepth=4});
         return json.RootElement.Clone();
     }
-    internal void Save(string root)=>StateStore.AtomicWrite(FilePath(root),JsonSerializer.Serialize(new{schema=1,win=Win,winA=WinA}),null);
+    internal void Save(string root)=>StateStore.AtomicWrite(FilePath(root),JsonSerializer.Serialize(new{schema=1,win=Win,winA=WinA,winN=WinN,winShiftS=WinShiftS,winD=WinD,reservedDesktop=ReservedDesktop}),null);
     internal static ShortcutPreferences Initialize(string root,bool readOnly)
     {
         if(readOnly || IsReadOnly(root))return new();
@@ -43,7 +43,11 @@ internal sealed record ShortcutPreferences(bool Win=false,bool WinA=false)
                 return initial;
             }
             if(config.ValueKind!=JsonValueKind.Object||config.GetProperty("schema").GetInt32()!=1)return new();
-            return new(config.GetProperty("win").GetBoolean(),config.GetProperty("winA").GetBoolean());
+            Guid desktop=config.TryGetProperty("reservedDesktop",out var id)&&id.ValueKind==JsonValueKind.String&&id.TryGetGuid(out var parsed)?parsed:Guid.Empty;
+            return new(config.GetProperty("win").GetBoolean(),config.GetProperty("winA").GetBoolean(),
+                config.TryGetProperty("winN",out var winN)&&winN.GetBoolean(),
+                config.TryGetProperty("winShiftS",out var winShiftS)&&winShiftS.GetBoolean(),
+                desktop!=Guid.Empty&&config.TryGetProperty("winD",out var winD)&&winD.ValueKind==JsonValueKind.True,desktop);
         } catch(Exception error) when(IsConfigError(error)) {return new();}
     }
     private static bool IsConfigError(Exception error)=>error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException or System.Security.SecurityException;

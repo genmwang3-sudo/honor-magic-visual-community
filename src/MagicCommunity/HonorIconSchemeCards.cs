@@ -1,35 +1,110 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+
 namespace MagicCommunity;
-// Two real asset families are visible together; no additional icon backplates.
+
 internal static class HonorIconSchemeCards
 {
- internal static Grid Create(bool dark,string selected,bool enabled,Action<string> choose)
- {
-  var palette=new NativeWpfTheme(dark);var grid=new Grid{Margin=new(16,4,16,16)};grid.ColumnDefinitions.Add(new());grid.ColumnDefinitions.Add(new());
-  string group="honor-"+Guid.NewGuid().ToString("N");
-  foreach(var (id,label,column,directory) in new[]{("honor-white","荣耀 · 白底",0,"DockIcon-白底"),("honor-translucent","荣耀 · 通透",1,"DockIcon-通透")}){
-   bool active=selected==id;var content=new StackPanel();
-   var images=new UniformGrid{Columns=4,Margin=new(0,8,0,10)};
-   foreach(string name in new[]{"msedge","QQ","Steam","Weixin"}){
-    string file=Path.Combine(AppContext.BaseDirectory,"honor-icons","library",directory,name+".png");var cell=new Grid{Height=48,Margin=new(2)};
-    if(File.Exists(file)){var image=new BitmapImage();image.BeginInit();image.CacheOption=BitmapCacheOption.OnLoad;image.DecodePixelWidth=64;image.UriSource=new Uri(file);image.EndInit();image.Freeze();cell.Children.Add(new Image{Source=image,MaxWidth=44,MaxHeight=44,Stretch=Stretch.Uniform,ToolTip=name});}
-    else cell.Children.Add(new TextBlock{Text="素材暂缺",FontSize=9,Foreground=palette.Muted,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center});
-    images.Children.Add(cell);
-   }
-   content.Children.Add(images);content.Children.Add(new TextBlock{Text=label,FontSize=12,Foreground=palette.Ink,HorizontalAlignment=HorizontalAlignment.Center,Margin=new(0,0,0,6)});
-   content.Children.Add(new TextBlock{Text=active?"✓ 当前使用":"选择此套图标",Foreground=active?SystemColors.HighlightBrush:palette.Muted,FontSize=10,HorizontalAlignment=HorizontalAlignment.Center});
-   var radio=new RadioButton{Tag=id,GroupName=group,IsChecked=active,IsEnabled=enabled,Content=content,Margin=new(column==0?0:7,0,column==0?7:0,0),Padding=new(8,10,8,10),HorizontalContentAlignment=HorizontalAlignment.Stretch,BorderBrush=active?SystemColors.HighlightBrush:palette.Divider,BorderThickness=new(active?2:1),Background=palette.WindowCard};
-   var template=new ControlTemplate(typeof(RadioButton));var border=new FrameworkElementFactory(typeof(Border));border.SetValue(Border.CornerRadiusProperty,new CornerRadius(12));
-   foreach(var property in new[]{Border.BackgroundProperty,Border.BorderBrushProperty,Border.BorderThicknessProperty,Border.PaddingProperty})border.SetBinding(property,new System.Windows.Data.Binding(property.Name){RelativeSource=new(System.Windows.Data.RelativeSourceMode.TemplatedParent)});
-   var presenter=new FrameworkElementFactory(typeof(ContentPresenter));presenter.SetBinding(ContentPresenter.ContentProperty,new System.Windows.Data.Binding("Content"){RelativeSource=new(System.Windows.Data.RelativeSourceMode.TemplatedParent)});border.AppendChild(presenter);template.VisualTree=border;
-   var focus=new Trigger{Property=UIElement.IsKeyboardFocusedProperty,Value=true};focus.Setters.Add(new Setter(Border.BorderBrushProperty,SystemColors.HighlightBrush));template.Triggers.Add(focus);radio.Template=template;
-   System.Windows.Automation.AutomationProperties.SetName(radio,label);radio.Checked+=(_,_)=>choose(id);Grid.SetColumn(radio,column);grid.Children.Add(radio);
-  }
-  return grid;
- }
+    internal static BitmapImage? ReadPreview(string file)
+    {
+        try
+        {
+            using var input=File.OpenRead(file);
+            // Match the renderer's per-asset budget before WPF allocates pixels.
+            if(input.Length is 0 or > 2*1024*1024)return null;
+            var frame=new PngBitmapDecoder(input,BitmapCreateOptions.DelayCreation,BitmapCacheOption.OnDemand).Frames[0];
+            if(frame.PixelWidth is <1 or >2048||frame.PixelHeight is <1 or >2048)return null;
+            input.Position=0;
+            var image=new BitmapImage();
+            image.BeginInit();
+            image.CacheOption=BitmapCacheOption.OnLoad;
+            if(frame.PixelWidth>=frame.PixelHeight)image.DecodePixelWidth=96;
+            else image.DecodePixelHeight=96;
+            image.StreamSource=input;
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch(Exception error) when(error is IOException or UnauthorizedAccessException or FormatException
+            or NotSupportedException or ArgumentException or InvalidOperationException or OverflowException
+            or System.Runtime.InteropServices.COMException)
+        {
+            return null;
+        }
+    }
+
+    internal static StackPanel Create(bool dark, string selected, bool enabled, Action<string> choose)
+    {
+        var palette = new NativeWpfTheme(dark);
+        var rows = new StackPanel();
+        var template = CommunitySettingsPresentation.FlatActionTemplate(typeof(RadioButton));
+        string group = "honor-" + Guid.NewGuid().ToString("N");
+        foreach (var (id, label, directory) in new[]
+        {
+            ("honor-white", "荣耀 · 白底", "DockIcon-白底"),
+            ("honor-translucent", "荣耀 · 通透", "DockIcon-通透")
+        })
+        {
+            if (rows.Children.Count > 0) rows.Children.Add(CommunitySettingsPresentation.Divider(palette.Divider));
+            bool active = selected == id;
+            var content = new Grid { VerticalAlignment = VerticalAlignment.Center };
+            content.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+            content.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            content.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            var title = new TextBlock
+            {
+                Text = label, FontSize = SettingsType.Body, VerticalAlignment = VerticalAlignment.Center,
+                TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 10, 0), Foreground = palette.Ink
+            };
+            content.Children.Add(title);
+
+            var images = new UniformGrid { Columns = 4, VerticalAlignment = VerticalAlignment.Center };
+            foreach (string name in new[] { "msedge", "QQ", "Steam", "Weixin" })
+            {
+                string file = Path.Combine(AppContext.BaseDirectory, "honor-icons", "library", directory, name + ".png");
+                var cell = new Grid { Width = 36, MinHeight = 32, Margin = new(1, 0, 1, 0) };
+                if (ReadPreview(file) is { } image)
+                {
+                    cell.Children.Add(new Image { Source = image, MaxWidth = 32, MaxHeight = 32, ToolTip = name });
+                }
+                else
+                {
+                    cell.Children.Add(new TextBlock
+                    {
+                        Text = "素材暂缺", FontSize = SettingsType.Caption, Foreground = palette.Muted,
+                        TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                }
+                images.Children.Add(cell);
+            }
+            Grid.SetColumn(images, 1);
+            content.Children.Add(images);
+
+            var mark = CommunityLucideIcon.Create("check", SystemColors.HighlightBrush);
+            mark.Margin = new(14, 0, 0, 0);
+            mark.Visibility = active ? Visibility.Visible : Visibility.Hidden;
+            Grid.SetColumn(mark, 2);
+            content.Children.Add(mark);
+
+            var radio = new RadioButton
+            {
+                Tag = id, GroupName = group, IsChecked = active, IsEnabled = enabled,
+                Content = content, Template = template, MinHeight = 52,
+                Padding = new(0, 8, 0, 8),
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Background = Brushes.Transparent
+            };
+            AutomationProperties.SetName(radio, label);
+            radio.Checked += (_, _) => choose(id);
+            rows.Children.Add(radio);
+        }
+        return rows;
+    }
 }

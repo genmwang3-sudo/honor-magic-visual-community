@@ -28,6 +28,12 @@ inline bool NativeTransitionOwned(HWND window){
     return cached.matches;
 }
 // One event-driven z-order transaction for bars and transient native surfaces.
+// A tray gesture can temporarily yield one owned host to an application's
+// menu. Every geometry transaction must honor that lease until it ends.
+inline HWND &NativeLayerYieldHost(){static HWND host=nullptr;return host;}
+inline std::set<HWND> &NativeLayerYieldWindows(){static std::set<HWND> windows;return windows;}
+inline bool NativeLayerYielded(HWND window){return window&&(window==NativeLayerYieldHost()||NativeLayerYieldWindows().contains(window));}
+inline bool NativeLayerChrome(wchar_t const *name){return wcscmp(name,L"MagicCompositionNativeBar")==0||wcscmp(name,L"MagicCompositionPopupWindow")==0||wcscmp(name,L"MagicNativeDwmPreview")==0||wcscmp(name,L"MagicCompositionInputHost")==0;}
 inline void NativeLayerPosition(HWND positioned,int x,int y,int w,int h,UINT flags){
     struct Windows {std::vector<HWND> overlays,transitions;} windows;
     // GetWindow(GW_HWNDNEXT) can revisit a window while another thread changes
@@ -36,7 +42,7 @@ inline void NativeLayerPosition(HWND positioned,int x,int y,int w,int h,UINT fla
         if(!IsWindowVisible(window))return TRUE;
         auto &found=*reinterpret_cast<Windows*>(context);DWORD pid=0;GetWindowThreadProcessId(window,&pid);
         wchar_t name[80]{};GetClassNameW(window,name,80);
-        if(pid==GetCurrentProcessId()&&(wcscmp(name,L"MagicCompositionPopupWindow")==0||wcscmp(name,L"MagicNativeDwmPreview")==0||wcscmp(name,L"MagicCompositionInputHost")==0))found.overlays.push_back(window);
+        if(!NativeLayerYielded(window)&&pid==GetCurrentProcessId()&&(wcscmp(name,L"MagicCompositionPopupWindow")==0||wcscmp(name,L"MagicNativeDwmPreview")==0||wcscmp(name,L"MagicCompositionInputHost")==0))found.overlays.push_back(window);
         else if(wcscmp(name,L"MagicNativeTransition")==0)found.transitions.push_back(window);
         return TRUE;
     },reinterpret_cast<LPARAM>(&windows));
@@ -53,12 +59,13 @@ inline void NativeLayerPosition(HWND positioned,int x,int y,int w,int h,UINT fla
     auto batch=BeginDeferWindowPos(static_cast<int>(overlays.size()));
     if(batch){
         for(HWND window:overlays){if(!batch)break;
-            batch=window==positioned?DeferWindowPos(batch,window,HWND_TOPMOST,x,y,w,h,flags):DeferWindowPos(batch,window,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+            auto ownFlags=flags|(NativeLayerYielded(window)?SWP_NOZORDER:0);
+            batch=window==positioned?DeferWindowPos(batch,window,HWND_TOPMOST,x,y,w,h,ownFlags):DeferWindowPos(batch,window,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
         }
         if(batch&&EndDeferWindowPos(batch))return;
     }
     for(HWND window:overlays){
-        if(window==positioned)SetWindowPos(window,HWND_TOPMOST,x,y,w,h,flags);
+        if(window==positioned)SetWindowPos(window,HWND_TOPMOST,x,y,w,h,flags|(NativeLayerYielded(window)?SWP_NOZORDER:0));
         else SetWindowPos(window,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
     }
 }

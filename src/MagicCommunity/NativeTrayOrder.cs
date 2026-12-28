@@ -1,6 +1,18 @@
 using System.IO;
+using System.Text.Json;
 
 namespace MagicCommunity;
+
+internal static class NativeTrayView
+{
+    internal static bool Read(JsonElement preferences) =>
+        preferences.ValueKind == JsonValueKind.Object && preferences.TryGetProperty("listView", out var mode) &&
+        mode.ValueKind == JsonValueKind.True;
+
+    internal static string Serialize(Dictionary<string, bool> promoted, List<string> order,
+        Dictionary<string, bool> lowerMenu, bool listView) =>
+        JsonSerializer.Serialize(new { promoted, order, lowerMenu, listView });
+}
 
 internal static class NativeTrayOrder
 {

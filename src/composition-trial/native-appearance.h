@@ -1,9 +1,15 @@
 #pragma once
 #include "trial.h"
 #include "native-material.h"
+#include "native-panel-type.h"
+#include "native-card-type.h"
+#include "native-card-layout.h"
 #include "native-window-layers.h"
 #include "native-motion.h"
 #include "native-interaction.h"
+#include "native-lucide.h"
+#include "native-contour.h"
+#include "native-panel-shadow.h"
 #pragma comment(lib,"advapi32.lib")
 #include <winrt/Windows.UI.ViewManagement.h>
 // Native equivalents of preview70's colors.css, shared/index.scss, radius.css
@@ -14,7 +20,11 @@ struct Preview70Theme
     static inline bool systemDark = false;
     static inline D2D1_COLOR_F accentLight = D2D1::ColorF(0x0067c0), accentDark = D2D1::ColorF(0x60cdff);
     static inline D2D1_COLOR_F systemAccent=D2D1::ColorF(0x0078d4);
-    bool dark = false;
+    bool dark = false,card=false;
+    unsigned cardInk=0;
+    bool whiteInk=false;
+    NativeTranslucency translucency=NativeTranslucency::Medium;
+    bool liquid=false,liquidCard=false;
     static void Refresh()
     {
         ++revision;
@@ -43,25 +53,33 @@ struct Preview70Theme
         return D2D1::ColorF(v,v,v,alpha);
     }
     D2D1_COLOR_F Surface()const{return Gray(50);}
-    D2D1_COLOR_F Raised()const{return Gray(dark?75:25);}
+    D2D1_COLOR_F Raised()const{return Gray(dark?75:25,liquidCard?(dark?.44f:.48f):1.f);}
     D2D1_COLOR_F Sunken()const{return Gray(dark?25:75);}
-    D2D1_COLOR_F Ink()const{return Gray(900);}
+    D2D1_COLOR_F Ink()const{
+        if(whiteInk)return D2D1::ColorF(0xffffff);
+        return card?D2D1::ColorF(cardInk?cardInk:dark?0xffffff:0x1c1d21):Gray(900);
+    }
     D2D1_COLOR_F Muted()const{return Gray(500);}
     D2D1_COLOR_F Accent(float alpha=1)const{auto c=dark?accentDark:accentLight;c.a=alpha;return c;}
     D2D1_COLOR_F OnAccent()const{return Gray(100);}
-    D2D1_COLOR_F Material(NativeMaterial tier,bool glass,bool icons=false)const
+    D2D1_COLOR_F Material(NativeMaterial tier,bool glass)const
     {
-        // Opaque Dock uses the same light/dark surface as cards and panels.
-        unsigned rgb=tier==NativeMaterial::Dock&&glass?(dark?0x808080:0xffffff):dark?0x202020:0xffffff;
-        float alpha=tier==NativeMaterial::Card?(dark?.50f:.60f):tier==NativeMaterial::Menu?(dark?.70f:.76f):tier==NativeMaterial::Dock?.18f:icons?(dark?.64f:.72f):dark?.62f:.68f;
-        return D2D1::ColorF(rgb,glass?alpha:1.f);
+        auto recipe=NativeGlassMaterial::For(tier,dark,glass?translucency:NativeTranslucency::Low);
+        if(glass&&liquid&&translucency!=NativeTranslucency::Low){
+            const bool medium=translucency==NativeTranslucency::Medium;
+            // Separate the foreground plate from the lens. Keep a stronger
+            // veil under text than under Dock glyphs even at zero blur.
+            if(tier==NativeMaterial::Dock)recipe.opacity=medium?(dark?.32f:.10f):(dark?.20f:.055f);
+            else recipe.opacity=medium?(dark?.47f:.50f):(dark?.28f:.30f);
+        }
+        return D2D1::ColorF(recipe.tint,recipe.opacity);
     }
-    D2D1_COLOR_F MaterialMuted()const{return Gray(dark?600:700);}
+    D2D1_COLOR_F MaterialMuted()const{if(card){auto value=Ink();value.a=.66f;return value;}return Gray(dark?600:700);}
     D2D1_COLOR_F Film(bool window=false)const{return D2D1::ColorF(0xffffff,window?(dark?.08f:.70f):(dark?.07f:.26f));}
     D2D1_COLOR_F SectionFilm()const{return D2D1::ColorF(dark?0xffffff:0x111118,dark?.065f:.035f);}
     D2D1_COLOR_F Edge()const{return D2D1::ColorF(dark?0xffffff:0x111118,dark?.20f:.085f);}
     D2D1_COLOR_F Highlight()const{return D2D1::ColorF(0xffffff,dark?.13f:.44f);}
-    std::array<D2D1_GRADIENT_STOP,5> Contour()const{return {{{0,D2D1::ColorF(0xffffff,dark?.30f:.28f)},{.24f,D2D1::ColorF(0xffffff,dark?.18f:.12f)},{.52f,Edge()},{.78f,D2D1::ColorF(0xffffff,dark?.06f:.08f)},{1,D2D1::ColorF(0x101018,dark?.40f:.20f)}}};}
+    std::array<D2D1_GRADIENT_STOP,5> Contour()const{auto edge=NativeContour::Colors(NativeContour::Kind::Surface,dark).edge;return {{{0,edge},{.24f,edge},{.52f,edge},{.78f,edge},{1,edge}}};}
     D2D1_COLOR_F Danger()const{return D2D1::ColorF(dark?0xff8a90:0xc52a35);}
     D2D1_COLOR_F Folder()const{return D2D1::ColorF(dark?0x141414:0xffffff,dark?.78f:.84f);}
 };
@@ -70,31 +88,118 @@ struct Preview70Theme
 // Host backdrop transparency is controlled by Windows power policy. A legacy
 // preference cannot keep it translucent after Windows has disabled sampling.
 inline bool NativeLowPower(Model const &model){SYSTEM_POWER_STATUS power{};return model.saverKnown?model.saverActive:GetSystemPowerStatus(&power)&&power.SystemStatusFlag==1;}
+inline NativeTranslucency NativeTranslucencyFor(Model const &model)
+{
+    if(NativeLowPower(model))return NativeTranslucency::Low;
+    auto selected=Num(model.preferences,L"translucency",static_cast<int>(NativeTranslucency::Medium));
+    if(selected==static_cast<int>(NativeTranslucency::Low))return NativeTranslucency::Low;
+    if(selected==static_cast<int>(NativeTranslucency::High))return NativeTranslucency::High;
+    return NativeTranslucency::Medium;
+}
 // Explicit user-requested feedback may retain a light compositor-only transition
 // under Energy Saver. The system and application animation switches still win.
 inline bool NativeFeedbackMotion(Model const &model){BOOL enabled=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&enabled,0);return enabled&&Bool(model.preferences,L"windowAnimations",true);}
 inline bool NativeMotion(Model const &model,bool folder=false){BOOL enabled=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&enabled,0);return enabled&&!NativeLowPower(model)&&Bool(model.preferences,folder?L"folderAnimations":L"windowAnimations",true);}
-inline Windows::UI::Color NativeDropColor(Model const &model,bool dark){BYTE value=dark?0:255;return {static_cast<BYTE>(NativeLowPower(model)?255:184),value,value,value};}
 struct NativePaint
 {
     ID2D1DeviceContext *c;
     Graphics &graphics;
     Preview70Theme theme;
     com_ptr<ID2D1SolidColorBrush> brush;
+    // Optional minimum in desktop DIPs, after every card-local transform. The
+    // device context still rasterizes at its actual monitor DPI without a PNG
+    // upscaling pass. Panels and menus leave this zero and use semantic sizes.
+    float textFloor=0,cardRadius=-1;bool cardTypography=true,resourceText=false;
+    float FontSize(float size,bool numeric=false)const{
+        bool prose=theme.card&&cardTypography&&!numeric;
+        if(textFloor<=0)return prose?NativeCardType::Prose(size):size;
+        D2D1_MATRIX_3X2_F m;c->GetTransform(&m);
+        float scale=std::min(std::hypot(m._11,m._12),std::hypot(m._21,m._22));
+        return NativeCardType::Font(size,textFloor,scale,prose);
+    }
     NativePaint(ID2D1DeviceContext *context,Graphics &g,bool dark):c(context),graphics(g),theme{dark}
-    {check_hresult(c->CreateSolidColorBrush(theme.Ink(),brush.put()));}
+    {theme.translucency=g.translucency;theme.liquid=NativeLiquidGlass::Active(g);check_hresult(c->CreateSolidColorBrush(theme.Ink(),brush.put()));}
     ID2D1SolidColorBrush *Color(D2D1_COLOR_F v){brush->SetColor(v);return brush.get();}
     void Fill(D2D1_RECT_F r,D2D1_COLOR_F color,float radius=NativeMetrics::ControlRadius)
-    {c->FillRoundedRectangle(D2D1::RoundedRect(r,radius,radius),Color(color));}
+    {if(NativeCornerPolicy::Asset())c->FillRoundedRectangle(D2D1::RoundedRect(r,radius,radius),Color(color));else NativeContour::Fill(c,r,radius,Color(color));}
     void EmptyFrame(D2D1_RECT_F r,D2D1_COLOR_F edge){
         com_ptr<ID2D1Factory> factory;c->GetFactory(factory.put());com_ptr<ID2D1StrokeStyle> stroke;auto props=D2D1::StrokeStyleProperties();props.dashStyle=D2D1_DASH_STYLE_DASH;check_hresult(factory->CreateStrokeStyle(props,nullptr,0,stroke.put()));
-        edge.a=.4f;c->DrawRoundedRectangle(D2D1::RoundedRect(r,10,10),Color(edge),1.5f,stroke.get());
+        edge.a=.4f;NativeCornerGeometry::StrokeRounded(c,D2D1::RoundedRect(r,10,10),Color(edge),1.5f,stroke.get());
     }
     void Line(float x1,float y1,float x2,float y2,D2D1_COLOR_F color,float width=1)
     {c->DrawLine({x1,y1},{x2,y2},Color(color),width);}
+    com_ptr<IDWriteTextLayout> CardTextLayout(std::wstring const &s,D2D1_RECT_F r,float size,int weight=400,
+              DWRITE_TEXT_ALIGNMENT align=DWRITE_TEXT_ALIGNMENT_LEADING,int face=0,bool wrap=false,int maxLines=0,bool alignTop=false,bool fitWidth=false)
+    {
+        com_ptr<IDWriteTextLayout> layout;float width=r.right-r.left,height=r.bottom-r.top;
+        if(s.empty()||width<=0||height<=0)return layout;size=FontSize(size,fitWidth);
+        auto format=graphics.Format(size,false,weight,face);
+        check_hresult(graphics.text->CreateTextLayout(s.c_str(),static_cast<UINT32>(s.size()),format,width,height,layout.put()));
+        layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        UINT32 count=0;layout->GetLineMetrics(nullptr,0,&count);std::vector<DWRITE_LINE_METRICS> metrics(count);
+        check_hresult(layout->GetLineMetrics(metrics.data(),count,&count));float baseline=0,descent=0;
+        for(auto const &line:metrics){baseline=std::max(baseline,line.baseline);descent=std::max(descent,line.height-line.baseline);}
+        float lineHeight=std::max(1.f,baseline+descent),fit=std::min(1.f,height/lineHeight);
+        if(fitWidth){DWRITE_TEXT_METRICS measured{};check_hresult(layout->GetMetrics(&measured));if(measured.widthIncludingTrailingWhitespace>0)fit=std::min(fit,std::max(.01f,width-.25f)/measured.widthIncludingTrailingWhitespace);}
+        // The readability floor must never enlarge a label's allocated box:
+        // that painted over neighbours and clipped wrapped placeholder text.
+        // Fit one complete measured line first, then admit only whole lines.
+        if(fit<1){size*=fit;baseline*=fit;lineHeight*=fit;check_hresult(layout->SetFontSize(size,{0,static_cast<UINT32>(s.size())}));format=graphics.Format(size,false,weight,face);}
+        int lines=wrap?std::max(1,static_cast<int>(std::floor((height+.001f)/lineHeight))):1;
+        if(maxLines>0)lines=std::min(lines,maxLines);
+        check_hresult(layout->SetMaxHeight(std::min(height,lines*lineHeight)));
+        layout->SetTextAlignment(align);layout->SetParagraphAlignment(alignTop?DWRITE_PARAGRAPH_ALIGNMENT_NEAR:DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        layout->SetWordWrapping(wrap?DWRITE_WORD_WRAPPING_WRAP:DWRITE_WORD_WRAPPING_NO_WRAP);
+        check_hresult(layout->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM,lineHeight,baseline));
+        DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};com_ptr<IDWriteInlineObject> dots;
+        check_hresult(graphics.text->CreateEllipsisTrimmingSign(format,dots.put()));check_hresult(layout->SetTrimming(&trim,dots.get()));return layout;
+    }
+    static D2D1_POINT_2F CardTextOrigin(IDWriteTextLayout *layout,D2D1_RECT_F bounds,bool alignTop=false){return {bounds.left,bounds.top+(alignTop?0.f:std::max(0.f,(bounds.bottom-bounds.top-layout->GetMaxHeight())/2))};}
+    // Only draw calls with immutable one-line layouts share this tiny LRU.
+    // The public layout builder remains uncached because callers may change it.
+    com_ptr<IDWriteTextLayout> PaintedLine(std::wstring const &s,D2D1_RECT_F r,float size,int weight,
+        DWRITE_TEXT_ALIGNMENT align,int face,bool numeric)
+    {
+        auto make=[&]{return CardTextLayout(s,r,size,weight,align,face,false,0,false,numeric);};
+        if(!resourceText||s.empty()||s.size()>32)return make();
+        float width=r.right-r.left,height=r.bottom-r.top,font=FontSize(size,numeric);
+        if(graphics.resourceLabels){
+            for(auto &entry:*graphics.resourceLabels)
+                if(entry.layout&&entry.width==width&&entry.height==height&&entry.size==font&&
+                    entry.weight==weight&&entry.align==align&&entry.face==face&&
+                    entry.numeric==numeric&&entry.value==s){
+                    entry.age=++graphics.labelAge;
+                    return entry.layout;
+                }
+        }
+        // Format() can invalidate the cache while measuring a new font.
+        auto layout=make();
+        if(!layout)return layout;
+        if(!graphics.resourceLabels)
+            graphics.resourceLabels=std::make_unique<std::array<Graphics::ResourceLabel,16>>();
+        auto &slots=*graphics.resourceLabels;
+        auto oldest=std::min_element(slots.begin(),slots.end(),[](auto const &a,auto const &b){return a.age<b.age;});
+        *oldest={s,width,height,font,weight,face,align,numeric,++graphics.labelAge,layout};
+        return layout;
+    }
+    // Numeric values retain every digit; prose uses the shared ellipsis path.
+    void CardValue(std::wstring const &s,D2D1_RECT_F r,float size,D2D1_COLOR_F color,int weight=400,DWRITE_TEXT_ALIGNMENT align=DWRITE_TEXT_ALIGNMENT_CENTER,int face=1){
+        auto layout=PaintedLine(s,r,size,weight,align,face,true);if(layout)c->DrawTextLayout(CardTextOrigin(layout.get(),r),layout.get(),Color(color),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    }
+    // Same semantic font, baseline, one-line ellipsis and clipped bounds for
+    // peer panel headings. Content/card titles deliberately keep their roles.
+    com_ptr<IDWriteTextLayout> PanelHeadingLayout(std::wstring const &text,D2D1_RECT_F bounds){
+        return CardTextLayout(text,bounds,NativePanelType::Title,NativePanelType::TitleWeight,DWRITE_TEXT_ALIGNMENT_LEADING,0,false,1);
+    }
+    void PanelHeading(std::wstring const &text,D2D1_RECT_F bounds){
+        auto layout=PanelHeadingLayout(text,bounds);
+        if(layout)c->DrawTextLayout(CardTextOrigin(layout.get(),bounds),layout.get(),Color(theme.Ink()),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    }
     void Text(std::wstring const &s,D2D1_RECT_F r,float size,D2D1_COLOR_F color,int weight=400,
               DWRITE_TEXT_ALIGNMENT align=DWRITE_TEXT_ALIGNMENT_LEADING,int face=0,bool wrap=false)
     {
+        if(theme.card){auto layout=wrap?CardTextLayout(s,r,size,weight,align,face,true):PaintedLine(s,r,size,weight,align,face,false);if(layout)c->DrawTextLayout(CardTextOrigin(layout.get(),r),layout.get(),Color(color),D2D1_DRAW_TEXT_OPTIONS_CLIP);return;}
+        size=FontSize(size);
         auto f=graphics.Format(size,align==DWRITE_TEXT_ALIGNMENT_CENTER,weight,face);
         auto old=f->GetTextAlignment();auto oldWrap=f->GetWordWrapping();auto oldVertical=f->GetParagraphAlignment();
         f->SetTextAlignment(align);f->SetWordWrapping(wrap?DWRITE_WORD_WRAPPING_WRAP:DWRITE_WORD_WRAPPING_NO_WRAP);
@@ -102,56 +207,84 @@ struct NativePaint
         c->DrawTextW(s.c_str(),static_cast<UINT32>(s.size()),f,r,Color(color),D2D1_DRAW_TEXT_OPTIONS_CLIP);
         f->SetTextAlignment(old);f->SetWordWrapping(oldWrap);f->SetParagraphAlignment(oldVertical);
     }
-    void FileLabel(std::wstring const &text,D2D1_RECT_F bounds,float font=12){
-        float line=font*1.4f,available=bounds.bottom-bounds.top;if(available<line)return;float h=std::min(2.f,std::floor(available/line))*line;
-        auto format=graphics.Format(font,true);com_ptr<IDWriteTextLayout> layout;check_hresult(graphics.text->CreateTextLayout(text.c_str(),static_cast<UINT32>(text.size()),format,bounds.right-bounds.left,h,layout.put()));
-        layout->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);layout->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM,line,font*1.08f);
-        DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};com_ptr<IDWriteInlineObject> ellipsis;check_hresult(graphics.text->CreateEllipsisTrimmingSign(format,ellipsis.put()));layout->SetTrimming(&trim,ellipsis.get());c->DrawTextLayout({bounds.left,bounds.top},layout.get(),Color(theme.Ink()),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    // Ordinary panel labels share whole-line metrics, real ellipsis and bounds.
+    void Label(std::wstring const &text,D2D1_RECT_F bounds,float size,D2D1_COLOR_F ink,int weight=400,bool wrap=false){
+        auto layout=CardTextLayout(text,bounds,size,weight,DWRITE_TEXT_ALIGNMENT_LEADING,0,wrap,0,wrap);
+        if(layout)c->DrawTextLayout(CardTextOrigin(layout.get(),bounds,wrap),layout.get(),Color(ink),D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
-    void Material(D2D1_RECT_F r,NativeMaterial tier,bool glass,float radius=NativeMetrics::FloatingRadius,bool icons=false,bool outline=true)
+    void FileLabel(std::wstring const &text,D2D1_RECT_F bounds,float font=12){
+        float line=font*1.4f;
+        int rows=static_cast<int>(std::floor((bounds.bottom-bounds.top+.001f)/line));
+        auto layout=NativeFileLabel::Layout(graphics.fileLabels,graphics.text.get(),graphics.Format(font,true),text,
+                                            bounds.right-bounds.left,line,font*1.08f,rows);
+        if(layout)c->DrawTextLayout({bounds.left,bounds.top},layout.get(),Color(theme.Ink()),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    }
+    void Material(D2D1_RECT_F r,NativeMaterial tier,bool glass,float radius=NativeMetrics::FloatingRadius,bool outline=true)
     {
-        Fill(r,theme.Material(tier,glass,icons),radius);
+        NativeContour::RoundedLayer material(graphics,c,r,radius);
+        Fill(r,theme.Material(tier,glass),radius);
+        if(glass){
+            auto rounded=D2D1::RoundedRect(r,radius,radius);
+            if(!theme.liquid&&theme.translucency==NativeTranslucency::High){
+                float sheenStrength=tier==NativeMaterial::Dock?.12f:1.f;
+                const D2D1_GRADIENT_STOP stops[]{
+                    {0,D2D1::ColorF(0xffffff,(theme.dark?.08f:.34f)*sheenStrength)},
+                    {.44f,D2D1::ColorF(0xffffff,(theme.dark?.01f:.06f)*sheenStrength)},
+                    {1,D2D1::ColorF(0xffffff,0)}
+                };
+                com_ptr<ID2D1GradientStopCollection> colors;
+                com_ptr<ID2D1LinearGradientBrush> sheen;
+                if(SUCCEEDED(c->CreateGradientStopCollection(stops,3,colors.put()))&&
+                   SUCCEEDED(c->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(
+                       {r.left,r.top},{r.left,r.bottom}),colors.get(),sheen.put())))
+                    c->FillRectangle(NativeContour::Padded(r),sheen.get());
+            }
+            NativeGlassMaterial::PaintGrain(graphics,c,rounded,NativeGlassMaterial::For(tier,theme.dark,theme.translucency).grain,true);
+        }
         if(!outline)return;
-        if(!glass){c->DrawRoundedRectangle(D2D1::RoundedRect({r.left+.5f,r.top+.5f,r.right-.5f,r.bottom-.5f},radius,radius),Color(theme.Edge()),1);return;}
-        // Full curved perimeter, not a detached top line or an exterior band.
-        auto stops=theme.Contour();
-        com_ptr<ID2D1GradientStopCollection> colors;check_hresult(c->CreateGradientStopCollection(stops.data(),static_cast<UINT32>(stops.size()),colors.put()));com_ptr<ID2D1LinearGradientBrush> edge;
-        check_hresult(c->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({r.left,r.top},{r.right,r.bottom}),colors.get(),edge.put()));
-        c->DrawRoundedRectangle(D2D1::RoundedRect({r.left+.5f,r.top+.5f,r.right-.5f,r.bottom-.5f},radius,radius),edge.get(),1);
-        edge->SetOpacity(.38f);edge->SetStartPoint({r.right,r.top});edge->SetEndPoint({r.left,r.bottom});
-        float inner=std::max(0.f,radius-1);c->DrawRoundedRectangle(D2D1::RoundedRect({r.left+1.4f,r.top+1.4f,r.right-1.4f,r.bottom-1.4f},inner,inner),edge.get(),.65f);
+        NativeContour::Draw(c,r,radius,NativeContour::Kind::Surface,.5f,theme.dark);
     }
     void Shadow(D2D1_RECT_F r,float radius=NativeMetrics::FloatingRadius)
     {
-        // Surface separation is painted at the material boundary. No exterior
-        // contour bands: they read as a second panel during composited motion.
+        // Existing icon-plate/thumbnail callers keep their current appearance.
         (void)r;(void)radius;
+    }
+    void PanelShadow(D2D1_RECT_F r,float radius=NativeMetrics::FloatingRadius)
+    {
+        NativePanelShadow::Paint(graphics,c,r,radius,theme.dark);
+    }
+    void RegionFill(NativeInteractionRegion const &region,D2D1_COLOR_F color){
+        if(!region.Valid())return;
+        NativeInteractionClip clip(graphics,c,region);Fill(region.bounds,color,region.radius);
     }
     void Interaction(NativeInteractionRegion const &region,bool selected,bool hovered=false,bool focused=false)
     {
-        if(!region.Valid()||(!selected&&!hovered&&!focused))return;auto r=region.bounds;auto clip=region.Visible();
-        c->PushAxisAlignedClip(clip,D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        if(!region.Valid()||(!selected&&!hovered&&!focused))return;auto r=region.bounds;
+        NativeInteractionClip clip(graphics,c,region);
         D2D1_GRADIENT_STOP stops[]={{0,D2D1::ColorF(0xffffff,selected?(theme.dark?.20f:.18f):.12f)},{.45f,D2D1::ColorF(0xffffff,selected?.065f:.045f)},{1,D2D1::ColorF(0xffeedc,selected?.10f:.08f)}};
         com_ptr<ID2D1GradientStopCollection> colors;check_hresult(c->CreateGradientStopCollection(stops,3,colors.put()));com_ptr<ID2D1LinearGradientBrush> gradient;
         check_hresult(c->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({r.left,r.top},{r.left,r.bottom}),colors.get(),gradient.put()));
-        c->FillRoundedRectangle(D2D1::RoundedRect(r,region.radius,region.radius),gradient.get());
-        auto edge=D2D1::ColorF(theme.dark?0xffffff:0x2b2928,selected?(theme.dark?.62f:.34f):focused?.28f:.15f);
-        c->DrawRoundedRectangle(D2D1::RoundedRect({r.left+.5f,r.top+.5f,r.right-.5f,r.bottom-.5f},region.radius,region.radius),Color(edge),selected?1.2f:1.f);
-        // Selection shares one rounded perimeter; never add a white top stripe.
-        c->PopAxisAlignedClip();
+        NativeContour::Fill(c,r,region.radius,gradient.get());
+        NativeContour::Draw(c,r,region.radius,NativeContour::Kind::Selection);
+        // Selection shares the same rounded mask as all other states.
     }
-    void Slider(D2D1_RECT_F r,double v,bool enabled=true)
+    void Slider(D2D1_RECT_F centers,double value,bool enabled=true,float radius=NativeSlider::Radius)
     {
-        v=std::clamp(v,0.,1.);float y=(r.top+r.bottom)/2,x=r.left+(r.right-r.left)*static_cast<float>(v);
-        Fill({r.left-10,y-10,r.right+10,y+10},theme.SectionFilm(),10);
-        if(v>0)Fill({r.left-10,y-10,x+10,y+10},theme.Accent(enabled?1.f:.4f),10);
-        c->FillEllipse({{x,y+1},9.5f,9.5f},Color(D2D1::ColorF(0x000000,.12f)));
-        c->FillEllipse({{x,y},9,9},Color(D2D1::ColorF(0xffffff,enabled?1.f:.65f)));
+        if(centers.right<=centers.left)return;
+        auto track=NativeSlider::Body(centers,radius);
+        float x=NativeSlider::Position(centers,static_cast<float>(value)),y=(track.top+track.bottom)/2;
+        float opacity=enabled?1.f:.48f;
+        auto empty=theme.SectionFilm();empty.a*=opacity;
+        Fill(track,empty,radius);
+        Fill({track.left,track.top,x+radius,track.bottom},theme.Accent(opacity),radius);
+        float knob=NativeSlider::ThumbRadius/NativeSlider::Radius*radius;
+        c->FillEllipse({{x,y+radius*.08f},knob+radius*.03f,knob+radius*.03f},Color(D2D1::ColorF(0,0,0,.18f*opacity)));
+        c->FillEllipse({{x,y},knob,knob},Color(D2D1::ColorF(0xffffff,opacity)));
     }
     void Toggle(D2D1_RECT_F r,bool on,bool enabled=true)
     {
         // Match the settings switch: 40x23 DIP, white 19 DIP thumb, 2 DIP inset.
-        Fill(r,on?D2D1::ColorF(Preview70Theme::systemAccent.r,Preview70Theme::systemAccent.g,Preview70Theme::systemAccent.b,enabled?1.f:.5f):theme.Muted(),12);
+        Fill(r,on?theme.Accent(enabled?1.f:.5f):theme.Muted(),12);
         float y=(r.top+r.bottom)/2,rad=std::min(9.5f,(r.bottom-r.top-4)/2);
         c->FillEllipse({{on?r.right-2-rad:r.left+2+rad,y},rad,rad},Color(D2D1::ColorF(0xffffff,enabled?1.f:.65f)));
     }
@@ -165,6 +298,8 @@ struct NativePaint
     }
     void Icon(std::wstring key,D2D1_RECT_F r,D2D1_COLOR_F ink)
     {
+        if(NativeLucide::Draw(graphics,c,key,r,ink))return;
+        NativeCornerPolicy::AssetScope originalIcon;
         D2D1_MATRIX_3X2_F old;c->GetTransform(&old);float s=std::min(r.right-r.left,r.bottom-r.top)/24;
         c->SetTransform(D2D1::Matrix3x2F::Scale(s,s)*D2D1::Matrix3x2F::Translation(r.left,r.top)*old);
         auto line=[&](float a,float b,float x,float y){Line(a,b,x,y,ink,1.7f);};
@@ -232,27 +367,47 @@ struct Preview70Icons
     std::map<std::wstring,Icon> values;
     size_t bytes=0;long long age=0;std::set<std::wstring> glyphs;
     void Clear(){values.clear();glyphs.clear();bytes=0;}
-    void Load(Graphics &g,std::wstring const &key,std::wstring const &png,bool glyph=false)
+    void Erase(std::wstring const &key){
+        if(auto old=values.find(key);old!=values.end()){bytes-=old->second.bytes;values.erase(old);glyphs.erase(key);}
+    }
+    void Store(std::wstring const &key,Icon icon,bool glyph=false){
+        Erase(key);
+        while(!values.empty()&&(values.size()>=128||bytes+icon.bytes>8*1024*1024)){
+            auto old=std::min_element(values.begin(),values.end(),[](auto const &a,auto const &b){return a.second.age<b.second.age;});
+            Erase(old->first);
+        }
+        icon.age=++age;
+        bytes+=icon.bytes;values.emplace(key,std::move(icon));if(glyph)glyphs.insert(key);
+    }
+    void Load(Graphics &g,std::wstring const &key,std::wstring_view png,bool glyph=false,UINT maxEdge=256,bool tray=false)
     {
         DWORD n=0;
-        if(png.empty()||!CryptStringToBinaryW(png.c_str(),static_cast<DWORD>(png.size()),CRYPT_STRING_BASE64,nullptr,&n,nullptr,nullptr)||n>65536)return;
-        std::vector<BYTE> data(n);if(!CryptStringToBinaryW(png.c_str(),static_cast<DWORD>(png.size()),CRYPT_STRING_BASE64,data.data(),&n,nullptr,nullptr))return;
-        com_ptr<IStream> stream;stream.attach(SHCreateMemStream(data.data(),n));com_ptr<IWICBitmapDecoder> decoder;
+        if(png.empty()||png.size()>MAXDWORD||!CryptStringToBinaryW(png.data(),static_cast<DWORD>(png.size()),CRYPT_STRING_BASE64,nullptr,&n,nullptr,nullptr)||!n||n>65536)return;
+        std::vector<BYTE> data(n);if(!CryptStringToBinaryW(png.data(),static_cast<DWORD>(png.size()),CRYPT_STRING_BASE64,data.data(),&n,nullptr,nullptr))return;
+        // This synchronous upload finishes before the stream's borrowed buffer leaves scope.
+        com_ptr<IWICStream> stream;
+        if(FAILED(g.wic->CreateStream(stream.put()))||FAILED(stream->InitializeFromMemory(data.data(),n)))return;
+        com_ptr<IWICBitmapDecoder> decoder;
         if(FAILED(g.wic->CreateDecoderFromStream(stream.get(),nullptr,WICDecodeMetadataCacheOnLoad,decoder.put())))return;
         com_ptr<IWICBitmapFrameDecode> frame;if(FAILED(decoder->GetFrame(0,frame.put())))return;UINT w=0,h=0;
-        frame->GetSize(&w,&h);if(!w||!h||w>256||h>256)return;size_t size=static_cast<size_t>(w)*h*4;
-        if(auto old=values.find(key);old!=values.end()){bytes-=old->second.bytes;glyphs.erase(old->first);values.erase(old);}
-        while(!values.empty()&&(values.size()>=128||bytes+size>8*1024*1024)){
-            auto old=std::min_element(values.begin(),values.end(),[](auto const &a,auto const &b){return a.second.age<b.second.age;});
-            bytes-=old->second.bytes;glyphs.erase(old->first);values.erase(old);}
+        frame->GetSize(&w,&h);if(!w||!h||w>256||h>256)return;
+        com_ptr<IWICBitmapSource> content;if(glyph)content.copy_from(frame.get());else content=NativeIconContent(g.wic.get(),frame.get(),w,h);
+        if(auto edge=std::max(w,h);maxEdge&&edge>maxEdge){
+            w=std::max(1u,(w*maxEdge+edge/2)/edge);h=std::max(1u,(h*maxEdge+edge/2)/edge);
+            com_ptr<IWICBitmapScaler> scaler;check_hresult(g.wic->CreateBitmapScaler(scaler.put()));
+            check_hresult(scaler->Initialize(content.get(),w,h,WICBitmapInterpolationModeHighQualityCubic));
+            content=std::move(scaler);
+        }
+        size_t size=static_cast<size_t>(w)*h*4;
         com_ptr<IWICFormatConverter> converter;check_hresult(g.wic->CreateFormatConverter(converter.put()));
-        check_hresult(converter->Initialize(frame.get(),GUID_WICPixelFormat32bppPBGRA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom));
+        check_hresult(converter->Initialize(content.get(),GUID_WICPixelFormat32bppPBGRA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom));
         com_ptr<ID2D1DeviceContext> c;check_hresult(g.d2d->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,c.put()));
-        Icon icon;check_hresult(c->CreateBitmapFromWicBitmap(converter.get(),nullptr,icon.bitmap.put()));icon.bytes=size;icon.age=++age;
-        values[key]=std::move(icon);if(glyph)glyphs.insert(key);bytes+=size;
+        Icon icon;check_hresult(c->CreateBitmapFromWicBitmap(converter.get(),nullptr,icon.bitmap.put()));icon.bytes=size;
+        Store(key,std::move(icon),glyph||(tray&&NeutralTrayGlyph(converter.get(),w,h)));
     }
-    bool Draw(ID2D1DeviceContext *c,std::wstring const &key,D2D1_RECT_F r,ID2D1Brush *tint=nullptr)
+    bool Draw(ID2D1DeviceContext *c,std::wstring const &key,D2D1_RECT_F r,ID2D1Brush *tint=nullptr,bool contain=false)
     {auto found=values.find(key);if(found==values.end())return false;found->second.age=++age;
         if(tint&&glyphs.contains(key)){auto mode=c->GetAntialiasMode();c->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);c->FillOpacityMask(found->second.bitmap.get(),tint,&r,nullptr);c->SetAntialiasMode(mode);}
-        else c->DrawBitmap(found->second.bitmap.get(),r,1,D2D1_INTERPOLATION_MODE_LINEAR);return true;}
+        else if(contain)NativeContainedRasterIcon(c,found->second.bitmap.get(),r);
+        else NativeRasterIcon(c,found->second.bitmap.get(),r);return true;}
 };

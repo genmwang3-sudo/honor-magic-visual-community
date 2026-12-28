@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -16,6 +16,10 @@ public static class NativeDesktopHost
         return new(rect.Left,rect.Top,rect.Right,rect.Bottom);
     }
     public static long Attach(long value,Display display,string root,bool show=false)
+        =>AttachCore(value,display,root,show,false);
+    internal static bool Matches(long value,Display display,string root,long owner,double scale)
+        =>owner!=0&&NativeRegion.Dpi(new(value))/96d==scale&&AttachCore(value,display,root,false,true)==owner;
+    private static long AttachCore(long value,Display display,string root,bool show,bool inspect)
     {
         NativeRegion.Verify(value,root);var hwnd=new IntPtr(value);
         var list=NativeDesktop.FindDesktopListView();var parent=GetParent(list);
@@ -34,6 +38,23 @@ public static class NativeDesktopHost
         // Preserve DWM transparency with a top-level tool surface owned by Explorer.
         var owner=GetAncestor(parent,2);if(owner==IntPtr.Zero)throw new InvalidOperationException("原生桌面所有者不可用。");
         GetWindowThreadProcessId(owner,out uint ownerPid);if(ownerPid!=pid)throw new InvalidOperationException("桌面所有者身份不一致。");
+        if(GetParent(hwnd)==owner && (style&0xc0cf0000L)==0x80000000L && (extended&0x08040188L)==0x80L)
+        {
+            bool sameBounds=GetWindowRect(hwnd,out var current) && current.Left==display.X && current.Top==display.Y &&
+                current.Right-current.Left==display.Width && current.Bottom-current.Top==display.Height;
+            if(inspect)
+                return sameBounds&&IsWindowVisible(hwnd)&&!IsIconic(hwnd)&&GetWindowRgnBox(hwnd,out var r)==2&&
+                    r.Left==0&&r.Top==0&&r.Right==display.Width&&r.Bottom==display.Height ? owner.ToInt64() : 0;
+            if(!sameBounds || (show&&!IsWindowVisible(hwnd))){
+                // A work-area change only needs new bounds. Reparenting the desktop
+                // here momentarily exposes Explorer and reorders the owner's windows.
+                if(!SetWindowPos(hwnd,IntPtr.Zero,display.X,display.Y,display.Width,display.Height,
+                    0x04|0x10|(show?0x40u:0u)))throw new Win32Exception();
+                if(show&&!IsWindowVisible(hwnd))throw new InvalidOperationException("桌面窗口显示失败。");
+            }
+            return owner.ToInt64();
+        }
+        if(inspect)return 0;
         SetParent(hwnd,IntPtr.Zero);
         SetWindowLongPtr(hwnd,-16,new IntPtr((style&~0x40cf0000L)|0x80000000L));
         // A desktop click must deactivate Shell flyouts (Win+A/Win+N). Keeping
@@ -67,6 +88,8 @@ public static class NativeDesktopHost
     [StructLayout(LayoutKind.Sequential)]private struct WindowRect{public int Left,Top,Right,Bottom;}
     [DllImport("user32.dll",SetLastError=true)]private static extern bool GetWindowRect(IntPtr hwnd,out WindowRect rect);
     [DllImport("dwmapi.dll")]private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd,ref Margins margins);
+    [DllImport("user32.dll")]private static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")]private static extern int GetWindowRgnBox(IntPtr hwnd,out WindowRect rect);
     [DllImport("user32.dll")]private static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")]private static extern IntPtr GetParent(IntPtr hwnd);
     [DllImport("user32.dll")]private static extern IntPtr GetAncestor(IntPtr hwnd,uint flags);

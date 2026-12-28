@@ -1,0 +1,66 @@
+{
+  "format": "Magic.Interconnect.Managed/1",
+  "androidVersionCode": 25,
+  "androidVersionName": "0.8.0",
+  "androidPackage": "lab.magiccalendar",
+  "androidSignerSha256": "D4BBEA32F8037F7C318E9ED7C64E4986A27A1103F0BCBFB4745128FC2581B9D3",
+  "files": [
+    {
+      "path": "runtime/node.exe",
+      "sha256": "995A3FB3CEFAD590CD3F4B321532A4B9582FB9C6575320ED2E3E894CAAC3E362"
+    },
+    {
+      "path": "licenses/NODE-LICENSES.txt",
+      "sha256": "E991D81497A85BB24FC6BFFAE0A3637A6ACCD6C6BC5CE1F2C5698BD555CF9D49"
+    },
+    {
+      "path": "receiver/dist/hulian.apk",
+      "input": "android",
+      "sha256": "5092A384B584D90C06E80401F58B25B828B2F41373E24EB0E486DC4D47A16DDB"
+    },
+    {
+      "path": "receiver/viewer-runtime/Interconnect.CastWindow.deps.json",
+      "sha256": "E88D685ABE3EE270DB37FB5F50851136D8359162C4D8B15D3D7651E20178D2E3"
+    },
+    {
+      "path": "receiver/viewer-runtime/Interconnect.CastWindow.dll",
+      "sha256": "2C523CD06BFDAC8C041D2D3747D24FE3BCE17D419EC5D5CEB7DBF600A342F17D"
+    },
+    {
+      "path": "receiver/viewer-runtime/Interconnect.CastWindow.exe",
+      "sha256": "900FE7A1F5080D5749E64ACEDF0B3FCB565FB25570811BF157254698515D458E"
+    },
+    {
+      "path": "receiver/viewer-runtime/Interconnect.CastWindow.runtimeconfig.json",
+      "sha256": "96BC2946DFF8790400D652EC7F8DE7BB043E954980D59470C112788B68A1FBD3"
+    },
+    {
+      "path": "receiver/viewer-runtime/Microsoft.Web.WebView2.Core.dll",
+      "sha256": "8219A3135436C147F8EB02FB831E99596103EEBC18B6D7B794CA93F4C67018A2"
+    },
+    {
+      "path": "receiver/viewer-runtime/Microsoft.Web.WebView2.Core.xml",
+      "sha256": "D2E44139C2E8E30FECB99112516964143BE130C58960A2C65CABC6A2A7C35CA0"
+    },
+    {
+      "path": "receiver/viewer-runtime/Microsoft.Web.WebView2.WinForms.dll",
+      "sha256": "69D70EF3061A5A973942B56BA0472A71F52A26BA22D58E7CB1D6C25B48ED544B"
+    },
+    {
+      "path": "receiver/viewer-runtime/Microsoft.Web.WebView2.WinForms.xml",
+      "sha256": "96E468637EE3322DB9851E38C0A3D7C32F0D11F60566B47ACE2C91EC66179AC8"
+    },
+    {
+      "path": "receiver/viewer-runtime/WEBVIEW2-LICENSE.txt",
+      "sha256": "0AF8F1B807512AAE39C2AC1AA4D0CAE65CABECB6FD554B8439A5162A0D6ECA55"
+    },
+    {
+      "path": "receiver/viewer-runtime/WebView2Loader.dll",
+      "sha256": "EB5335EDEAA6F2122C044E82AAB2351DC8C9B4E0FE5E578C71922FB61BE285E7"
+    },
+    {
+      "path": "receiver/viewer-runtime/runtimes/win-x64/native/WebView2Loader.dll",
+      "sha256": "EB5335EDEAA6F2122C044E82AAB2351DC8C9B4E0FE5E578C71922FB61BE285E7"
+    }
+  ]
+}

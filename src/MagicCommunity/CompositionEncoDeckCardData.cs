@@ -186,8 +186,8 @@ internal sealed class CompositionEncoDeckCardData : IDisposable
     {
         if (action == "refresh") return choice is null;
         if (state.ValueKind != JsonValueKind.Object || !Boolean(state, "canSetNoise") || choice is not (>= 0 and <= 255)) return false;
-        if (action == "setNoiseMode") return choice < state.GetProperty("modes").GetArrayLength();
-        if (action == "setNoiseOption") return state.GetProperty("levels").EnumerateArray().Any(item => item.GetProperty("index").GetInt32() == choice);
+        if (action == "setNoiseMode") return state.GetProperty("modes").EnumerateArray().Any(item => item.GetProperty("index").GetInt32() == choice && Boolean(item,"enabled"));
+        if (action == "setNoiseOption") return state.GetProperty("levels").EnumerateArray().Any(item => item.GetProperty("index").GetInt32() == choice && Boolean(item,"enabled"));
         return false;
     }
     private async Task Write(StreamWriter target, object value, CancellationToken token)
@@ -210,24 +210,26 @@ internal sealed class CompositionEncoDeckCardData : IDisposable
             { if (!l.TryGetDouble(out double n) || !double.IsFinite(n) || n < -1 || (n < 0 && n != -1) || n > 100) throw new InvalidDataException("Invalid battery percent."); level = n == -1 ? null : n; }
             return new { level, charging = Boolean(b, "charging"), stale = !linked || Boolean(b, "stale", true) };
         }
+        bool controllable=available&&linked&&ready&&Boolean(data,"canSetNoise")&&!Boolean(data,"noiseStale");
         var modes = new List<object>(); var levels = new List<object>();
         if (data.TryGetProperty("modes", out var m))
         {
             if (m.ValueKind != JsonValueKind.Array || m.GetArrayLength() > 4) throw new InvalidDataException("Invalid modes.");
-            var names = new HashSet<string>(StringComparer.Ordinal);
+            var names = new HashSet<string>(StringComparer.Ordinal);var indices=new HashSet<int>();int ordinal=0;
             foreach (var item in m.EnumerateArray()) { if (item.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid mode.");
-                string mode = Text(item, "mode", 64), label = Text(item, "label", 24); if (mode.Length == 0 || !names.Add(mode)) throw new InvalidDataException("Invalid mode identity."); modes.Add(new { mode, label }); }
+                string mode = Text(item, "mode", 64), label = Text(item, "label", 24); if (mode.Length == 0 || !names.Add(mode)) throw new InvalidDataException("Invalid mode identity."); int index=ordinal;if(item.TryGetProperty("index",out var rawIndex)&&(rawIndex.ValueKind!=JsonValueKind.Number||!rawIndex.TryGetInt32(out index)))throw new InvalidDataException("Invalid mode index.");if(index is <0 or >255||!indices.Add(index))throw new InvalidDataException("Invalid mode index.");ordinal++;
+                modes.Add(new { mode, label, index, enabled=controllable&&Boolean(item,"enabled",true) }); }
         }
         if (data.TryGetProperty("levels", out var l))
         {
             if (l.ValueKind != JsonValueKind.Array || l.GetArrayLength() > 4) throw new InvalidDataException("Invalid levels.");
             var indices = new HashSet<int>();
             foreach (var item in l.EnumerateArray()) { if (item.ValueKind != JsonValueKind.Object || !item.GetProperty("index").TryGetInt32(out int index) || index < 0 || index > 255 || !indices.Add(index)) throw new InvalidDataException("Invalid level index.");
-                levels.Add(new { index, label = Text(item, "label", 24), selected = Boolean(item, "selected") }); }
+                levels.Add(new { index, label = Text(item, "label", 24), selected = Boolean(item, "selected"), enabled=controllable&&Boolean(item,"enabled",true) }); }
         }
         return JsonSerializer.SerializeToElement(new { available, providerStatus = "desktop-card-bridge", programRunning = true, deviceName = Text(data, "deviceName", 80), deviceConnected = linked, controlReady = ready,
             left = Battery("left"), right = Battery("right"), @case = Battery("case"), noiseMode = Text(data, "noiseMode", 64),
-            noiseStale = Boolean(data, "noiseStale", true), modes, levels, canSetNoise = available && linked && ready && Boolean(data, "canSetNoise") }, Wire);
+            noiseStale = Boolean(data, "noiseStale", true), modes, levels, canSetNoise = controllable }, Wire);
     }
     private static bool Boolean(JsonElement value, string name, bool fallback = false)
     {

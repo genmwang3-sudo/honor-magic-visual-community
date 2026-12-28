@@ -47,9 +47,9 @@ internal static class ToolbarSourcesChecks
         music.Observe(Media(Source("restricted", "player", previous: false)), false, true);
         Check("unavailable-transport-action-not-offered", !music.Panel().Commands.ContainsKey("music-previous:restricted") && music.Panel().Commands.ContainsKey("music-next:restricted"));
         music.Observe(Media(Enumerable.Range(0, 40).Select(i => Source("source-" + i, "app-" + i)).ToArray()), false, true);
-        Check("native-source-bound-fits-command-row-limit", music.Sources.Length == 32 && music.Panel().Data["rows"]!.AsArray().Count == 160);
+        Check("native-source-bound-fits-command-row-limit", music.Sources.Length == 32 && music.Panel().Data["rows"]!.AsArray().Count <= 192 && music.Panel().Commands.ContainsKey("music-custom-text"));
         music.Observe(Media(), true, true); music.Project(view, Media(), true);
-        Check("empty-panel-and-bar-state", music.Panel().Data["rows"]!.AsArray().Count == 1 && !view["toolbar"]!["center"]![0]!["hasPlayer"]!.GetValue<bool>());
+        Check("empty-panel-and-bar-state", music.Panel().Data["rows"]!.AsArray().Count(r => r!["id"]!.GetValue<string>() == "music-empty") == 1 && music.Panel().Commands.ContainsKey("music-custom-text") && !view["toolbar"]!["center"]![0]!["hasPlayer"]!.GetValue<bool>());
 
         string fixture = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, "preferences-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(fixture);
         using (var saved = new NativeToolbarMusic(() => { }, fixture, File.WriteAllText, Empty)) { saved.Observe(state, false, false); saved.Change("c", "a"); saved.Change("b"); }
@@ -63,6 +63,28 @@ internal static class ToolbarSourcesChecks
             failing.Observe(state, false, false); var before = Ids(failing); var pin = failing.Pinned; bool failed = false;
             try { failing.Change("a"); } catch (IOException) { failed = true; }
             Check("write-failure-leaves-order-and-pin-unchanged", failed && before.SequenceEqual(Ids(failing)) && pin == failing.Pinned);
+        }
+        File.WriteAllText(Path.Combine(fixture, "toolbar-music.json"), "{broken");
+        using (var custom = new NativeToolbarMusic(() => { }, fixture, File.WriteAllText, Empty)) {
+            custom.SaveCustom("专注工作 · Focus", false);
+            var editRows=custom.Panel().Data["rows"]!.AsArray();
+            Check("editor-has-no-manual-save-footer",!editRows.Any(r=>new[]{"music-custom-save","music-custom-clear","music-custom-reset"}.Contains(r?["id"]?.GetValue<string>())));
+            Check("editor-keeps-input-and-both-persistent-modes",new[]{"music-custom-text","music-custom-fallback","music-custom-always"}.All(id=>editRows.Any(r=>r?["id"]?.GetValue<string>()==id)));
+            var customView = View(); custom.Project(customView, Media(), false);
+            Check("custom-text-renders-without-a-source", customView["toolbar"]!["center"]![0]!["lyricsText"]!.GetValue<string>() == "专注工作 · Focus");
+            custom.Project(customView, state, false);
+            Check("fallback-mode-retains-source-title", customView["toolbar"]!["center"]![0]!["lyricsText"]!.GetValue<string>() == "Title a");
+            custom.SaveCustom("始终显示", true); custom.Project(customView, state, false);
+            Check("always-mode-renders-with-a-source", customView["toolbar"]!["center"]![0]!["lyricsText"]!.GetValue<string>() == "始终显示");
+            custom.Change("b");
+        }
+        using (var reopened = new NativeToolbarMusic(() => { }, fixture, File.WriteAllText, Empty)) {
+            var customView = View(); reopened.Project(customView, state, false);
+            Check("custom-settings-survive-restart-and-source-reorder", customView["toolbar"]!["center"]![0]!["lyricsText"]!.GetValue<string>() == "始终显示" && reopened.Panel().Data["musicCustomAlways"]!.GetValue<bool>());
+            bool invalid = false; try { reopened.SaveCustom("a\nb", false); } catch (InvalidDataException) { invalid = true; }
+            Check("multiline-custom-text-is-rejected", invalid);
+            reopened.SaveCustom("", false); reopened.Project(customView, state, false);
+            Check("restore-default-restores-player-title", customView["toolbar"]!["center"]![0]!["lyricsText"]!.GetValue<string>() == "Title b");
         }
         File.WriteAllText(Path.Combine(fixture, "toolbar-music.json"), "{broken");
         using (var malformed = new NativeToolbarMusic(() => { }, fixture, fetch: Empty)) { malformed.Observe(state, false, false); Check("invalid-preference-file-safe-default", Ids(malformed)[0] == "a"); }

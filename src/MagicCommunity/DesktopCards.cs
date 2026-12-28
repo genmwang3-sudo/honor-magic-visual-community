@@ -13,6 +13,24 @@ public sealed class DesktopCard
     public JsonElement Settings{get;set;}=JsonSerializer.SerializeToElement(new{});
 }
 public sealed record DesktopCardSize(int Columns,int Rows);
+// Optional built-in prototype. Sizes keeps legacy preferred ordering and is also
+// the single expanded whitelist sent to the picker, menus and resize gesture.
+public sealed record DesktopCardRange(int MinColumns,int MaxColumns,int MinRows,int MaxRows)
+{
+    internal List<DesktopCardSize> Expand(List<DesktopCardSize> preferred)
+    {
+        if(!DesktopCards.ValidSize(MinColumns,MinRows)||!DesktopCards.ValidSize(MaxColumns,MaxRows)||
+           MinColumns>MaxColumns||MinRows>MaxRows||preferred is null||preferred.Count>63)
+            throw new InvalidDataException("卡片尺寸范围无效。");
+        var allowed=new List<DesktopCardSize>();
+        for(int r=MinRows;r<=MaxRows;r++)
+            for(int c=MinColumns;c<=MaxColumns;c++)
+                if(c!=1||r!=1)allowed.Add(new(c,r));
+        if(allowed.Count==0||preferred.Any(s=>!allowed.Contains(s)))
+            throw new InvalidDataException("卡片默认尺寸超出范围。");
+        return preferred.Union(allowed).ToList();
+    }
+}
 public sealed class DesktopCardDependency
 {
     public string Title{get;set;}="";
@@ -28,7 +46,15 @@ public sealed class DesktopCardDefinition
 {
     public string Type{get;set;}="";
     public string Title{get;set;}="";
+    public DesktopCardRange? Responsive{get;set;}
+    // A second catalog construction can reuse the same definitions. Capture the original
+    // presets exactly once, before expanding the placement/resize whitelist.
+    public bool PreferPresets{get;set;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<DesktopCardSize>? RecommendedSizes{get;internal set;}
     public List<DesktopCardSize> Sizes{get;set;}=[];
+    // Build-derived type/size difference; absent on historical offline catalogs.
+    public List<DesktopCardSize> NewSizes{get;set;}=[];
     public List<string> DataSources{get;set;}=[];
     public CustomCardManifest? Custom{get;set;}
     public DesktopCardDependency? Dependency{get;set;}
@@ -47,19 +73,51 @@ public sealed class DesktopCardCatalog
         Types=definitions.ToArray();if(Types.Count>MaximumTypes||Types.Any(value=>value is null)||Types.Select(value=>value.Type).Distinct(StringComparer.Ordinal).Count()!=Types.Count)throw new InvalidDataException("卡片目录无效。");
         foreach(var value in Types)
         {
-            if(!DesktopCards.ValidType(value.Type)||string.IsNullOrWhiteSpace(value.Title)||value.Title.Length>80||value.Sizes is null||value.Sizes.Count is <1 or >16||value.Sizes.Any(size=>size is null||!DesktopCards.ValidSize(size.Columns,size.Rows))||value.DataSources is null||value.DataSources.Count>16||value.DataSources.Any(source=>!DesktopCards.ValidType(source)))throw new InvalidDataException("卡片声明无效。");
+            int limit=16;
+            if(value.Responsive is {} range){
+                if(value.Custom is not null||value.Type?.StartsWith("system.",StringComparison.Ordinal)!=true)
+                    throw new InvalidDataException("仅内置卡片支持响应式范围。");
+                var expanded=range.Expand(value.Sizes);
+                if(value.PreferPresets)value.RecommendedSizes??=value.Sizes.ToArray();
+                value.Sizes=expanded;
+                limit=63;
+            }
+            if(!DesktopCards.ValidType(value.Type)||string.IsNullOrWhiteSpace(value.Title)||value.Title.Length>80||value.Sizes is null||value.Sizes.Count<1||value.Sizes.Count>limit||value.Sizes.Any(size=>size is null||!DesktopCards.ValidSize(size.Columns,size.Rows))||value.DataSources is null||value.DataSources.Count>16||value.DataSources.Any(source=>!DesktopCards.ValidType(source)))throw new InvalidDataException("卡片声明无效。");
+            if(value.NewSizes is null||value.NewSizes.Count>limit||value.NewSizes.Any(size=>size is null||!value.Sizes.Contains(size))||value.NewSizes.Distinct().Count()!=value.NewSizes.Count)throw new InvalidDataException("卡片新增尺寸声明无效。");
             if(value.Dependency is {} dependency){
-                if(value.Custom is not null||!value.Type.StartsWith("system.",StringComparison.Ordinal)||string.IsNullOrWhiteSpace(dependency.Title)||dependency.Title.Length>80||string.IsNullOrWhiteSpace(dependency.Description)||dependency.Description.Length>400||dependency.Url.Length>512)throw new InvalidDataException("卡片依赖声明无效。");
+                if(value.Custom is not null||!value.Type.StartsWith("system.",StringComparison.Ordinal)||string.IsNullOrWhiteSpace(dependency.Title)||dependency.Title.Length>80||string.IsNullOrWhiteSpace(dependency.Description)||dependency.Description.Length>400||string.IsNullOrWhiteSpace(dependency.Url)||dependency.Url.Length>512)throw new InvalidDataException("卡片依赖声明无效。");
                 dependency.ReleaseUri();
             }
         }
     }
     public static DesktopCardCatalog Load(string path)
     {
-        if(!File.Exists(path))return new([]);
-        var bytes=File.ReadAllBytes(path);if(bytes.Length>65536)throw new InvalidDataException("卡片目录过大。");using var json=JsonDocument.Parse(bytes);
+        using var stream=File.OpenRead(path);
+        long length=stream.Length;
+        if(length>65536)throw new InvalidDataException("卡片目录过大。");
+        byte[] bytes=new byte[length];
+        stream.ReadExactly(bytes);
+        using var json=JsonDocument.Parse(bytes);
         if(json.RootElement.GetProperty("apiVersion").GetInt32()!=ApiVersion)throw new InvalidDataException("不支持的卡片接口版本。");
         return new(JsonSerializer.Deserialize<DesktopCardDefinition[]>(json.RootElement.GetProperty("types"),StateStore.Json)??throw new InvalidDataException());
+    }
+    // Only the running desktop can degrade. Package and review callers use Load directly.
+    internal static DesktopCardCatalog LoadForDesktop(string path,Action<string,object> log)
+    {
+        try
+        {
+            var catalog=Load(path);
+            // A damaged built-in entry must not collide with a user package on merge.
+            if(catalog.Types.Count==0||catalog.Types.Any(d=>d.Custom is not null||!d.Type.StartsWith("system.",StringComparison.Ordinal)))
+                throw new InvalidDataException("内置卡片目录无效。");
+            return catalog;
+        }
+        catch(Exception error) when(error is IOException or UnauthorizedAccessException or InvalidDataException
+            or JsonException or KeyNotFoundException or InvalidOperationException or FormatException or OverflowException)
+        {
+            log("desktop_card_catalog_unavailable",new{reason=error.GetType().Name,error.HResult});
+            return new([]);
+        }
     }
     public DesktopCardDefinition Require(string type)=>Types.SingleOrDefault(value=>value.Type==type)??throw new LayoutEditException("该卡片类型尚未安装。");
     public Uri DependencyUri(string type)=>Require(type).Dependency?.ReleaseUri()??throw new LayoutEditException("该卡片没有外部下载入口。");
@@ -91,6 +149,7 @@ public static class DesktopCards
     {
         var definition=catalog.Require(type);if(!definition.Sizes.Contains(new(columns,rows)))throw new LayoutEditException("该卡片不支持此尺寸。");ValidateSettings(settings);
         if((board.Cards?.Count??0)>=64||board.Grid is null||!board.Grid.NativeInitialized||board.Grid.FoldersOnly)throw new LayoutEditException("桌面尚未就绪或卡片已达上限。");
+        if(type=="system.countdown")settings=CardCountdown.Validate(settings,true);
         var rect=DesktopGridActions.ReserveRect(board,columns,rows,x,y);var card=new DesktopCard{Type=type,Columns=columns,Rows=rows,Settings=settings.Clone()};
         if(type=="system.clock")card.Settings=ClockSettings(card,card.Settings,true);
         (board.Cards??=[]).Add(card);board.Grid.Placements.Add(Key(card),rect);state.SchemaVersion=Math.Max(5,state.SchemaVersion);return card;
@@ -103,7 +162,7 @@ public static class DesktopCards
         if(card.Columns==2&&card.Rows==1&&font>56){if(!resizing)throw new LayoutEditException($"「1 行 × 2 列」只放得下 56 号时间，无法使用 {font} 号。");font=56;}
         next["fontSize"]=font;next["fontWeight"]=weight;return JsonSerializer.SerializeToElement(next);
     }
-    public static void Configure(Board board,string id,JsonElement settings){ValidateSettings(settings);var card=Require(board,id);card.Settings=card.Type=="system.clock"?ClockSettings(card,settings):settings.Clone();}
+    public static void Configure(Board board,string id,JsonElement settings){ValidateSettings(settings);var card=Require(board,id);card.Settings=card.Type switch{"system.clock"=>ClockSettings(card,settings),"system.countdown"=>CardCountdown.Validate(settings,false),_=>settings.Clone()};}
     public static void Resize(Board board,DesktopCardCatalog catalog,string id,int columns,int rows)
     {
         var card=Require(board,id);if(!catalog.Require(card.Type).Sizes.Contains(new(columns,rows)))throw new LayoutEditException("该卡片不支持此尺寸。");

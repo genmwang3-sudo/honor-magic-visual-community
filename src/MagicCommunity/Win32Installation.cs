@@ -84,10 +84,11 @@ internal static class Win32Installation
         }
         bool reuse=prior is {} existing&&InstalledDesktop.HasProfile(existing,sid);
         var window=new Window{Title="Magic 视界社区版 · 首次运行与启动设置",Width=640,SizeToContent=SizeToContent.Height,ResizeMode=ResizeMode.NoResize,WindowStartupLocation=WindowStartupLocation.CenterScreen,FontFamily=CommunityFont.Family,FontSize=15};
+        NativeWindowMaterial.Attach(window,data);
         var panel=new StackPanel{Margin=new Thickness(28)};window.Content=panel;
         void Text(string text,int size=15)=>panel.Children.Add(new TextBlock{Text=text,FontSize=size,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,14)});
         Text("配置当前账户",25);Text(reuse?"将沿用当前账户的数据目录、布局和卡片。更新不会更改存储位置。":prior is null?"程序已安装。请选择布局、卡片和反馈的专用数据目录。":"原数据目录或归属标记已缺失。请选择专用空目录重新配置；不会覆盖原目录中的文件。原安装记录会保留备份。");
-        var path=new TextBox{Text=data,Padding=new Thickness(8),IsReadOnly=reuse,Margin=new Thickness(0,0,0,10)};panel.Children.Add(path);
+        var path=new TextBox{Text=data,Style=new NativeWpfTheme(false).TextEntryStyle(typeof(TextBox)),Padding=new Thickness(8),IsReadOnly=reuse,Margin=new Thickness(0,0,0,10)};panel.Children.Add(path);
         if(!reuse){var browse=new Button{Content="浏览数据文件夹…",HorizontalAlignment=HorizontalAlignment.Left,Padding=new Thickness(12,6,12,6),Margin=new Thickness(0,0,0,12)};browse.Click+=(_,_)=>{var picker=new OpenFolderDialog{Title="选择社区版专用空目录",InitialDirectory=Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)};if(picker.ShowDialog(window)==true)path.Text=picker.FolderName;};panel.Children.Add(browse);}
         var startup=new CheckBox{Content="登录 Windows 时自动进入社区版",IsChecked=prior?.TryGetProperty("startupRequested",out var enabled)==true&&enabled.ValueKind==JsonValueKind.True,Margin=new Thickness(0,6,0,12)};panel.Children.Add(startup);
         Text("卸载时可选择保留或删除数据。保留后重装会继续使用原位置。",13);
@@ -114,7 +115,10 @@ internal static class Win32Installation
         string registration=InstalledDesktop.RegistrationPath;
         Directory.CreateDirectory(Path.GetDirectoryName(registration)!);
         if(File.Exists(registration))File.Copy(registration,registration+"."+DateTime.UtcNow.ToString("yyyyMMddHHmmssfff")+".bak",false);
-        StateStore.AtomicWrite(registration,JsonSerializer.Serialize(new{protocol=InstalledDesktop.Protocol,state="installed",ownerSid=sid,dataRoot=root,installId=id,packageFamily=Family,packageVersion=AppController.Version,installKind="win32",codeDirectory=CodeRoot,startupRequested=startup,startupConfigured=true}),null);
+        string trigger = prior is { } saved ? CommunityStartupSettings.Trigger(saved) : CommunityStartupSettings.RunTrigger;
+        if (startup) trigger = CommunityStartupSettings.SelectTrigger(sid, trigger == CommunityStartupSettings.TaskTrigger);
+        StateStore.AtomicWrite(registration,JsonSerializer.Serialize(new{protocol=InstalledDesktop.Protocol,state="installed",ownerSid=sid,dataRoot=root,installId=id,packageFamily=Family,packageVersion=AppController.Version,installKind="win32",codeDirectory=CodeRoot,startupRequested=startup,startupConfigured=true,startupTrigger=trigger}),null);
+        if (!startup && trigger == CommunityStartupSettings.TaskTrigger) CommunityStartupSettings.DisableTask(sid);
     }
     [DllImport("kernel32.dll")]private static extern int GetCurrentPackageFamilyName(ref uint length,IntPtr name);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode)]private static extern uint GetDriveType(string root);

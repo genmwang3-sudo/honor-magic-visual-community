@@ -35,6 +35,8 @@ internal static class InstalledFirstStartChecks
         Check("All detected displays project an enabled Dock and toolbar", monitors.Count > 0 && monitors.All(m => m!["toolbar"]!.GetValue<bool>() && m["dock"]!.GetValue<bool>()));
         Check("Published first toolbar includes clock and user modules", firstView["toolbar"]!.ToJsonString().Contains("magic.clock") && firstView["toolbar"]!.ToJsonString().Contains("magic.user"));
         Check("Published first Dock includes Start, Explorer and recycle bin", firstView["dock"]!.ToJsonString().Contains("magic.start") && firstView["dock"]!.ToJsonString().Contains("explorer.exe",StringComparison.OrdinalIgnoreCase) && firstView["dock"]!.ToJsonString().Contains("magic.recycle"));
+        Check("Fresh Dock offers an initially inactive pin", firstView["dock"]!.ToJsonString().Contains(NativeSystemBarDefaults.DockPinModule) &&
+            !firstView["dockSettings"]!["dockPinned"]!.GetValue<bool>());
         var read = await backend.Request("configuration-read", new {}, ct);
         Check("Validated native write initializes revision one exactly once", seeds == 1 && read.GetProperty("revision").GetInt32()==1 && File.Exists(configFile));
         var custom = JsonNode.Parse(read.GetProperty("configuration").GetRawText())!.AsObject();
@@ -43,6 +45,17 @@ internal static class InstalledFirstStartChecks
         var before = SHA256.HashData(File.ReadAllBytes(configFile));
         await using (var repeat = new NativeSystemPresentationSession(backend,false,Defaults)) await repeat.Initialize(ct);
         Check("Restart preserves existing configuration byte for byte", seeds==1 && before.SequenceEqual(SHA256.HashData(File.ReadAllBytes(configFile))));
+        var legacy = JsonNode.Parse(File.ReadAllText(configFile))!.AsObject();
+        legacy["revision"] = 3;
+        legacy["preferences"]!.AsObject().Remove(NativeSystemBarDefaults.DockPinnedPreference);
+        var oldRows = legacy["dock"]!["sections"]!["right"]!.AsArray();
+        oldRows.Remove(oldRows.Single(node => node!["module"]!.GetValue<string>() == NativeSystemBarDefaults.DockPinModule));
+        await backend.Request("configuration-write", new { expectedRevision = 2, configuration = legacy }, ct);
+        JsonObject migration;
+        await using (var update = new NativeSystemPresentationSession(backend,false,Defaults)) migration = await update.Initialize(ct);
+        Check("An existing profile receives one default pin without changing its Dock geometry",
+            migration["configurationRevision"]!.GetValue<double>() == 4 && migration["dockSettings"]!["size"]!.GetValue<double>() == 46 &&
+            migration["dock"]!["right"]!.AsArray().Count(row => row!["nativeModule"]?.GetValue<string>() == NativeSystemBarDefaults.DockPinModule) == 1);
         // Verify the error path with this fixture alone. Never overwrite a damaged user configuration.
         File.WriteAllText(configFile,"{broken",System.Text.Encoding.UTF8);
         bool rejected=false;

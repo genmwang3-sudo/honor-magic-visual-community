@@ -4,7 +4,7 @@
 struct RecoveryLife { NativeRecovery *owner=nullptr; };
 struct NativeRecovery {
     App &app; Window painter; HWND hwnd=nullptr; float dpi=96,width=1180,height=736;
-    JsonObject data{nullptr}; Model view; Preview70Icons icons; std::set<std::wstring> pending,attempted; unsigned long long generation=0;
+    JsonObject data{nullptr}; Model view; Preview70Icons icons; std::set<std::wstring> pending,attempted,waiting; unsigned long long generation=0,iconGeneration=0,iconReadyEpoch=0;
     std::shared_ptr<RecoveryLife> life=std::make_shared<RecoveryLife>();
     Windows::UI::Composition::Desktop::DesktopWindowTarget target{nullptr};
     ContainerVisual root{nullptr}; SpriteVisual visual{nullptr},glass{nullptr}; CompositionDrawingSurface surface{nullptr};
@@ -12,11 +12,28 @@ struct NativeRecovery {
     struct MovingTile{SpriteVisual visual{nullptr};CompositionDrawingSurface surface{nullptr};};
     ContainerVisual avoidanceLayer{nullptr};std::map<int,MovingTile> avoidance;size_t avoidanceBytes=0;std::vector<D2D1_RECT_F> baseRects;int previewTarget=-1;
     size_t surfaceBytes=0; std::vector<D2D1_RECT_F> rects; int columns=11,scroll=0,maxScroll=0,selected=-1,pressed=-1;
+    std::unique_ptr<TrialDragImage> heldImage;
+    D2D1_RECT_F heldBounds{};bool imageUnavailable=false;
+    std::vector<std::wstring> pendingOrder;
     POINT down{};bool dragging=false,menu=false,busy=false,closePending=false,closePendingNotify=true,closePendingForce=false;long long dragRevision=0;std::wstring note;
     NativeRecovery(App &a):app(a),painter(a,L""){life->owner=this;}
     ~NativeRecovery(){life->owner=nullptr;Close(false,true);}
     Board *BoardView(){return view.boards.empty()?nullptr:&view.boards[0];}
-    void HoldDock(bool hold){if(app.shell)for(auto &[id,bar]:app.shell->bars)if(bar->dock){bar->menuOpen=hold;if(hold)bar->Reveal();else bar->ScheduleHide();}}
+    HWND sourceDock=nullptr;
+    void HoldDock(bool hold){
+        HWND source=hold?sourceDock:std::exchange(sourceDock,nullptr);
+        if(!app.shell||!source)return;
+        for(auto &[id,bar]:app.shell->bars)if(bar->dock&&bar->hwnd==source){
+            bar->recoveryOpen=hold;
+            if(hold)bar->Reveal();
+            else{
+                POINT point{};
+                if(GetCursorPos(&point)&&!PtInRect(&bar->full,point))bar->DockPointerLeft(true);
+                bar->ScheduleHide();
+            }
+            break;
+        }
+    }
     void QueueClose(bool notify=true,bool force=false){
         if(!hwnd)return;
         bool queued=closePending;
@@ -29,13 +46,13 @@ struct NativeRecovery {
         if(!hwnd)return;if(NativeRenderScope::busy){QueueClose(notify,force);return;}if(closing&&!force)return;closePending=false;
         NativeRenderScope releasing(app.relay);
         if(!force&&!app.stopping&&root&&NativeFeedbackMotion(app.model)){
-            ++generation;closing=true;closeNotify=notify;opening=false;KillTimer(hwnd,7);KillTimer(hwnd,8);if(GetCapture()==hwnd)ReleaseCapture();dragging=false;HoldDock(false);
+            ++generation;closing=true;heldImage.reset();pendingOrder.clear();closeNotify=notify;opening=false;KillTimer(hwnd,7);KillTimer(hwnd,8);if(GetCapture()==hwnd)ReleaseCapture();dragging=false;HoldDock(false);
             if(NativeLowPower(app.model))NativeInteractionMotion::Opacity(app.graphics.compositor,root,0,NativeContextMotion::CloseMs);else NativeContextMotion::Exit(app.graphics.compositor,root,false);
             if(SetTimer(hwnd,8,NativeContextMotion::CloseMs+16,nullptr))return;
         }
         JsonObject detail;detail.Insert(L"force",JsonValue::CreateBooleanValue(force));app.Telemetry(L"recovery-close-start",detail);
-        closing=false;++generation;auto old=hwnd;hwnd=nullptr;if(GetCapture()==old)ReleaseCapture();busy=dragging=menu=false;dragRevision=0;KillTimer(old,7);KillTimer(old,8);opening=false;ResetAvoidance();glassSheet.Release(root);HoldDock(false);if(root)ReleaseNativeGlass(root,glass);
-        if(target)target.Root(nullptr);surface=nullptr;surfaceBytes=0;root=nullptr;visual=nullptr;target=nullptr;icons.Clear();painter.icons.clear();pending.clear();attempted.clear();
+        closing=false;++generation;auto old=hwnd;hwnd=nullptr;if(GetCapture()==old)ReleaseCapture();busy=dragging=menu=false;heldImage.reset();pendingOrder.clear();dragRevision=0;KillTimer(old,7);KillTimer(old,8);opening=false;ResetAvoidance();glassSheet.Release(root);HoldDock(false);if(root)ReleaseNativeGlass(root,glass);
+        if(target)target.Root(nullptr);surface=nullptr;surfaceBytes=0;root=nullptr;visual=nullptr;target=nullptr;icons.Clear();painter.icons.clear();pending.clear();attempted.clear();waiting.clear();
         WTSUnRegisterSessionNotification(old);NativeGlassStates().erase(old);DestroyWindow(old);data=nullptr;view.boards.clear();rects.clear();app.Telemetry(L"recovery-close-complete",detail);
         if(notify&&!app.stopping){JsonObject q;Put(q,L"op",std::wstring(L"recovery-open"));Put(q,L"action",std::wstring(L"close"));app.Request(q);}
     }
@@ -43,8 +60,15 @@ struct NativeRecovery {
         if(closePending)return; // A response from before topology invalidation cannot reopen this HWND.
         if(Bool(value,L"closed")){Close();return;}if(closing)Close(false,true);bool created=!hwnd;
         auto oldBoard=data?Str(data,L"board"):L"",oldFolder=data?Str(data,L"folder"):L"";int oldOffset=data?static_cast<int>(Num(data,L"offset")):0;
-        if(data&&Num(data,L"revision")!=Num(value,L"revision")){dragging=false;pressed=-1;ResetAvoidance();if(GetCapture()==hwnd)ReleaseCapture();}data=value;view.Read(value);if(!BoardView())return;painter.boardId=BoardView()->id;painter.materialPreview=true;
-        if(oldBoard!=Str(data,L"board")||oldFolder!=Str(data,L"folder")||oldOffset!=static_cast<int>(Num(data,L"offset"))){dragging=false;pressed=-1;ResetAvoidance();if(GetCapture()==hwnd)ReleaseCapture();++generation;scroll=0;selected=-1;icons.Clear();pending.clear();attempted.clear();}
+        bool sameView=data&&oldBoard==Str(value,L"board")&&oldFolder==Str(value,L"folder")&&oldOffset==static_cast<int>(Num(value,L"offset"));
+        if(sameView&&Num(value,L"revision")<Num(data,L"revision"))return;
+        if(!sameView||Num(data,L"revision")!=Num(value,L"revision")){
+            CancelDrag();
+        }
+        data=value;view.Read(value);if(!BoardView())return;
+        if(pendingOrder.size()&& (pendingOrder.size()!=BoardView()->tiles.size()||std::any_of(BoardView()->tiles.begin(),BoardView()->tiles.end(),[this](auto const &tile){return std::find(pendingOrder.begin(),pendingOrder.end(),tile.key)==pendingOrder.end();})))pendingOrder.clear();
+        painter.boardId=BoardView()->id;painter.materialPreview=true;
+        if(oldBoard!=Str(data,L"board")||oldFolder!=Str(data,L"folder")||oldOffset!=static_cast<int>(Num(data,L"offset"))){dragging=false;pressed=-1;ResetAvoidance();if(GetCapture()==hwnd)ReleaseCapture();++generation;busy=false;dragRevision=0;scroll=0;selected=-1;icons.Clear();pending.clear();attempted.clear();waiting.clear();}
         if(!hwnd){
             WNDCLASSEXW wc{sizeof(wc)};wc.hInstance=GetModuleHandleW(nullptr);wc.lpfnWndProc=Proc;wc.lpszClassName=L"MagicDisplayRecovery";wc.style=CS_DBLCLKS;wc.hCursor=LoadCursor(nullptr,IDC_ARROW);RegisterClassExW(&wc);
             hwnd=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST|WS_EX_NOREDIRECTIONBITMAP,wc.lpszClassName,L"副屏内容",WS_POPUP,0,0,1,1,nullptr,nullptr,wc.hInstance,this);if(!hwnd)throw_last_error();
@@ -60,7 +84,7 @@ struct NativeRecovery {
             // the fixed region clips the material while the text keeps growing.
             frameInset=NativeContextMotion::Gutter(std::max(width,height));int inset=static_cast<int>(std::ceil(frameInset*scale));RECT body{};GetWindowRect(hwnd,&body);
             SetWindowPos(hwnd,HWND_TOPMOST,body.left-inset,body.top-inset,w+2*inset,h+2*inset,SWP_NOACTIVATE);SetWindowRgn(hwnd,nullptr,FALSE);root.Offset({frameInset*scale,frameInset*scale,0});
-            root.Size({static_cast<float>(w),static_cast<float>(h)});visual.Size(root.Size());WTSRegisterSessionNotification(hwnd,NOTIFY_FOR_THIS_SESSION);HoldDock(true);
+            root.Size({static_cast<float>(w),static_cast<float>(h)});visual.Size(root.Size());WTSRegisterSessionNotification(hwnd,NOTIFY_FOR_THIS_SESSION);sourceDock=anchor;HoldDock(true);
             if(NativeFeedbackMotion(app.model)){root.Scale(NativeLowPower(app.model)?float3{1,1,1}:float3{.78f,.78f,1});root.Opacity(0);}
             Navigate(Str(data,L"board"),Str(data,L"folder"),static_cast<int>(Num(data,L"offset"))); // Register the verified popup HWND.
         }
@@ -69,19 +93,40 @@ struct NativeRecovery {
     void BeginOpening(){if(NativeFeedbackMotion(app.model)){opening=true;root.CenterPoint({root.Size().x/2,root.Size().y,0});root.Opacity(0);bool simple=NativeLowPower(app.model);root.Scale(simple?float3{1,1,1}:float3{.78f,.78f,1});if(simple)NativeInteractionMotion::Opacity(app.graphics.compositor,root,1,140);else NativeContextMotion::Enter(app.graphics.compositor,root,false);if(!SetTimer(hwnd,8,(simple?140:NativeContextMotion::RootMs)+16,nullptr))FinishOpening();}else FinishOpening();}
     void FinishOpening(){if(hwnd)KillTimer(hwnd,8);opening=false;if(root){root.StopAnimation(L"Scale");root.StopAnimation(L"Opacity");root.Scale({1,1,1});root.Opacity(1);}}
     void ResetAvoidance(){for(auto &[i,item]:avoidance)if(item.visual&&item.visual.Parent())item.visual.Parent().Children().Remove(item.visual);avoidance.clear();if(avoidanceLayer&&avoidanceLayer.Parent())avoidanceLayer.Parent().Children().Remove(avoidanceLayer);avoidanceLayer=nullptr;avoidanceBytes=0;baseRects.clear();previewTarget=-1;}
+    void CancelDrag(){
+        dragging=false;pressed=-1;dragRevision=0;heldImage.reset();pendingOrder.clear();
+        ResetAvoidance();if(hwnd&&GetCapture()==hwnd)ReleaseCapture();
+    }
     std::vector<std::wstring> PreviewOrder(){
-        auto b=BoardView();if(!b)return {};if(!dragging||pressed<0||pressed>=static_cast<int>(b->tiles.size())||previewTarget<0||previewTarget>=static_cast<int>(b->tiles.size())||previewTarget==pressed){std::vector<std::wstring> order;for(auto const &t:b->tiles)order.push_back(t.key);return order;}
+        auto b=BoardView();if(!b)return {};if(!pendingOrder.empty())return pendingOrder;if(!dragging||pressed<0||pressed>=static_cast<int>(b->tiles.size())||previewTarget<0||previewTarget>=static_cast<int>(b->tiles.size())||previewTarget==pressed){std::vector<std::wstring> order;for(auto const &t:b->tiles)order.push_back(t.key);return order;}
         // The backend inserts BEFORE the target, including forward moves.
         return NativeFolderPlan::Build(b->tiles,{b->tiles[pressed].key},b->tiles[pressed].key,previewTarget-(pressed<previewTarget?1:0)).order;
     }
+    void FollowPointer(float x,float y){
+        auto origin=baseRects[pressed];float scale=dpi/96;
+        float grabX=down.x/scale-frameInset-origin.left,grabY=down.y/scale-frameInset-origin.top;
+        heldBounds={x-grabX,y-grabY,x-grabX+origin.right-origin.left,y-grabY+origin.bottom-origin.top};
+        if(!hwnd||imageUnavailable)return;
+        POINT point{static_cast<LONG>(std::lround((x+frameInset)*scale)),static_cast<LONG>(std::lround((y+frameInset)*scale))};ClientToScreen(hwnd,&point);
+        struct Restore{Model &model;Board *old;~Restore(){model.overlay=old;}} restore{app.model,app.model.overlay};app.model.overlay=BoardView();
+        try{
+            if(!heldImage)heldImage=std::make_unique<TrialDragImage>(painter,hwnd,BoardView()->tiles[pressed],origin,grabX,grabY,point);
+            else heldImage->Move(point);
+        }catch(...){heldImage.reset();imageUnavailable=true;}
+    }
     void PreviewDrag(float x,float y){
-        if(!dragging||!BoardView())return;if(baseRects.empty())baseRects=rects;int target=-1;
+        if(!dragging||!BoardView()||pressed<0||pressed>=static_cast<int>(rects.size()))return;
+        bool first=baseRects.empty();if(first)baseRects=rects;
+        FollowPointer(x,y);
+        int target=-1;
         if(y>=110&&y<height-46)for(size_t i=0;i<baseRects.size();++i)if(Inside(baseRects[i],x,y)){target=static_cast<int>(i);break;}
-        if(target==previewTarget)return;auto prior=rects;previewTarget=target;Layout();
+        if(target==previewTarget){if(first||!heldImage)Draw();return;}
+        auto prior=rects;previewTarget=target;Layout();
         if(NativeMotion(app.model,true)&&root){auto &g=app.graphics;float scale=dpi/96;
             if(!avoidanceLayer){avoidanceLayer=g.compositor.CreateContainerVisual();avoidanceLayer.Size(root.Size());auto clip=g.compositor.CreateInsetClip();clip.LeftInset(16*scale);clip.TopInset(110*scale);clip.RightInset(16*scale);clip.BottomInset(47*scale);avoidanceLayer.Clip(clip);root.Children().InsertAtTop(avoidanceLayer);}auto b=BoardView();auto overlay=app.model.overlay;app.model.overlay=b;
-            try{for(int i=0;i<static_cast<int>(rects.size());++i){auto from=prior[i],to=rects[i];if((from.bottom<110||from.top>height-47)&&(to.bottom<110||to.top>height-47))continue;
+            try{for(int i=0;i<static_cast<int>(rects.size());++i){auto from=prior[i],to=rects[i];if(i==pressed||(from.bottom<110||from.top>height-47)&&(to.bottom<110||to.top>height-47))continue;
                 auto found=avoidance.find(i);if(found==avoidance.end()){
+                    if(from.left==to.left&&from.top==to.top)continue;
                     int w=static_cast<int>(std::ceil((from.right-from.left)*scale)),h=static_cast<int>(std::ceil((from.bottom-from.top)*scale));size_t cost=static_cast<size_t>(w)*h*4;if(avoidance.size()>=128||avoidanceBytes+cost>8*1024*1024)throw std::runtime_error("Avoidance budget");
                     MovingTile item;item.surface=g.composition.CreateDrawingSurface({static_cast<float>(w),static_cast<float>(h)},Windows::Graphics::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized,Windows::Graphics::DirectX::DirectXAlphaMode::Premultiplied);
                     auto draw=item.surface.as<abiComposition::ICompositionDrawingSurfaceInterop>();com_ptr<ID2D1DeviceContext> c;POINT offset{};check_hresult(draw->BeginDraw(nullptr,__uuidof(ID2D1DeviceContext),c.put_void(),&offset));
@@ -114,7 +159,7 @@ struct NativeRecovery {
     void DrawCore(){
         if(!hwnd||!visual||!BoardView()||closing||closePending)return;int w=static_cast<int>(std::ceil(width*dpi/96)),h=static_cast<int>(std::ceil(height*dpi/96));
         if(!surface){surface=app.graphics.composition.CreateDrawingSurface({static_cast<float>(w),static_cast<float>(h)},Windows::Graphics::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized,Windows::Graphics::DirectX::DirectXAlphaMode::Premultiplied);visual.Brush(app.graphics.compositor.CreateSurfaceBrush(surface));surfaceBytes=static_cast<size_t>(w)*h*4;}
-        ReleaseNativeGlass(root,glass);glassSheet.Sync(app.graphics,hwnd,root,{0,0,width,height},dpi/96,20,NativeMaterial::Menu,!NativeLowPower(app.model),visual,32*1024*1024);
+        ReleaseNativeGlass(root,glass);glassSheet.Sync(app.graphics,hwnd,root,{0,0,width,height},dpi/96,20,NativeMaterial::Menu,!NativeLowPower(app.model),visual,32*1024*1024,Preview70Theme::systemDark);
         com_ptr<ID2D1DeviceContext> c;POINT offset{};auto interop=surface.as<abiComposition::ICompositionDrawingSurfaceInterop>();check_hresult(interop->BeginDraw(nullptr,__uuidof(ID2D1DeviceContext),c.put_void(),&offset));
         bool ended=false;try{c->SetDpi(dpi,dpi);c->SetTransform(D2D1::Matrix3x2F::Translation(offset.x*96/dpi,offset.y*96/dpi));c->Clear(D2D1::ColorF(0,0));Paint(c.get());ended=true;check_hresult(interop->EndDraw());}catch(...){if(!ended)interop->EndDraw();throw;}
     }
@@ -125,7 +170,10 @@ struct NativeRecovery {
         p.Text(Str(data,L"folder").empty()?L"选择副屏 ▾":L"‹ 副屏内容",{24,76,220,103},14,p.theme.Ink());p.Text(L"恢复至…",{width-125,76,width-24,103},14,p.theme.Ink());
         p.Line(20,106,width-20,106,p.theme.Muted(),.5f);c->PushAxisAlignedClip({16,110,width-16,height-47},D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         auto b=BoardView();struct Overlay{Model &m;Board *prior;~Overlay(){m.overlay=prior;}} overlay{app.model,app.model.overlay};app.model.overlay=b;painter.icons=icons.values;painter.selected.clear();painter.contentRect={16,110,width-16,height-47};
-        for(size_t i=0;i<b->tiles.size();++i){auto r=rects[i];if(avoidance.contains(static_cast<int>(i)))continue;if(r.bottom<112||r.top>height-48)continue;if(static_cast<int>(i)==selected)painter.selected.insert(b->tiles[i].key);painter.PaintTile(c,b->tiles[i],r,static_cast<int>(i),b->tiles[i].folder.empty()&&!b->tiles[i].card);painter.selected.clear();}
+        for(size_t i=0;i<b->tiles.size();++i){auto r=rects[i];if((dragging&&pressed==static_cast<int>(i))||avoidance.contains(static_cast<int>(i)))continue;if(r.bottom<112||r.top>height-48)continue;if(static_cast<int>(i)==selected)painter.selected.insert(b->tiles[i].key);painter.PaintTile(c,b->tiles[i],r,static_cast<int>(i),b->tiles[i].folder.empty()&&!b->tiles[i].card);painter.selected.clear();}
+        if(dragging&&!heldImage&&pressed>=0&&pressed<static_cast<int>(b->tiles.size())){
+            auto &tile=b->tiles[pressed];painter.PaintTile(c,tile,heldBounds,pressed,tile.folder.empty()&&!tile.card);
+        }
         c->PopAxisAlignedClip();p.Text(note.empty()?dragging?L"放开以放到桌面 · 在面板内拖动可调整顺序":L"双击打开 · 拖到桌面取出 · 卡片取出后可直接操作":note,{20,height-38,width-174,height-8},12,p.theme.Muted());
         p.Text(L"上一批",{width-166,height-39,width-94,height-8},12,p.theme.Ink());p.Text(L"下一批",{width-88,height-39,width-16,height-8},12,p.theme.Ink());
     }
@@ -136,14 +184,72 @@ struct NativeRecovery {
     }
     void Action(std::wstring kind,std::wstring key=L"",std::wstring destination=L"",int column=-1,int row=-1,std::wstring before=L""){
         if(busy||!data||!hwnd)return;busy=true;JsonObject q;Put(q,L"op",std::wstring(L"recovery-action"));Put(q,L"window",static_cast<double>(reinterpret_cast<UINT_PTR>(hwnd)));Put(q,L"board",Str(data,L"board"));Put(q,L"kind",kind);Put(q,L"key",key);Put(q,L"expectedRevision",static_cast<double>(dragRevision?dragRevision:static_cast<long long>(Num(data,L"revision"))));if(!Str(data,L"folder").empty())Put(q,L"folder",Str(data,L"folder"));if(!destination.empty())Put(q,L"destination",destination);if(column>=0){Put(q,L"column",column);Put(q,L"row",row);}if(!before.empty())Put(q,L"before",before);auto state=life;auto epoch=generation;
-        app.Request(q,[state,epoch](JsonObject const &r){if(auto self=state->owner;self&&self->generation==epoch){self->busy=false;self->dragRevision=0;if(!self->hwnd)return;if(Bool(r,L"ok")){auto value=r.GetNamedObject(L"result");if(value.HasKey(L"boards")||Bool(value,L"closed"))self->Set(value);}else{self->note=Str(r,L"error");self->Draw();}}});
+        app.Request(q,[state,epoch](JsonObject const &r){if(auto self=state->owner;self&&self->generation==epoch){self->busy=false;self->dragRevision=0;self->pendingOrder.clear();if(!self->hwnd)return;if(Bool(r,L"ok")){auto value=r.GetNamedObject(L"result");if(value.HasKey(L"boards")||Bool(value,L"closed"))self->Set(value);}else{self->note=Str(r,L"error");self->Layout();self->Draw();}}});
     }
-    void IconsReady(){attempted.clear();RequestIcons();}
+    void IconsReady(){
+        ++iconReadyEpoch;
+        for(auto const &key:waiting)attempted.erase(key);
+        waiting.clear();RequestIcons();
+    }
+    void InvalidateImage(std::wstring const &path){
+        auto board=BoardView();if(!hwnd||!board)return;
+        JsonArray keys;auto add=[&](Tile const &tile){if(!_wcsicmp(tile.target.c_str(),path.c_str()))keys.Append(Text(tile.key));};
+        for(auto const &tile:board->tiles){add(tile);for(auto const &child:tile.items)add(child);}
+        if(keys.Size())InvalidateIcons(keys);
+    }
+    void InvalidateIcons(JsonArray const &keys){
+        if(!hwnd)return;
+        ++iconGeneration;
+        for(auto const &key:pending)attempted.erase(key);
+        pending.clear();
+        for(auto const &value:keys){std::wstring key(value.GetString());icons.Erase(key);painter.icons.erase(key);attempted.erase(key);waiting.erase(key);}
+        Draw();RequestIcons();
+    }
     void RequestIcons(){
-        if(!hwnd||!BoardView()||!pending.empty())return;JsonArray keys;auto add=[&](Tile const &t){if(keys.Size()<16&&!icons.values.contains(t.key)&&!pending.contains(t.key)&&!attempted.contains(t.key)&&HonorDesktopFile(t,HonorScheme(app.model.preferences),app.model.recycleFull).empty()){keys.Append(Text(t.key));pending.insert(t.key);attempted.insert(t.key);}};
-        for(size_t i=0;i<rects.size();++i)if(rects[i].bottom>=112&&rects[i].top<height-46){auto const &tile=BoardView()->tiles[i];if(tile.card)continue;if(tile.folder.empty())add(tile);else for(auto const &child:tile.items)add(child);}
-        if(!keys.Size())return;JsonObject q;Put(q,L"op",std::wstring(L"recovery-icons"));Put(q,L"window",static_cast<double>(reinterpret_cast<UINT_PTR>(hwnd)));Put(q,L"board",Str(data,L"board"));q.Insert(L"keys",keys);auto state=life;auto epoch=generation;
-        app.Request(q,[state,epoch](JsonObject const &r){if(auto self=state->owner;self&&self->hwnd&&self->generation==epoch){self->pending.clear();bool loaded=false;if(Bool(r,L"ok")){for(auto const &v:r.GetNamedObject(L"result").GetNamedArray(L"icons")){auto icon=v.GetObject();auto png=Str(icon,L"png");if(!png.empty()){self->icons.Load(self->app.graphics,Str(icon,L"key"),png);loaded=true;}}self->Draw();if(loaded)self->RequestIcons();}}});
+        if(!hwnd||!BoardView()||!pending.empty())return;
+        JsonArray keys;std::set<std::wstring> visible;
+        auto add=[&](Tile const &tile){
+            if(visible.size()>=128||!HonorDesktopFile(tile,HonorScheme(app.model.preferences),app.model.recycleFull).empty()||
+                !visible.insert(tile.key).second)return;
+            if(keys.Size()<16&&!icons.values.contains(tile.key)&&!attempted.contains(tile.key)){
+                keys.Append(Text(tile.key));pending.insert(tile.key);attempted.insert(tile.key);
+            }
+        };
+        for(size_t i=0;i<rects.size();++i)if(rects[i].bottom>=112&&rects[i].top<height-46){
+            auto const &tile=BoardView()->tiles[i];if(tile.card)continue;
+            if(tile.folder.empty())add(tile);
+            else{
+                auto cover=painter.PreviewFolderCover(tile,rects[i]);
+                for(int child=0;child<cover.VisibleCount(static_cast<int>(tile.items.size()));++child)add(tile.items[child]);
+            }
+        }
+        if(!keys.Size())return;
+        JsonObject request;Put(request,L"op",std::wstring(L"recovery-icons"));
+        Put(request,L"window",static_cast<double>(reinterpret_cast<UINT_PTR>(hwnd)));
+        Put(request,L"board",Str(data,L"board"));request.Insert(L"keys",keys);
+        auto state=life;auto epoch=generation,version=iconGeneration,ready=iconReadyEpoch;auto requested=pending;
+        app.Request(request,[state,epoch,version,ready,requested](JsonObject const &reply){
+            auto self=state->owner;
+            if(!self||!self->hwnd||self->generation!=epoch||self->iconGeneration!=version)return;
+            self->pending.clear();
+            if(Bool(reply,L"ok"))for(auto const &value:reply.GetNamedObject(L"result").GetNamedArray(L"icons")){
+                auto item=value.GetObject();auto key=Str(item,L"key");
+                if(!requested.contains(key))continue;
+                auto png=Str(item,L"png");
+                if(!png.empty()){
+                    self->icons.Load(self->app.graphics,key,png,false,NativeIconEdge);
+                    if(self->icons.values.contains(key)){self->attempted.erase(key);self->waiting.erase(key);}
+                }else if(Bool(item,L"pending")){
+                    if(ready!=self->iconReadyEpoch)self->attempted.erase(key);
+                    else self->waiting.insert(key);
+                }
+            }
+            self->Draw();
+            // Every completed batch advances to unattempted visible keys,
+            // including terminal failure or all-pending responses. Retry only
+            // explicit pending keys on a later readiness epoch, never per frame.
+            self->RequestIcons();
+        });
     }
     void Choose(bool restore){
         HMENU items=CreatePopupMenu();auto values=data.GetNamedArray(restore?L"screens":L"tabs");int id=1;for(auto const &v:values){auto item=v.GetObject();auto label=Str(item,restore?L"label":L"name");AppendMenuW(items,MF_STRING,id++,label.c_str());}POINT pt{};GetCursorPos(&pt);menu=true;int pick=TrackPopupMenu(items,TPM_RETURNCMD|TPM_NONOTIFY,pt.x,pt.y,0,hwnd,nullptr);menu=false;DestroyMenu(items);if(pick>0&&pick<=static_cast<int>(values.Size())){auto item=values.GetAt(pick-1).GetObject();if(restore)Action(L"restore",L"",Str(item,L"id"));else Navigate(Str(item,L"id"));}
@@ -164,15 +270,18 @@ struct NativeRecovery {
             if((self->closing||self->closePending)&&msg!=WM_TIMER&&msg!=WM_CLOSE&&msg!=WM_DESTROY&&msg!=WM_ERASEBKGND&&msg!=WM_PAINT)return msg==WM_NCHITTEST?HTTRANSPARENT:0;
             switch(msg){case WM_NCHITTEST:{POINT pt{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(h,&pt);return NativeContextMotion::Contains({pt.x*96/self->dpi-self->frameInset+4,pt.y*96/self->dpi-self->frameInset+4},{self->width+8,self->height+8},20)?HTCLIENT:HTTRANSPARENT;}
             case WM_ERASEBKGND:return 1;case WM_PAINT:{PAINTSTRUCT ps;BeginPaint(h,&ps);EndPaint(h,&ps);self->Draw();return 0;}
-            case WM_POWERBROADCAST:if(NativeLowPower(self->app.model)){self->FinishOpening();self->dragging=false;self->ResetAvoidance();self->Layout();}self->Draw();return TRUE;
+            case WM_POWERBROADCAST:if(NativeLowPower(self->app.model)){self->FinishOpening();if(!self->dragging){self->ResetAvoidance();self->Layout();}}self->Draw();return TRUE;
             case WM_CLOSE:self->Close();return 0;case WM_WTSSESSION_CHANGE:if(w==WTS_SESSION_LOCK)self->Close();return 0;case WM_TIMER:if(self->closePending)return 0;if(w==8){if(self->closing)self->Close(self->closeNotify,true);else self->FinishOpening();return 0;}if(w==7){self->ArmClock();self->Draw();}return 0;
             case WM_KEYDOWN:if(w==VK_ESCAPE){self->Close();return 0;}if(w==VK_RETURN&&self->selected>=0){auto const &tile=self->BoardView()->tiles[self->selected];if(!tile.folder.empty())self->Navigate(Str(self->data,L"board"),tile.folder);else if(!tile.card)self->Action(L"open",tile.key);}else if(w==VK_LEFT||w==VK_RIGHT||w==VK_UP||w==VK_DOWN){int count=static_cast<int>(self->BoardView()->tiles.size());if(count){int delta=w==VK_LEFT?-1:w==VK_RIGHT?1:w==VK_UP?-self->columns:self->columns;self->selected=std::clamp(self->selected<0?0:self->selected+delta,0,count-1);auto r=self->rects[self->selected];float step=self->Step();if(r.top<112)self->scroll=std::max(0,self->scroll-static_cast<int>(std::ceil((112-r.top)/step)));if(r.bottom>self->height-47)self->scroll=std::min(self->maxScroll,self->scroll+static_cast<int>(std::ceil((r.bottom-self->height+47)/step)));self->Layout();self->Draw();self->RequestIcons();}}return 0;
             case WM_MOUSEWHEEL:if(self->dragging)return 0;self->scroll=std::clamp(self->scroll-(GET_WHEEL_DELTA_WPARAM(w)>0?1:-1),0,self->maxScroll);self->Layout();self->Draw();self->RequestIcons();return 0;
             case WM_LBUTTONDBLCLK:if(self->opening)return 0;self->Click(x,y,true);return 0;
-            case WM_LBUTTONDOWN:if(self->opening)return 0;self->pressed=self->Hit(x,y);self->down={GET_X_LPARAM(l),GET_Y_LPARAM(l)};self->dragRevision=static_cast<long long>(Num(self->data,L"revision"));SetCapture(h);return 0;
-            case WM_MOUSEMOVE:if(GetCapture()==h&&self->pressed>=0&&!self->dragging&&std::hypot(static_cast<float>(GET_X_LPARAM(l)-self->down.x),static_cast<float>(GET_Y_LPARAM(l)-self->down.y))>=6*self->dpi/96){self->dragging=true;self->selected=self->pressed;self->Draw();}if(self->dragging)self->PreviewDrag(x,y);return 0;
-            case WM_LBUTTONUP:{if(self->opening)return 0;bool drag=self->dragging;int index=self->pressed;self->dragging=false;self->pressed=-1;ReleaseCapture();if(drag&&index>=0&&self->BoardView()&&index<static_cast<int>(self->BoardView()->tiles.size())){auto key=self->BoardView()->tiles[index].key;int target=self->previewTarget;self->ResetAvoidance();self->Layout();if(target>=0&&target!=index)self->Action(L"reorder",key,L"",-1,-1,self->BoardView()->tiles[target].key);else if(x<0||x>=self->width||y<0||y>=self->height){POINT pt{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ClientToScreen(h,&pt);auto hit=WindowFromPoint(pt);for(auto const &window:self->app.windows)if(window->hwnd&&(hit==window->hwnd||IsChild(window->hwnd,hit))){auto board=self->app.model.Find(window->boardId);if(!board)continue;POINT local=pt;ScreenToClient(window->hwnd,&local);float s=window->dpi/96;int col=static_cast<int>(std::floor((local.x/s-board->originX)/board->stepX)),row=static_cast<int>(std::floor((local.y/s-board->originY)/board->stepY));self->Action(L"extract",key,board->id,std::max(0,col),std::max(0,row));break;}}self->Draw();}else{self->dragRevision=0;self->Click(x,y);}return 0;}
-            case WM_CAPTURECHANGED:if(self->dragging){self->dragging=false;self->ResetAvoidance();self->Layout();self->Draw();}self->pressed=-1;return 0;
+            case WM_LBUTTONDOWN:if(self->opening||self->busy)return 0;self->imageUnavailable=false;self->pressed=self->Hit(x,y);self->down={GET_X_LPARAM(l),GET_Y_LPARAM(l)};self->dragRevision=static_cast<long long>(Num(self->data,L"revision"));SetCapture(h);return 0;
+            case WM_MOUSEMOVE:if(GetCapture()==h&&self->pressed>=0&&!self->dragging&&std::hypot(static_cast<float>(GET_X_LPARAM(l)-self->down.x),static_cast<float>(GET_Y_LPARAM(l)-self->down.y))>=6*self->dpi/96){self->dragging=true;self->selected=self->pressed;}if(self->dragging)self->PreviewDrag(x,y);return 0;
+            case WM_LBUTTONUP:{if(self->opening||self->busy)return 0;bool drag=self->dragging;int index=self->pressed;
+                if(drag){self->PreviewDrag(x,y);if(self->previewTarget>=0&&self->previewTarget!=index)self->pendingOrder=self->PreviewOrder();}
+                self->dragging=false;self->pressed=-1;self->heldImage.reset();if(GetCapture()==h)ReleaseCapture();if(drag&&index>=0&&self->BoardView()&&index<static_cast<int>(self->BoardView()->tiles.size())){auto key=self->BoardView()->tiles[index].key;int target=self->previewTarget;self->ResetAvoidance();self->Layout();if(target>=0&&target!=index)self->Action(L"reorder",key,L"",-1,-1,self->BoardView()->tiles[target].key);else if(x<0||x>=self->width||y<0||y>=self->height){POINT pt{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ClientToScreen(h,&pt);auto hit=WindowFromPoint(pt);for(auto const &window:self->app.windows)if(window->hwnd&&(hit==window->hwnd||IsChild(window->hwnd,hit))){auto board=self->app.model.Find(window->boardId);if(!board)continue;POINT local=pt;ScreenToClient(window->hwnd,&local);int col=NativeDesktopPlacement::ContainingCell(local.x,window->dpi,board->originX,board->stepX,board->gridColumns),row=NativeDesktopPlacement::ContainingCell(local.y,window->dpi,board->originY,board->stepY,board->gridRows);self->Action(L"extract",key,board->id,col,row);break;}}self->Draw();}else{self->dragRevision=0;self->Click(x,y);}return 0;}
+            case WM_CANCELMODE:self->CancelDrag();self->Layout();self->Draw();return 0;
+            case WM_CAPTURECHANGED:if(self->dragging){self->CancelDrag();self->Layout();self->Draw();}self->pressed=-1;return 0;
             case WM_RBUTTONUP:{int index=self->Hit(x,y);if(index<0)return 0;auto tile=self->BoardView()->tiles[index];HMENU items=CreatePopupMenu();AppendMenuW(items,MF_STRING,1,L"取出到主屏幕");if(tile.folder.empty()&&!tile.card)AppendMenuW(items,MF_STRING,2,L"打开");POINT pt{};GetCursorPos(&pt);self->menu=true;int pick=TrackPopupMenu(items,TPM_RETURNCMD,pt.x,pt.y,0,h,nullptr);self->menu=false;DestroyMenu(items);if(pick==2)self->Action(L"open",tile.key);else if(pick==1){auto screens=self->data.GetNamedArray(L"screens");for(auto const &v:screens){auto screen=v.GetObject();if(Bool(screen,L"primary")){self->Action(L"extract",tile.key,Str(screen,L"id"));break;}}}return 0;}
             case WM_ACTIVATE:if(LOWORD(w)==WA_INACTIVE&&!self->menu&&!self->dragging&&GetCapture()!=h){bool dock=false;if(self->app.shell)for(auto const &[id,bar]:self->app.shell->bars)if(bar->hwnd==reinterpret_cast<HWND>(l)&&bar->dock)dock=true;if(!dock)self->Close();}return 0;
             }

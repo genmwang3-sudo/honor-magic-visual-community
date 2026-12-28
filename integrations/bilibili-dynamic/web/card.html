@@ -1,0 +1,1000 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>bilibili 关注动态 · 2 行 × 4 列（待验收）</title>
+<style>
+
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  font-family:"HONOR Sans CN","HarmonyOS Sans SC",system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+  min-height:100vh;-webkit-font-smoothing:antialiased;
+  --page-bg:
+    radial-gradient(900px 560px at 78% 8%,rgba(255,255,255,.72),transparent 70%),
+    radial-gradient(700px 520px at 12% 88%,rgba(120,190,235,.38),transparent 72%),
+    linear-gradient(165deg,#cfe0ef 0%,#e6f0f8 50%,#bcd4ea 100%);
+  --page-ink:#1c1d21;
+  background:var(--page-bg);color:var(--page-ink);
+}
+body.csl-dark{
+  --page-bg:
+    radial-gradient(900px 560px at 78% 8%,rgba(120,180,255,.18),transparent 70%),
+    radial-gradient(700px 520px at 12% 88%,rgba(80,140,210,.16),transparent 72%),
+    linear-gradient(165deg,#1b2a3a 0%,#24384c 50%,#16232f 100%);
+  --page-ink:#e8eef6;
+}
+.wrap{padding:26px 30px 64px}
+.top{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;max-width:1120px;margin:0 auto 24px}
+.top h1{font-size:16px;font-weight:650;letter-spacing:.3px}
+.top .sub{font-size:11.5px;opacity:.72}
+.stage{display:flex;gap:36px;flex-wrap:wrap;justify-content:flex-start;align-items:flex-start;
+       max-width:1120px;margin:0 auto}
+.hint{max-width:1120px;margin:26px auto 0;font-size:11px;line-height:1.8;opacity:.74}
+.hint code{font-family:ui-monospace,Consolas,monospace;font-size:10.5px}
+
+
+/* ===== bilibili 关注动态卡片 2行×4列 ===== */
+.card-surface.bili{
+  position:absolute;left:0;top:0;transform-origin:top left;
+  display:flex;flex-direction:column;padding:10px 14px 8px;overflow:hidden;
+  --bl-ink:#1c1d21;
+  --bl-sub:rgba(28,29,33,.66);
+  --bl-dim:rgba(28,29,33,.42);
+  --bl-line:rgba(28,29,33,.10);
+  --bl-chip:rgba(28,29,33,.05);
+  color:var(--bl-ink);
+}
+body.csl-dark .card-surface.bili{
+  --bl-ink:#ffffff;
+  --bl-sub:rgba(255,255,255,.72);
+  --bl-dim:rgba(255,255,255,.46);
+  --bl-line:rgba(255,255,255,.12);
+  --bl-chip:rgba(255,255,255,.07);
+}
+.bili-head{flex:none;height:26px;display:flex;align-items:center;gap:7px}
+.bili-logo{display:flex;align-items:center;gap:4px;color:#FB7299;font-size:12px;font-weight:700;letter-spacing:.2px}
+.bili-logo svg{width:19px;height:19px;flex:none}
+.bili-title{font-size:12.5px;font-weight:600;letter-spacing:.5px}
+.bili-unread{margin-left:2px;padding:2px 7px;border-radius:999px;background:#FB7299;color:#fff;
+  font-size:9px;font-weight:600;white-space:nowrap}
+.bili-time{font-size:9px;color:var(--bl-dim);white-space:nowrap}
+.bili-list{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:space-around;
+  padding:3px 0}
+.bili-row{display:flex;align-items:center;gap:6px;min-width:0;
+  padding:3px 4px;border-radius:6px;cursor:pointer}
+.bili-row:hover{background:var(--bl-chip)}
+.bili-av{position:relative;width:22px;height:22px;flex:none;border-radius:50%;display:grid;place-items:center;
+  background:linear-gradient(135deg,var(--a),var(--b));color:#fff;font-size:10px;font-weight:700;overflow:hidden}
+.bili-up{width:66px;flex:none;font-size:10.5px;color:var(--bl-ink);font-weight:600;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bili-tag{flex:none;padding:1px 6px;border-radius:4px;font-size:9px;font-weight:600;color:#fff;white-space:nowrap}
+.t-video{background:#FB7299}
+.t-live{background:#FF5C5C}
+.t-article{background:#4A9BFF}
+.t-dynamic{background:#7A8CA0}
+.bili-txt{flex:1;min-width:0;font-size:10.5px;color:var(--bl-sub);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bili-when{flex:none;width:48px;text-align:right;font-size:9px;color:var(--bl-dim);white-space:nowrap}
+.bili-foot{flex:none;height:20px;display:flex;align-items:center;justify-content:space-between;
+  border-top:1px solid var(--bl-line);font-size:9.5px;color:var(--bl-dim)}
+.bili-more{color:#FB7299;font-size:10.5px;font-weight:600;cursor:pointer}
+
+</style>
+<style id="csl-style">
+/* ===== 卡片规范层 (csl-*) · 依据 2026-11-15 微博热搜卡片规范 =====
+   1 格 165.5px / 卡片 = 网格区 × 82.2% · 81.6% / 面积 67.0% / 双向居中 / 圆角 24px
+   材质默认实色(不透明无模糊)；玻璃 = .glass-tray 配方；原样 = 原型外观
+   音乐卡片单独走浅色方案（浅底深字 + 全幅淡化封面），其余卡片沿用各自主题
+   天气卡片为背景特例：天空色/高光由 data-sky 决定，不受材质档统一底色覆盖
+   特例：时钟卡片全透明，不套任何材质；音乐卡片按 card.media/v1 读封面，读不到降级
+   全部选择器加前缀，避免与原型原有 .card/.stage/.wx/.clock 等冲突 */
+:root{
+  --csl-cell:165.5px;
+  --csl-radius:24px;      /* 规范圆角（视觉值；运行时按缩放系数补偿后写入 inline） */
+  --csl-solid-light:#fafbfe;
+  --csl-solid-dark:#262830;
+}
+
+/* ---- 网格区外壳：cols×165.5 × rows×165.5，卡片在其中双向居中 ---- */
+.csl-area{
+  position:relative;flex:none;box-sizing:border-box;
+  outline:1px dashed rgba(0,140,210,.55);
+}
+body.csl-grid-on .csl-area{
+  background-image:
+    repeating-linear-gradient(to right,rgba(0,180,255,.32) 0 1px,transparent 1px var(--csl-cell)),
+    repeating-linear-gradient(to bottom,rgba(0,180,255,.32) 0 1px,transparent 1px var(--csl-cell));
+}
+/* 标注放在网格区内部左下留白里，避免与原型自带标题（多在上/下方）重叠 */
+.csl-area-tag{
+  position:absolute;left:5px;bottom:0;white-space:nowrap;z-index:2;pointer-events:none;
+  font:9px/1.45 ui-monospace,Consolas,monospace;color:#fff;
+  background:rgba(0,118,190,.90);padding:0 6px;border-radius:3px;
+}
+body:not(.csl-grid-on) .csl-area-tag{display:none}
+.csl-fit{position:absolute;transform-origin:top left;}
+/* 多卡并排：承载容器改为换行 + 顶对齐，避免 flex 居中把左侧卡片挤出视口 */
+body.csl-multi :is(.stage,.board){
+  flex-wrap:wrap!important;justify-content:flex-start!important;align-items:flex-start!important;
+}
+.csl-grid-tag{
+  position:fixed;left:12px;bottom:12px;z-index:2147483001;pointer-events:none;
+  font:11px/1.4 ui-monospace,Consolas,monospace;color:#fff;
+  background:rgba(0,118,190,.86);padding:4px 9px;border-radius:6px;
+}
+
+.csl-bar{
+  position:fixed;right:14px;bottom:14px;z-index:2147483002;width:246px;
+  font:12px/1.5 "HONOR Sans CN","HarmonyOS Sans SC",system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+  color:#eef2f8;background:rgba(20,26,38,.90);
+  -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);
+  border:1px solid rgba(255,255,255,.16);border-radius:14px;
+  box-shadow:0 10px 34px rgba(0,0,0,.34);padding:10px 11px 11px;user-select:none;
+}
+.csl-bar h4{margin:0 0 8px;font-size:12px;font-weight:650;letter-spacing:.03em;
+  display:flex;align-items:center;justify-content:space-between}
+.csl-bar h4>span{font-weight:400;opacity:.55;font-size:10px}
+.csl-toggle{border:0;background:transparent;color:inherit;cursor:pointer;font:inherit;font-size:10px;opacity:.65}
+.csl-toggle:hover{opacity:1}
+.csl-row{display:flex;align-items:center;gap:5px;margin:6px 0}
+.csl-row>label{width:34px;flex:none;opacity:.65;font-size:11px}
+.csl-seg{display:flex;flex:1;gap:3px;background:rgba(255,255,255,.07);padding:3px;border-radius:8px}
+.csl-seg button{
+  flex:1;border:0;background:transparent;color:inherit;font:inherit;font-size:11px;
+  padding:4px 2px;border-radius:6px;cursor:pointer;white-space:nowrap;transition:.15s;
+}
+.csl-seg button:hover{background:rgba(255,255,255,.10)}
+.csl-seg button[aria-pressed="true"]{background:#2b74e8;color:#fff;font-weight:600}
+.csl-note{margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.12);
+  font-size:10.5px;line-height:1.7;opacity:.78;display:none}
+.csl-bar.csl-open .csl-note{display:block}
+/* 默认收起：只留一行标题栏，避免遮挡右侧卡片；标题栏上直接显示当前状态摘要 */
+.csl-bar:not(.csl-open) .csl-row{display:none}
+.csl-note b{color:#8fd0ff;font-weight:600}
+
+/* ---- 材质档：实色（完全不透明、无模糊，复杂背景下干净） ---- */
+body.csl-solid .card-surface,
+body.csl-solid .todo,
+body.csl-solid .week,
+body.csl-solid .card,
+body.csl-solid .clock{
+  background:var(--csl-solid-light)!important;
+  background-image:none!important;
+  -webkit-backdrop-filter:none!important;backdrop-filter:none!important;
+  border-color:rgba(255,255,255,.9)!important;
+  box-shadow:0 0 0 1px rgba(33,55,82,.05),
+             0 10px 34px rgba(20,35,70,.14),
+             0 2px 6px rgba(20,35,70,.07),
+             inset 0 0 0 1px rgba(255,255,255,.7)!important;
+}
+body.csl-solid.csl-dark .card-surface,
+body.csl-solid.csl-dark .todo,
+body.csl-solid.csl-dark .week,
+body.csl-solid.csl-dark .card,
+body.csl-solid.csl-dark .clock{
+  background:var(--csl-solid-dark)!important;
+  background-image:none!important;
+  border-color:rgba(255,255,255,.10)!important;
+  box-shadow:0 0 0 1px rgba(0,0,0,.28),
+             0 10px 34px rgba(0,0,0,.40),
+             0 2px 6px rgba(0,0,0,.28),
+             inset 0 0 0 1px rgba(255,255,255,.05)!important;
+}
+/* ---- 材质档：玻璃（.glass-tray 配方） ---- */
+body.csl-glass .card-surface,
+body.csl-glass .todo,
+body.csl-glass .week,
+body.csl-glass .card,
+body.csl-glass .clock{
+  background:rgba(235,245,255,.6)!important;
+  background-image:none!important;
+  -webkit-backdrop-filter:blur(5px) saturate(125%)!important;
+  backdrop-filter:blur(5px) saturate(125%)!important;
+  border:1px solid rgba(255,255,255,.95)!important;
+  box-shadow:0 0 0 1px rgba(33,55,82,.05),
+             inset 0 0 0 1px rgba(255,255,255,.75),
+             0 14px 36px rgba(31,54,78,.11)!important;
+}
+body.csl-glass.csl-dark .card-surface,
+body.csl-glass.csl-dark .todo,
+body.csl-glass.csl-dark .week,
+body.csl-glass.csl-dark .card,
+body.csl-glass.csl-dark .clock{
+  background:rgba(38,40,48,.82)!important;
+  background-image:none!important;
+  border-color:rgba(255,255,255,.10)!important;
+  box-shadow:0 0 0 1px rgba(0,0,0,.30),
+             inset 0 0 0 1px rgba(255,255,255,.06),
+             0 10px 34px rgba(0,0,0,.42),
+             0 2px 6px rgba(0,0,0,.3)!important;
+}
+
+/* 圆角由运行时按缩放系数补偿后写 inline !important（视觉值恒为 24px） */
+
+/* ---- 天气卡片：天空色特例 ----
+   原型按 data-sky 的 8 档（晴/多云/阴/雾/雨/雪/雷雨/夜）用 --sky1/--sky2
+   生成 linear-gradient 天空，并叠加 ::before 高光与 ::after 内描边；
+   空态/加载/失败(is-plain)回落中性玻璃。天空色属内容语义、不随主题切换，
+   文字恒为白字。故材质档统一底色规则不覆盖 .wx（上方选择器组已移除 .wx），
+   保留原型自身的天气遮罩。 */
+
+/* ---- 时钟卡片：全透明特例 ----
+   原型本就无卡片底，--ink 随主题反相（浅色主题白字 / 深色主题黑字）。
+   任何材质档都不给它底色、描边、模糊、投影，避免破坏反相可读性。 */
+body .clock,
+body.csl-solid .clock,
+body.csl-solid.csl-dark .clock,
+body.csl-glass .clock,
+body.csl-glass.csl-dark .clock{
+  background:transparent!important;
+  background-image:none!important;
+  -webkit-backdrop-filter:none!important;backdrop-filter:none!important;
+  box-shadow:none!important;border:0!important;border-color:transparent!important;
+}
+
+/* ---- 音乐封面（card.media/v1）：全幅铺满但淡化为浅色背景 ----
+   卡片本身保持浅色实色底 + 深色文字；封面降低不透明度并叠加白色渐变，
+   左侧文字区几乎不透、右侧透出封面，整体呈浅色调。读不到则不插入，保持原样。 */
+.csl-cover{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
+  z-index:0;pointer-events:none;opacity:.42;filter:saturate(.9) brightness(1.12);}
+.csl-has-cover > .media{position:relative;z-index:1;}
+.csl-has-cover::after{content:"";position:absolute;inset:0;z-index:0;pointer-events:none;
+  background:linear-gradient(90deg,rgba(250,251,254,.84),rgba(250,251,254,.26));}
+/* 真实媒体接入后隐藏示意歌词（真实会话未提供歌词） */
+.csl-live-media .media-lyrics{display:none!important;}
+/* 淡化封面仍可能有暗块，给文字留一层极淡白描边 */
+.csl-has-cover .media-app,.csl-has-cover .media-main{text-shadow:0 1px 2px rgba(255,255,255,.7);}
+
+/* 深色档：封面恢复较明显，遮罩改回深色，文字/控件回到亮色，
+   否则白色渐变遮罩压在深底白字上会互相糊掉。 */
+body.csl-dark .csl-cover{opacity:.78;filter:none;}
+body.csl-dark .csl-has-cover::after{
+  background:linear-gradient(90deg,rgba(6,8,12,.82),rgba(6,8,12,.38));
+}
+body.csl-dark .card-surface.csl-has-cover{
+  --ink:#ffffff!important;
+  --ink-2:rgba(255,255,255,.82)!important;
+  --ink-3:rgba(255,255,255,.64)!important;
+  --edge:rgba(255,255,255,.24)!important;
+  --fill:rgba(255,255,255,.14)!important;
+  --fill-hi:rgba(255,255,255,.24)!important;
+  --track:rgba(255,255,255,.30)!important;
+  --bar:#ffffff!important;
+  color:#ffffff!important;
+}
+body.csl-dark .csl-has-cover .media-app,
+body.csl-dark .csl-has-cover .media-main{text-shadow:0 1px 3px rgba(0,0,0,.55);}
+
+/* ---- 天气多日预报：天空色特例（与主天气卡片 .wx 同规则） ---- */
+body .card-surface.wxm,
+body.csl-solid .card-surface.wxm,
+body.csl-solid.csl-dark .card-surface.wxm,
+body.csl-glass .card-surface.wxm,
+body.csl-glass.csl-dark .card-surface.wxm{
+  background:linear-gradient(158deg,var(--sky1,#2f7ec6) 0%,var(--sky2,#8fc6ec) 100%)!important;
+  background-image:linear-gradient(158deg,var(--sky1,#2f7ec6) 0%,var(--sky2,#8fc6ec) 100%)!important;
+  -webkit-backdrop-filter:none!important;backdrop-filter:none!important;
+  border-color:transparent!important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 12px 30px rgba(6,14,28,.32)!important;
+  color:#ffffff!important;
+}
+</style>
+
+<style id="bili-runtime-style">
+a.bili-row{text-decoration:none;color:inherit}
+a.bili-more{text-decoration:none}
+/* 头像覆盖在首字占位上；加载失败时 onerror 直接移除，露出首字，不拼接内联脚本 */
+.bili-av-img{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;
+  object-fit:cover;display:block}
+
+/* ---- 视图切换：卡片外演示栏（与天气预报卡片同一套做法） ---- */
+.viewseg{margin-left:auto;display:flex;gap:3px;padding:3px;border-radius:9px;
+  background:rgba(28,29,33,.07)}
+body.csl-dark .viewseg{background:rgba(255,255,255,.10)}
+.viewseg button{border:0;background:transparent;padding:5px 13px;border-radius:6px;
+  font:inherit;font-size:11px;color:var(--page-ink);opacity:.66;cursor:pointer;white-space:nowrap}
+.viewseg button.on{background:#fff;opacity:1;font-weight:600;box-shadow:0 1px 4px rgba(0,0,0,.13)}
+body.csl-dark .viewseg button.on{background:rgba(255,255,255,.20);color:#fff}
+
+/* ---- 头部：登录完成后显示账号头像 + 昵称 ---- */
+.bili-acct{margin-left:auto;display:flex;align-items:center;gap:4px;max-width:92px;
+  font-size:9.5px;color:var(--bl-sub);white-space:nowrap}
+.bili-acct img{width:16px;height:16px;flex:none;border-radius:50%;object-fit:cover;
+  border:1px solid rgba(251,114,153,.45)}
+.bili-acct span{overflow:hidden;text-overflow:ellipsis}
+.bili-acct.off{color:var(--bl-dim)}
+
+/* ---- 未登录：需要登录（只覆盖列表区，保留头部与底部） ---- */
+/* 不透明内嵌面板：不透出背后示例列表，避免脏背景 */
+.card-surface.bili{--bl-gate:#fafbfe}
+body.csl-dark .card-surface.bili{--bl-gate:#262830}
+.bili-gate{position:absolute;left:8px;right:8px;top:30px;bottom:24px;z-index:4;display:none;
+  flex-direction:column;align-items:center;justify-content:center;gap:5px;text-align:center;
+  background:var(--bl-gate);border:1px solid var(--bl-line);border-radius:10px}
+.bili-gate.on{display:flex}
+.bili-gate > svg{width:22px;height:22px;color:#FB7299}
+.bili-gate .gt{font-size:12px;font-weight:600;color:var(--bl-ink)}
+.bili-gate .gs{font-size:9.5px;color:var(--bl-dim)}
+.bili-btn{border:0;border-radius:999px;background:#FB7299;color:#fff;font:inherit;
+  font-size:10px;font-weight:600;padding:5px 14px;cursor:pointer;white-space:nowrap}
+.bili-btn.ghost{background:transparent;color:#5a6069;border:1px solid rgba(0,0,0,.14)}
+
+/* ---- 二维码：点击后在卡片内展开 ---- */
+.bili-qr{position:absolute;inset:0;z-index:6;display:none;align-items:center;
+  justify-content:center;background:rgba(8,12,20,.74)}
+.bili-qr.on{display:flex}
+.bili-qr-box{display:flex;align-items:center;gap:11px;background:#fff;border-radius:12px;
+  padding:10px 12px;box-shadow:0 8px 26px rgba(0,0,0,.34);max-width:94%}
+.bili-qr-box img{width:104px;height:104px;flex:none;image-rendering:pixelated;
+  border:1px solid #eceef2;border-radius:6px;background:#fff}
+.bili-qr-txt{color:#1c1d21;font-size:10px;line-height:1.6;min-width:0}
+.bili-qr-txt b{display:block;font-size:12px;margin-bottom:3px}
+.bili-qr-txt .st{margin-top:3px;color:#FB7299;font-weight:600}
+.bili-qr-txt .btnrow{display:flex;gap:6px;margin-top:7px}
+
+/* ---- 关注视图状态徽标 ---- */
+.t-s-live{background:#FF5C5C}
+.t-s-new{background:#59c9a5}
+.t-s-idle{background:#9aa2ac}
+</style>
+</head>
+<body data-theme="dark">
+<div class="wrap">
+  <header class="top">
+    <h1>bilibili 关注动态 · 2 行 × 4 列</h1>
+    <span class="sub">动态 / 关注切换 · 未登录可在卡片内扫码 · 点击每行可跳转</span>
+    <div class="viewseg" id="viewSeg">
+      <button type="button" data-view="dynamic" class="on">动态</button>
+      <button type="button" data-view="following">关注</button>
+    </div>
+  </header>
+  <div class="stage">
+    <div class="card-surface bili" style="width:376px;height:184px">
+      <div class="bili-head">
+        <span class="bili-logo"><svg viewBox="0 0 24 24" fill="none"><path d="M7 2.5l3 3M17 2.5l-3 3" stroke="#FB7299" stroke-width="2" stroke-linecap="round"/><rect x="2" y="5.5" width="20" height="15" rx="4.5" fill="#FB7299"/><path d="M8 12.5h1.6M14.4 12.5H16" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>bilibili</span>
+        <span class="bili-title">关注动态</span>
+        <span class="bili-unread" id="bili-unread">12 条未读</span>
+        <span class="bili-time" id="bili-time">刚刚更新</span>
+        <span class="bili-acct off" id="bili-acct">示例数据</span>
+      </div>
+      <div class="bili-list" id="bili-list"></div>
+      <div class="bili-foot"><span id="bili-remaining">还有 2 位 UP 主更新</span><a class="bili-more" id="bili-more" href="https://t.bilibili.com/" target="_blank" rel="noopener noreferrer">查看全部动态 ›</a></div>
+
+      <!-- 未登录：需要登录 -->
+      <div class="bili-gate" id="bili-gate">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10.5" width="16" height="10.5" rx="2.5"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/><circle cx="12" cy="15.6" r="1.2" fill="currentColor" stroke="none"/></svg>
+        <div class="gt">需要登录</div>
+        <div class="gs">登录后查看关注的 UP 主动态</div>
+        <button class="bili-btn" id="btnQr" type="button">展开登录二维码</button>
+      </div>
+
+      <!-- 点击后在卡片内展开登录二维码 -->
+      <div class="bili-qr" id="bili-qr">
+        <div class="bili-qr-box">
+          <img id="qrImg" alt="B 站登录二维码">
+          <div class="bili-qr-txt">
+            <b>扫码登录 bilibili</b>
+            <div>用 B 站 App 扫码并确认</div>
+            <div class="st" id="qrMsg">正在申请二维码…</div>
+            <div class="btnrow">
+              <button class="bili-btn ghost" id="btnQrClose" type="button">收起</button>
+              <button class="bili-btn" id="btnQrReload" type="button">刷新二维码</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="hint">闭环：<b>未登录</b> → 卡片内显示「需要登录」，点<b>「展开登录二维码」</b>在卡片内扫码 → B 站 App 确认 → <b>登录完成</b>后头部显示账号头像与昵称，服务端后台串行同步动态与关注列表 → 展示关注 UP 主的<b>真实头像与状态</b>（直播中 / 有更新 / 暂无新动态）。顶部可切「动态 / 关注」两个视图。<br>数据契约：<code>card.bilibili.dynamic/v1</code>（快照）与 <code>card.bilibili.following/v1</code>（关注账号）；关注列表只在登录成功后低频拉取一次并缓存，状态由本地动态聚合，不额外请求 B 站。服务未启动时降级为内置示意数据，外观与布局不变。<br>规格：设计单位 <code>376×184</code> → 规范重排 <code>544×270</code>，网格区 <code>662×331</code>，面积 <b>67.0%</b>、双向居中、圆角 <b>24px</b>。浅色档浅底深字、深色档深底白字；B 站粉 <code>#FB7299</code> 为语义色不随主题变。</p>
+</div>
+<script id="csl-runtime">
+/* 卡片规范层运行时：IIFE 隔离，不复用原型内部变量 */
+(function(){
+  'use strict';
+  var html=document.documentElement, body=document.body;
+
+  /* ===================== 1. 布局引擎：按微博规范重排 ===================== */
+  var CELL=165.5, RW=.822, RH=.816, RADIUS=24, UNIT=96, INSET=8;
+  var SEL='.card-surface,.wx,.todo,.week,.card,.clock';
+  var recs=[];
+
+  function fnum(v){ var n=parseFloat(v); return isNaN(n)?0:n; }
+  /* 卡片原始设计尺寸。优先级：
+     ① card.style.width/height —— 目标值，不受 transition 影响（时钟有 width/height 过渡，
+        在 MutationObserver 回调里读 offsetWidth 会拿到过渡起点，导致重排滞后一拍）
+     ② .slot 内联 --w/--h —— AI/荣耀/音乐
+     ③ offsetWidth/Height —— 其余（不受 transform 影响） */
+  function sizeOf(card,host){
+    var iw=fnum(card.style.width), ih=fnum(card.style.height);
+    if(iw>0&&ih>0) return [iw,ih];
+    var cs=getComputedStyle(host);
+    var w=fnum(cs.getPropertyValue('--w')), h=fnum(cs.getPropertyValue('--h'));
+    if(w>0&&h>0) return [w,h];
+    return [card.offsetWidth||host.offsetWidth, card.offsetHeight||host.offsetHeight];
+  }
+  function layout(rec){
+    var s=sizeOf(rec.card,rec.host), w0=s[0], h0=s[1];
+    if(!w0||!h0) return;
+    /* 原型尺寸 = 96×列−8 / 96×行−8 → 反推规格 */
+    var cols=Math.max(1,Math.min(8,Math.round((w0+INSET)/UNIT)));
+    var rows=Math.max(1,Math.min(8,Math.round((h0+INSET)/UNIT)));
+    var gw=cols*CELL, gh=rows*CELL;
+    var cw=Math.round(gw*RW), ch=Math.round(gh*RH);
+    var left=(gw-cw)/2, top=(gh-ch)/2;
+    var sx=cw/w0, sy=ch/h0;
+    rec.area.style.width=gw+'px'; rec.area.style.height=gh+'px';
+    rec.fit.style.width=w0+'px';  rec.fit.style.height=h0+'px';
+    rec.fit.style.left=left+'px'; rec.fit.style.top=top+'px';
+    rec.fit.style.transform='scale('+sx.toFixed(5)+','+sy.toFixed(5)+')';
+    /* 卡片自身被 fit 缩放，故写入补偿值，使视觉圆角恒为 24px */
+    rec.card.style.setProperty('border-radius',(RADIUS/sx).toFixed(2)+'px','important');
+    rec.tag.textContent=cols+'×'+rows+' · 网格区 '+(+gw.toFixed(1))+'×'+(+gh.toFixed(1))
+      +' → 卡片 '+cw+'×'+ch+' · '+(cw*ch/(gw*gh)*100).toFixed(1)+'% · 圆角 24px';
+  }
+  function build(card){
+    /* 有 .slot 的原型：整块占位槽一起搬，避免 absolute 卡片失去定位父级 */
+    var host=card.closest('.slot')||card;
+    var area=document.createElement('div'); area.className='csl-area';
+    var tag=document.createElement('span'); tag.className='csl-area-tag';
+    var fit=document.createElement('div');  fit.className='csl-fit';
+    host.parentNode.insertBefore(area,host);
+    fit.appendChild(host);
+    area.appendChild(tag); area.appendChild(fit);
+    /* 原型 .slot/.card-surface 用 --z 做 DPI 缩放，锁定为 1 以免与规范尺寸叠加 */
+    if(host!==card) host.style.setProperty('--z','1','important');
+    var rec={card:card,host:host,area:area,fit:fit,tag:tag};
+    recs.push(rec); layout(rec);
+  }
+  [].slice.call(document.querySelectorAll(SEL)).forEach(build);
+
+  /* 原型切规格（时钟 setGrid / 天气 setSize / 周视图 tight）会改 class 或 inline style：
+     重新按新尺寸算网格区与缩放。disconnect→改→observe 防止自触发循环 */
+  var layoutMO=new MutationObserver(function(){
+    layoutMO.disconnect();
+    recs.forEach(layout);
+    watchLayout();
+  });
+  function watchLayout(){
+    recs.forEach(function(r){
+      layoutMO.observe(r.card,{attributes:true,attributeFilter:['style','class']});
+    });
+  }
+  watchLayout();
+  if(recs.length>1) body.classList.add('csl-multi');
+
+  /* ===================== 2. 状态工具条 ===================== */
+  var mode = body.hasAttribute('data-theme') ? 'body-theme'
+           : (html.hasAttribute('data-mode') && !html.hasAttribute('data-theme')) ? 'html-mode'
+           : 'html-theme';
+  function curTheme(){
+    if(mode==='body-theme') return body.getAttribute('data-theme')==='light'?'light':'dark';
+    if(mode==='html-mode')  return html.getAttribute('data-mode')==='dark'?'dark':'light';
+    return html.getAttribute('data-theme')==='light'?'light':'dark';
+  }
+  function setTheme(v){
+    if(mode==='body-theme') body.setAttribute('data-theme',v);
+    else if(mode==='html-mode') html.setAttribute('data-mode',v);
+    else html.setAttribute('data-theme',v);
+  }
+  /* 只有音乐卡片（卡片内含 .media）默认浅色；其余卡片沿用原型默认主题。
+     用户可在工具条切回深色，音乐卡片深色档会自动换回深色遮罩+亮色文字。 */
+  var isMusic=!!document.querySelector('.card-surface .media');
+  var S={grid:1, cell:'165.5', mat:'solid', theme:isMusic?'light':curTheme()};
+  if(isMusic){
+    if(curTheme()!=='light') setTheme('light');
+    [].forEach.call(document.querySelectorAll('[data-theme-set]'),function(b){
+      b.setAttribute('aria-pressed',String(b.getAttribute('data-theme-set')==='light'));
+    });
+  }
+
+  var tag=document.createElement('div'); tag.className='csl-grid-tag';
+  var bar=document.createElement('div'); bar.className='csl-bar';
+  bar.innerHTML=
+    '<h4>卡片规范层 <span class="csl-mini"></span><button class="csl-toggle" type="button">展开</button></h4>'+
+    '<div class="csl-row"><label>网格</label><div class="csl-seg" data-k="grid">'+
+      '<button type="button" data-v="1">开</button><button type="button" data-v="0">关</button></div></div>'+
+    '<div class="csl-row"><label>格宽</label><div class="csl-seg" data-k="cell">'+
+      '<button type="button" data-v="165.5">165.5</button><button type="button" data-v="96">96</button></div></div>'+
+    '<div class="csl-row"><label>材质</label><div class="csl-seg" data-k="mat">'+
+      '<button type="button" data-v="origin">原样</button><button type="button" data-v="solid">实色</button>'+
+      '<button type="button" data-v="glass">玻璃</button></div></div>'+
+    '<div class="csl-row"><label>主题</label><div class="csl-seg" data-k="theme">'+
+      '<button type="button" data-v="light">浅色</button><button type="button" data-v="dark">深色</button></div></div>'+
+    '<div class="csl-note">'+
+      '1 格 <b>165.5px</b> · 卡片 = 网格区 × <b>82.2% / 81.6%</b><br>'+
+      '面积 <b>67.0%</b> · 双向居中 · 圆角 <b>24px</b><br>'+
+      '规格由原型 96 设计单位反推（4×2→544×270 等）<br>'+
+      '内部内容随卡片整体等比缩放，写死 px 不错位<br>'+
+      '默认<b>实色</b>（不透明无模糊）；玻璃 = .glass-tray 配方<br>'+
+      '60% 底 / 5px 模糊 / 95% 亮边 / 75% 内高光 / 5% 外轮廓<br>'+
+      '格宽 96 = 原型原单位，仅切换网格线间距作对照<br>'+
+      '天气天空色由 data-sky 决定(8档)；<b>时钟为全透明特例</b><br>'+
+      '音乐：<b>card.media/v1</b> 读封面，读不到自动降级<br>'+
+      '本页主题机制：<b>'+mode+'</b>'+
+    '</div>';
+  body.appendChild(tag); body.appendChild(bar);
+
+  function apply(){
+    body.classList.toggle('csl-grid-on', !!S.grid);
+    html.style.setProperty('--csl-cell', S.cell+'px');
+    tag.textContent='1 格 '+S.cell+'px'+(S.cell==='96'?'（原型原单位·仅网格线）':'（当前规范）');
+    body.classList.remove('csl-solid','csl-glass');
+    if(S.mat==='solid') body.classList.add('csl-solid');
+    if(S.mat==='glass') body.classList.add('csl-glass');
+    body.classList.toggle('csl-dark', S.theme==='dark');
+    var mini=bar.querySelector('.csl-mini');
+    if(mini) mini.textContent=(S.mat==='solid'?'实色':S.mat==='glass'?'玻璃':'原样')
+      +' · '+(S.theme==='dark'?'深色':'浅色')+' · '+S.cell;
+    var segs=bar.querySelectorAll('.csl-seg');
+    Array.prototype.forEach.call(segs,function(seg){
+      var k=seg.getAttribute('data-k');
+      Array.prototype.forEach.call(seg.querySelectorAll('button'),function(b){
+        b.setAttribute('aria-pressed',String(String(S[k])===b.getAttribute('data-v')));
+      });
+    });
+  }
+  bar.addEventListener('click',function(e){
+    var b=e.target.closest('button'); if(!b) return;
+    if(b.className==='csl-toggle'){
+      b.textContent=bar.classList.toggle('csl-open')?'收起':'展开'; return;
+    }
+    var seg=b.closest('.csl-seg'); if(!seg) return;
+    var k=seg.getAttribute('data-k'), v=b.getAttribute('data-v');
+    if(k==='grid') S.grid=+v;
+    else if(k==='theme'){ S.theme=v; setTheme(v); }
+    else S[k]=v;
+    apply();
+  });
+  /* 与页面原有主题按钮双向同步 */
+  var themeMO=new MutationObserver(function(){ S.theme=curTheme(); apply(); });
+  themeMO.observe(html,{attributes:true,attributeFilter:['data-theme','data-mode']});
+  themeMO.observe(body,{attributes:true,attributeFilter:['data-theme']});
+  apply();
+
+  /* ===================== 3. card.media/v1 通用媒体接入层 =====================
+     与播放器无关：provider 按优先级尝试，任一个返回统一契约即可用；
+     全链路读不到 → 降级，不改动原型示意数据与外观。
+     封面单独探测，加载失败同样只降级封面（保持现在的样子）。
+     数据源：media_read.py（Windows GSMTC，QQ音乐/网易云/Spotify/浏览器通吃）。 */
+  (function(){
+    var cards=[].slice.call(document.querySelectorAll('.card-surface'));
+    if(!cards.some(function(c){return !!c.querySelector('.media');})) return;
+    var SCHEMA='card.media/v1';
+
+    var snap=window.__CARD_MEDIA_SNAPSHOT__||null;
+
+    function norm(o){
+      if(!o||typeof o!=='object') return null;
+      return {schema:SCHEMA,source:o.source||'provider',appId:o.appId||'',
+        title:o.title||'',artist:o.artist||'',album:o.album||'',
+        status:o.status||'',positionMs:o.positionMs||0,durationMs:o.durationMs||0,
+        cover:o.cover||null};
+    }
+    function withTimeout(p,ms){
+      return new Promise(function(res){
+        var done=false,t=setTimeout(function(){if(!done){done=true;res(null);}},ms);
+        p.then(function(v){if(!done){done=true;clearTimeout(t);res(v);}})
+         .catch(function(){if(!done){done=true;clearTimeout(t);res(null);}});
+      });
+    }
+    /* 可插拔 provider：新增来源只需往这里加一项，统一返回 card.media/v1 */
+    var providers=[
+      {name:'localService',read:function(){
+        return withTimeout(fetch('http://127.0.0.1:8765/media',{cache:'no-store'})
+          .then(function(r){return r.ok?r.json():null;}).then(norm),600);
+      }},
+      {name:'snapshot',read:function(){return Promise.resolve(norm(snap));}},
+      {name:'mediaSession',read:function(){
+        var md=navigator.mediaSession&&navigator.mediaSession.metadata;
+        if(!md) return Promise.resolve(null);
+        var art=md.artwork&&md.artwork[0]?md.artwork[0].src:null;
+        return Promise.resolve(norm({source:'mediaSession',title:md.title,
+          artist:md.artist,album:md.album,cover:art}));
+      }},
+      {name:'sidecar',read:function(){
+        return withTimeout(fetch('media.snapshot.json',{cache:'no-store'})
+          .then(function(r){return r.ok?r.json():null;}).then(norm),600);
+      }}
+    ];
+    function read(){
+      var i=0;
+      function next(){
+        if(i>=providers.length) return Promise.resolve(null);
+        var p=providers[i++];
+        return Promise.resolve().then(p.read).then(function(rec){
+          if(rec&&(rec.title||rec.cover)){rec.provider=p.name;return rec;}
+          return next();
+        }).catch(function(){return next();});
+      }
+      return next();
+    }
+    function appLabel(id){
+      var m={'QQMusic.exe':'QQ音乐','cloudmusic.exe':'网易云音乐',
+             'Spotify.exe':'Spotify','msedge.exe':'浏览器'};
+      return m[id]||String(id).replace(/\.exe$/i,'').replace(/[-_]/g,' ')||'媒体';
+    }
+    function writeText(rec){
+      /* setupTitles() 会克隆标题做 marquee，克隆节点也要同步，否则滚动时露出旧的示意长标题 */
+      if(rec.title) [].forEach.call(document.querySelectorAll('.media-title-track'),
+        function(track){
+          [].forEach.call(track.querySelectorAll('.media-title-text,.marquee-clone'),
+            function(n){if(n.textContent!==rec.title) n.textContent=rec.title;});
+        });
+      /* 真实数据只取精简字段：专辑名较长，只显示艺术家，避免撑破小卡 */
+      if(rec.artist) [].forEach.call(document.querySelectorAll('.media-artist'),
+        function(n){n.textContent=rec.artist;});
+      if(rec.appId) [].forEach.call(document.querySelectorAll('.app-name'),
+        function(n){n.textContent=appLabel(rec.appId);});
+    }
+    function apply(rec){
+      /* 封面是主开关：读不到就完全不改动，严格降级成「现在的样子」。 */
+      if(!rec||!rec.cover) return;
+      var probe=new Image();
+      probe.onload=function(){
+        if(!probe.naturalWidth) return;
+        body.classList.add('csl-cover-on');
+        cards.forEach(function(card){
+          card.classList.add('csl-has-cover','csl-live-media');
+          if(card.querySelector('.csl-cover')) return;
+          var im=document.createElement('img');
+          im.className='csl-cover';im.alt='';im.src=rec.cover;
+          card.insertBefore(im,card.firstChild);
+        });
+        writeText(rec);
+        /* 原型 setupTitles() 在任何顶栏切换 / resize 时都会把标题写回 SAMPLE 示意值，
+           故在这些事件之后补写一次真实数据（capture + setTimeout 保证排在其后）。 */
+        function reassert(){ setTimeout(function(){writeText(rec);},0); }
+        document.addEventListener('click',function(e){
+          if(e.target&&e.target.closest&&e.target.closest('button')) reassert();
+        },true);
+        window.addEventListener('resize',reassert);
+      };
+      probe.onerror=function(){};     /* 封面读不到 → 降级，什么都不改 */
+      probe.src=rec.cover;
+    }
+    read().then(apply);
+    window.CardMedia={schema:SCHEMA,providers:providers,read:read,apply:apply};
+  })();
+})();
+</script>
+
+<script id="bili-dynamic-runtime">
+/* card.bilibili.dynamic/v1 + card.bilibili.following/v1 接入层
+   闭环：未登录 → 卡片内「需要登录」→ 点击展开二维码 → 扫码成功 → 显示登录账号状态
+         → 后台同步动态与关注列表 → 展示关注 UP 主的真实头像与状态。
+   服务不可达时降级内置示意数据，外观与布局完全不变（沿用 card.media/v1 的降级模式）。 */
+(function(){
+  'use strict';
+  var SCHEMA  = 'card.bilibili.dynamic/v1';
+  var FSCHEMA = 'card.bilibili.following/v1';
+  var SAMPLE = {"schema":"card.bilibili.dynamic/v1","source":"sample","updatedAt":"","updatedText":"示例数据","unread":12,"total":6,"remainingUp":2,"items":[{"id":"sample-1","author":"像素工坊","avatarText":"像","avatarUrl":"","avatarColor":["#fb7299","#f9a8c0"],"tag":"video","tagLabel":"视频","text":"这期我们把桌面完全重做了一遍","href":"https://www.bilibili.com/","dynamicHref":"https://t.bilibili.com/","when":"3分钟前"},{"id":"sample-2","author":"阿测的实验室","avatarText":"阿","avatarUrl":"","avatarColor":["#5b8cff","#8fb6ff"],"tag":"live","tagLabel":"直播中","text":"周末装机：从零装一台静音主机","href":"https://live.bilibili.com/","dynamicHref":"https://t.bilibili.com/","when":"18分钟前"},{"id":"sample-3","author":"小林放映室","avatarText":"小","avatarUrl":"","avatarColor":["#ffab4a","#ffd08a"],"tag":"article","tagLabel":"专栏","text":"一期讲透：为什么屏幕会偏色","href":"https://www.bilibili.com/read/home","dynamicHref":"https://t.bilibili.com/","when":"1小时前"},{"id":"sample-4","author":"三分钟热度","avatarText":"三","avatarUrl":"","avatarColor":["#59c9a5","#9ae3c8"],"tag":"dynamic","tagLabel":"动态","text":"新桌面截图，喜欢的自取","href":"https://t.bilibili.com/","dynamicHref":"https://t.bilibili.com/","when":"2小时前"}],"moreUrl":"https://t.bilibili.com/","moreLabel":"查看全部动态 ›","account":{"loggedIn":false,"name":null,"mid":null,"avatar":null}};
+
+  var SAMPLE_FOLLOWING = {
+    schema:FSCHEMA, source:'sample', updatedText:'示例数据', total:6, remaining:2,
+    account:{loggedIn:false,name:null,mid:null,avatar:null},
+    moreUrl:'https://space.bilibili.com/', moreLabel:'查看全部关注 ›',
+    items:[
+      {mid:'101',name:'像素工坊',avatar:'',sign:'把桌面折腾到第 100 版',status:'live',statusLabel:'直播中',text:'周末直播：重做一版桌面',when:'刚刚',href:'https://live.bilibili.com/'},
+      {mid:'102',name:'阿测的实验室',avatar:'',sign:'静音主机 / 硬件测试',status:'new',statusLabel:'有更新',text:'从零装一台静音主机',when:'18分钟前',href:'https://www.bilibili.com/'},
+      {mid:'103',name:'小林放映室',avatar:'',sign:'影像与色彩',status:'new',statusLabel:'有更新',text:'一期讲透：为什么屏幕会偏色',when:'1小时前',href:'https://www.bilibili.com/read/home'},
+      {mid:'104',name:'三分钟热度',avatar:'',sign:'随手拍 / 壁纸分享',status:'idle',statusLabel:'暂无新动态',text:'',when:'',href:'https://space.bilibili.com/'}
+    ]
+  };
+
+  var BASE = (location.protocol === 'http:' || location.protocol === 'https:')
+      ? location.origin
+      : (window.__BILI_CARD_SERVICE__ || 'http://127.0.0.1:8733');
+  var TOKEN = window.__BILI_CARD_TOKEN__
+      || (new URLSearchParams(location.search).get('token') || '');
+  var TAGS = {video:1, live:1, article:1, dynamic:1};
+  var ST = {view:'dynamic', auth:null, snap:null, following:null, serviceUp:false};
+
+  /* ---------------- 工具 ---------------- */
+  function esc(v){
+    return String(v == null ? '' : v)
+      .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+      .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+  }
+  function safeUrl(u){
+    if(typeof u !== 'string' || u.slice(0,8) !== 'https://') return '';
+    try{
+      var p = new URL(u), h = p.hostname.toLowerCase();
+      if(p.username || (p.port && p.port !== '443')) return '';
+      if(h === 'bilibili.com' || /\.bilibili\.com$/.test(h) || h === 'b23.tv') return u;
+    }catch(e){}
+    return '';
+  }
+  function safeCover(u){
+    if(typeof u !== 'string' || u.slice(0,8) !== 'https://') return '';
+    try{
+      var p = new URL(u), h = p.hostname.toLowerCase();
+      if(p.username) return '';
+      if(h === 'hdslb.com' || /\.hdslb\.com$/.test(h) ||
+         h === 'bilibili.com' || /\.bilibili\.com$/.test(h)) return u;
+    }catch(e){}
+    return '';
+  }
+  function color(c, fallback){
+    return (typeof c === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(c)) ? c : fallback;
+  }
+  function norm(o){
+    return (!o || typeof o !== 'object' || o.schema !== SCHEMA || !Array.isArray(o.items)) ? null : o;
+  }
+  function withTimeout(p, ms){
+    return new Promise(function(res){
+      var done=false, t=setTimeout(function(){if(!done){done=true;res(null);}},ms);
+      p.then(function(v){if(!done){done=true;clearTimeout(t);res(v);}})
+       .catch(function(){if(!done){done=true;clearTimeout(t);res(null);}});
+    });
+  }
+  function query(path){
+    return path + (TOKEN ? ((path.indexOf('?')>=0?'&':'?') + 'token=' + encodeURIComponent(TOKEN)) : '');
+  }
+  function api(path, opts){
+    return fetch(BASE + query(path), Object.assign({cache:'no-store'}, opts||{}))
+      .then(function(r){ if(!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+  }
+  function apiSafe(path, opts, ms){
+    return withTimeout(api(path, opts), ms || 2000);
+  }
+
+  /* ---------------- 登录账号状态（头像 + 昵称） ---------------- */
+  function setAccount(auth){
+    var el = document.getElementById('bili-acct');
+    if(!el) return;
+    if(!auth){ el.className='bili-acct off'; el.textContent='示例数据'; return; }
+    if(!auth.loggedIn){ el.className='bili-acct off'; el.textContent='未登录'; return; }
+    var av = safeCover(auth.avatar), name = String(auth.name || '已登录');
+    el.className = 'bili-acct';
+    el.innerHTML = (av ? '<img src="' + esc(av) + '" alt="" onerror="this.remove()">' : '')
+      + '<span>' + esc(name) + '</span>';
+  }
+
+  /* ---------------- 数据加载 ---------------- */
+  function loadDynamic(){
+    var providers = [
+      {name:'localService', read:function(){
+        return apiSafe('/api/v1/snapshot', {}, 1800).then(norm);
+      }},
+      {name:'sidecar', read:function(){
+        return withTimeout(fetch('dynamic.snapshot.json',{cache:'no-store'})
+          .then(function(r){return r.ok ? r.json() : null;}).then(norm), 1200);
+      }},
+      {name:'snapshot', read:function(){
+        return Promise.resolve(norm(window.__BILI_DYNAMIC_SNAPSHOT__ || null));
+      }},
+      {name:'sample', read:function(){ return Promise.resolve(SAMPLE); }}
+    ];
+    var i = 0;
+    function next(){
+      if(i >= providers.length) return Promise.resolve(SAMPLE);
+      var p = providers[i++];
+      return Promise.resolve().then(p.read).then(function(rec){
+        if(rec && rec.items && rec.items.length){ rec.provider = p.name; return rec; }
+        return next();
+      }).catch(function(){ return next(); });
+    }
+    return next();
+  }
+
+  function loadFollowing(){
+    return apiSafe('/api/v1/following', {}, 1800).then(function(r){
+      if(r && r.schema === FSCHEMA && Array.isArray(r.items)) return r;
+      if(ST.serviceUp){
+        /* 服务已起但关注列表还没同步到（刚登录 / 拉取失败）→ 空态，不伪造账号 */
+        return {schema:FSCHEMA, source:'bili-dynamic-card', items:[], total:0, remaining:0,
+                updatedText:'等待同步关注列表', moreUrl:'https://space.bilibili.com/',
+                moreLabel:'查看全部关注 ›'};
+      }
+      return SAMPLE_FOLLOWING;
+    });
+  }
+
+  /* ---------------- 渲染 ---------------- */
+  function hashColor(name){
+    var pal = [['#fb7299','#f9a8c0'],['#5b8cff','#8fb6ff'],['#ffab4a','#ffd08a'],
+               ['#59c9a5','#9ae3c8'],['#a887f5','#d0beff'],['#3fb0d8','#9adcf0']];
+    var s = 0, t = String(name || '');
+    for(var i=0;i<t.length;i++) s += t.charCodeAt(i);
+    return pal[s % pal.length];
+  }
+  function avatarInner(it){
+    /* 首字占位常驻，头像作为覆盖层；加载失败只移除 <img>，不拼接内联脚本，
+       避免把带引号的文本塞进 onerror 造成属性截断 / 语法错误。 */
+    var raw = (it.avatarUrl !== undefined) ? it.avatarUrl : it.avatar;
+    var av = safeCover(raw);
+    var letter = esc(String(it.avatarText || it.name || 'B').slice(0,1));
+    return letter + (av
+      ? '<img class="bili-av-img" src="' + esc(av) + '" alt="" onerror="this.remove()">'
+      : '');
+  }
+  function foot(remText, moreUrl, moreLabel){
+    var rem = document.getElementById('bili-remaining');
+    var more = document.getElementById('bili-more');
+    if(rem) rem.textContent = remText;
+    if(more){ more.href = safeUrl(moreUrl) || 'https://t.bilibili.com/'; more.textContent = moreLabel; }
+  }
+
+  function renderDynamic(snap){
+    var unreadEl = document.getElementById('bili-unread');
+    var timeEl   = document.getElementById('bili-time');
+    var listEl   = document.getElementById('bili-list');
+    if(!listEl) return;
+    var unread = Math.max(0, parseInt(snap.unread, 10) || 0);
+    if(unreadEl) unreadEl.textContent = unread ? (unread + ' 条未读') : '已读完';
+    if(timeEl)   timeEl.textContent   = snap.updatedText || '刚刚更新';
+    var rem = parseInt(snap.remainingUp, 10) || 0;
+    foot(rem > 0 ? ('还有 ' + rem + ' 位 UP 主更新') : '暂无更多更新',
+         snap.moreUrl, snap.moreLabel || '查看全部动态 ›');
+
+    listEl.innerHTML = (snap.items || []).slice(0, 4).map(function(it){
+      var tag  = TAGS[it.tag] ? it.tag : 'dynamic';
+      var href = safeUrl(it.href) || safeUrl(it.dynamicHref) || 'https://t.bilibili.com/';
+      var cl   = it.avatarColor || [];
+      var a = color(cl[0], '#fb7299'), b = color(cl[1], '#f9a8c0');
+      return '<a class="bili-row" href="' + esc(href) + '" target="_blank" '
+        + 'rel="noopener noreferrer" title="' + esc(it.text) + '">'
+        + '<span class="bili-av" style="--a:' + esc(a) + ';--b:' + esc(b) + '">'
+        + avatarInner(it) + '</span>'
+        + '<span class="bili-up">' + esc(it.author) + '</span>'
+        + '<span class="bili-tag t-' + tag + '">' + esc(it.tagLabel || '动态') + '</span>'
+        + '<span class="bili-txt">' + esc(it.text) + '</span>'
+        + '<span class="bili-when">' + esc(it.when) + '</span></a>';
+    }).join('');
+  }
+
+  function renderFollowing(f){
+    var unreadEl = document.getElementById('bili-unread');
+    var timeEl   = document.getElementById('bili-time');
+    var listEl   = document.getElementById('bili-list');
+    if(!listEl) return;
+    if(unreadEl) unreadEl.textContent = (f.total || 0) + ' 位关注';
+    if(timeEl)   timeEl.textContent   = f.updatedText || '刚刚更新';
+    var rem = parseInt(f.remaining, 10) || 0;
+    foot(rem > 0 ? ('还有 ' + rem + ' 位关注') : '已显示全部',
+         f.moreUrl, f.moreLabel || '查看全部关注 ›');
+
+    var items = f.items || [];
+    if(!items.length){
+      listEl.innerHTML = '<div class="bili-row" style="justify-content:center;color:var(--bl-dim)">'
+        + '关注列表同步中，稍后自动刷新…</div>';
+      return;
+    }
+    listEl.innerHTML = items.slice(0, 4).map(function(it){
+      var st = ({live:'t-s-live', new:'t-s-new', idle:'t-s-idle'})[it.status] || 't-s-idle';
+      var href = safeUrl(it.href) || 'https://space.bilibili.com/';
+      var cl = hashColor(it.name);
+      var text = it.text || it.sign || '暂无新动态';
+      return '<a class="bili-row" href="' + esc(href) + '" target="_blank" '
+        + 'rel="noopener noreferrer" title="' + esc(text) + '">'
+        + '<span class="bili-av" style="--a:' + cl[0] + ';--b:' + cl[1] + '">'
+        + avatarInner(it) + '</span>'
+        + '<span class="bili-up">' + esc(it.name) + '</span>'
+        + '<span class="bili-tag ' + st + '">' + esc(it.statusLabel || '无') + '</span>'
+        + '<span class="bili-txt">' + esc(text) + '</span>'
+        + '<span class="bili-when">' + esc(it.when || '—') + '</span></a>';
+    }).join('');
+  }
+
+  function render(){
+    if(ST.view === 'following') renderFollowing(ST.following || SAMPLE_FOLLOWING);
+    else renderDynamic(ST.snap || SAMPLE);
+    /* 未登录：清空示例列表、去掉示例未读数，避免误导（gate 面板会盖住列表区） */
+    if(ST.auth && !ST.auth.loggedIn){
+      var list = document.getElementById('bili-list');
+      var unread = document.getElementById('bili-unread');
+      var time = document.getElementById('bili-time');
+      var rem = document.getElementById('bili-remaining');
+      if(list) list.innerHTML = '';
+      if(unread) unread.textContent = '—';
+      if(time) time.textContent = '';
+      if(rem) rem.textContent = '登录后查看关注动态';
+    }
+  }
+  function setView(v){
+    ST.view = v;
+    [].forEach.call(document.querySelectorAll('#viewSeg button'), function(b){
+      b.classList.toggle('on', b.dataset.view === v);
+    });
+    render();
+  }
+
+  /* ---------------- 未登录门 + 卡片内二维码 ---------------- */
+  var pollTimer = null;
+  function stopPoll(){ if(pollTimer){ clearInterval(pollTimer); pollTimer = null; } }
+  function showGate(){ var g=document.getElementById('bili-gate'); if(g) g.classList.add('on'); }
+  function hideGate(){ var g=document.getElementById('bili-gate'); if(g) g.classList.remove('on'); }
+  function qrMsg(t){ var e=document.getElementById('qrMsg'); if(e) e.textContent = t; }
+  function hideQr(){ stopPoll(); var q=document.getElementById('bili-qr'); if(q) q.classList.remove('on'); }
+
+  function showQr(){
+    var q = document.getElementById('bili-qr');
+    if(!q) return;
+    q.classList.add('on');
+    qrMsg('正在申请二维码…');
+    api('/api/v1/auth/qr', {method:'POST'}).then(function(r){
+      var img = document.getElementById('qrImg');
+      if(img && r && r.image) img.src = r.image;
+      qrMsg('请用 B 站 App 扫码并确认');
+      stopPoll();
+      pollTimer = setInterval(pollQr, 2000);
+    }).catch(function(e){ qrMsg('二维码获取失败：' + e.message); });
+  }
+
+  function pollQr(){
+    api('/api/v1/auth/poll', {method:'POST'}).then(function(p){
+      if(!p) return;
+      if(p.status === 'ok'){ stopPoll(); hideQr(); onLoggedIn(p); }
+      else if(p.status === 'scanned')  qrMsg('已扫码，请在手机上确认…');
+      else if(p.status === 'expired'){ stopPoll(); qrMsg('二维码已过期，请点「刷新二维码」'); }
+      else if(p.status === 'waiting')  qrMsg('等待扫码…');
+    }).catch(function(e){ qrMsg('扫码状态读取失败：' + e.message); });
+  }
+
+  function onLoggedIn(p){
+    ST.auth = p;
+    setAccount(p);       /* 登录完成：显示账号头像 + 昵称 */
+    hideGate();
+    /* 服务端后台正在串行拉关注列表 + 首轮动态；前端稍后重试读取直到数据到达 */
+    var tries = 0;
+    function pull(){
+      tries++;
+      Promise.all([loadDynamic(), loadFollowing()]).then(function(res){
+        ST.snap = res[0] || SAMPLE;
+        ST.following = res[1] || SAMPLE_FOLLOWING;
+        render();
+        var ready = (ST.following && ST.following.total > 0)
+                 || (ST.snap && ST.snap.total > 0);
+        if(!ready && tries < 6) setTimeout(pull, 1500);
+      });
+    }
+    setTimeout(pull, 1000);
+  }
+
+  /* ---------------- 启动 ---------------- */
+  function boot(){
+    apiSafe('/api/v1/auth/status', {}, 1500).then(function(auth){
+      ST.serviceUp = !!auth;      /* null = 服务不可达 */
+      ST.auth = auth;
+      setAccount(auth);
+      if(!auth){                 /* 服务未启动：降级示例，不弹登录门 */
+        hideGate();
+        return Promise.all([loadDynamic(), Promise.resolve(SAMPLE_FOLLOWING)]);
+      }
+      if(!auth.loggedIn){        /* 服务已起、未登录：卡片内显示需要登录 */
+        showGate();
+        return Promise.all([loadDynamic(), Promise.resolve(SAMPLE_FOLLOWING)]);
+      }
+      hideGate();                /* 已登录：加载动态 + 关注账号头像与状态 */
+      return Promise.all([loadDynamic(), loadFollowing()]);
+    }).then(function(res){
+      ST.snap = res[0] || SAMPLE;
+      ST.following = res[1] || SAMPLE_FOLLOWING;
+      render();
+    }).catch(function(){
+      ST.snap = SAMPLE; ST.following = SAMPLE_FOLLOWING; render();
+    });
+  }
+
+  [].forEach.call(document.querySelectorAll('#viewSeg button'), function(b){
+    b.addEventListener('click', function(){ setView(b.dataset.view); });
+  });
+  var bQr = document.getElementById('btnQr');
+  if(bQr) bQr.addEventListener('click', showQr);
+  var bClose = document.getElementById('btnQrClose');
+  if(bClose) bClose.addEventListener('click', hideQr);
+  var bReload = document.getElementById('btnQrReload');
+  if(bReload) bReload.addEventListener('click', showQr);
+
+  boot();
+  window.BiliDynamicCard = {
+    schema:SCHEMA, followingSchema:FSCHEMA, state:ST, base:BASE,
+    readDynamic:loadDynamic, readFollowing:loadFollowing, render:render,
+    setView:setView, showQr:showQr, loggedIn:onLoggedIn, setAccount:setAccount
+  };
+})();
+
+</script>
+</body>
+</html>

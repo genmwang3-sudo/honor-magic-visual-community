@@ -27,9 +27,10 @@ internal static class NativeHandoffTests{
         check("CF_HTML offsets count UTF-8 bytes for Chinese text",Encoding.UTF8.GetString(html[start..end]).StartsWith("前面的说明 ",StringComparison.Ordinal)&&Encoding.UTF8.GetString(html[..start]).EndsWith("<!--StartFragment-->",StringComparison.Ordinal));
         var safe=NativeHandoffClipboard.Prepare([new("text","<script>不执行</script>")],root,id,false);check("rich clipboard escapes user markup",safe.Html.Contains("&lt;script&gt;",StringComparison.Ordinal)&&!safe.Html.Contains("<script>",StringComparison.Ordinal));
         byte[] drop=NativeHandoffClipboard.FileDropBytes([original]);check("file drop uses wide DROPFILES and double null termination",BitConverter.ToInt32(drop,0)==20&&BitConverter.ToInt32(drop,16)==1&&Encoding.Unicode.GetString(drop[20..])==original+"\0\0");
-        var line=new Run("abcd");var paragraph=new Paragraph(line);var document=new FlowDocument(paragraph);var attachment=new InlineUIContainer(new Border{Tag=flow[1]},line.ContentStart.GetPositionAtOffset(2)!);var nodes=NativeHandoffCards.ReadDocument(document);
+        var line=new Run("abcd");var paragraph=new Paragraph(line);var document=new FlowDocument(paragraph);var attachment=new InlineUIContainer(new Border{Tag=NativeHandoffDocumentTags.Attachment(flow[1])},line.ContentStart.GetPositionAtOffset(2)!);var nodes=NativeHandoffCards.ReadDocument(document);
         check("rich editor inserts attachment at caret rather than before whole run",nodes.Select(n=>n.Type).SequenceEqual(["text","file","text"])&&nodes[0].Text=="ab"&&nodes[2].Text=="cd");
         string fake=Path.Combine(NativeHandoffStorage.DirectoryFor(root,id),"text-original.txt");File.WriteAllText(fake,"user-owned");check("unrecognized names are never eligible for recycling",!NativeHandoffStorage.Owned(root,id,fake));
         check("empty card remains empty with no demo content",NativeHandoffStorage.Read(empty,root,id).Nodes.Length==0);
+        NativeHandoffEditorTests.Run(root,id,check);
     }
 }

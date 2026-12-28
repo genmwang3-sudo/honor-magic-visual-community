@@ -8,8 +8,21 @@ public static class DesktopGroupOperationsTests
 {
     public static object Run(string root,bool physical=false,bool recycle=false)
     {
-        object layout=TestLayout(),journals=TestJournals(root),recyclePresentation=TestRecyclePresentation(root);object? transfers=physical?TestTransfers(root,recycle):null;
-        return new{allPass=true,layout,journals,recyclePresentation,transfers,systemClipboardWritten=false,scope="Pure atomic group placement and temporary owned journal fixtures; optional native multi-item drops on newly created project fixtures only"};
+        object layout=TestLayout(),journals=TestJournals(root),recyclePresentation=TestRecyclePresentation(root),references=TestMissingReferences(root);object? transfers=physical?TestTransfers(root,recycle):null;
+        return new{allPass=true,layout,journals,recyclePresentation,references,transfers,systemClipboardWritten=false,scope="Pure atomic group placement and temporary owned journal fixtures; optional native multi-item drops on newly created project fixtures only"};
+    }
+    private static object TestMissingReferences(string root)
+    {
+        string fixture=Path.Combine(root,"artifacts","folder-reference-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(fixture);
+        string target=Path.Combine(fixture,"restored.txt");
+        if(!DesktopEnumerationGuard.IsMissingLocalReference(target))throw new InvalidDataException("Missing local reference was not identified.");
+        File.WriteAllText(target,"Owned fixture");
+        if(DesktopEnumerationGuard.IsMissingLocalReference(target)||
+           DesktopEnumerationGuard.IsMissingLocalReference(Path.Combine(fixture,"missing-parent","child.txt"))||
+           DesktopEnumerationGuard.IsMissingLocalReference(@"\\unreachable\share\child.txt"))
+            throw new InvalidDataException("Existing or unverified reference was offered removal.");
+        return new{missingIdentified=true,restoredPreserved=true,unverifiedPreserved=true};
     }
     private static object TestRecyclePresentation(string root)
     {

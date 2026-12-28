@@ -2,7 +2,8 @@ import {windowsDesktopMenu} from "./windows-desktop-menu.mjs";
 import {creationPosition} from "./creation-placement.mjs";
 import {desktopMenuBounds} from "./desktop-menu-bounds.mjs";
 import {fileDropTarget} from "./file-drop-target.mjs";
-import {folderCover} from "./folder-cover.mjs";
+import {folderCover,folderCoverGrid,folderLayouts} from "./folder-cover.mjs";
+import {createFolderDrawer,wireDrawerActivation} from "./folder-drawer.mjs";
 import {menuChannel} from "./menu-channel.mjs";
 import {crossPreviewChannel,remotePlacement} from "./cross-display-preview.mjs";
 import {frame as gridFrame,position as gridPosition,placementError} from "./unified-geometry.mjs";
@@ -31,7 +32,7 @@ const session = globalThis.__MAGIC_BRIDGE, widget = Widget.self, monitorId = wid
 const frontendVersion=typeof __MAGIC_DESKTOP_VERSION__==='undefined'?'development-source':__MAGIC_DESKTOP_VERSION__;
 const grid = document.getElementById("desktop-grid"), viewport = document.getElementById("grid-viewport"), dialog = document.getElementById("folder-dialog"), status = document.getElementById("status"), menu = document.getElementById("folder-menu");
 const pageMotion=desktopPageMotion(grid);
-const motion = folderMotion(dialog), sizes = [[2, 2], [4, 2], [4, 4]];
+const motion = folderMotion(dialog);
 let model, board, byId = new Map(), selected = null, selectedTile = null, openFolderId = null, menuFolder = null;
 let gesture = null, ghost = null, scale = 1, suppressClicksUntil = 0, busy = false, updating = null, pendingUpdate = false, stopped = false, changeVersion = 0;
 let watchController = null,externalDrop=null,menus=null,windowsMenu=null,keyboard=null,outbound=null,monitorUnsubscribe=null,settingsUnsubscribe=null,desktopSettings=null;
@@ -127,7 +128,7 @@ async function mutate(kind, values = {}, text = "桌面布局已保存。") {
   busy = true;
   const moving=false;
   if(moving)message("正在移动并保存，请稍候…");
-  try { const result=await request("/grid-action", { monitorId, kind, revision: model.revision, ...values },kind==='cross-drop'?0:8000); if (kind !== "open") await update(true); message(result.physicalOperation==='recycle'?'已移入 Windows 回收站。':result.physicalOperation==='move'?'已移动到真实文件夹。':text); return true; }
+  try { const result=await request("/grid-action", { monitorId, kind, revision: model.revision, ...values },['cross-drop','dissolve','expand-windows-folder'].includes(kind)?0:8000); if (kind !== "open") await update(true); if(result.cancelled)return false; message(result.physicalOperation==='dissolve'?'Windows 文件夹已解散，内部项目已移到上一级目录。':result.physicalOperation==='recycle'?'已移入 Windows 回收站。':result.physicalOperation==='move'?'已移动到真实文件夹。':text); return true; }
   catch (error) { message(error.message, true); try { await update(true); } catch {} return false; }
   finally { busy = false; }
 }
@@ -200,10 +201,23 @@ function shortcut(id, sourceFolder = null, compact = false) {
     gesture = { kind: "item", itemId: id,itemIds:members,virtual:members.some(id=>byId.get(id)?.isVirtual), sourceFolder, pointerId: event.pointerId, x: event.clientX, y: event.clientY, offset: sourceFolder ? { x: cell() / 2, y: cell() / 2 } : grip(event,rect), source: button, active: false };
   }); return button;
 }
+const drawerViews=new Map(),drawerScrolls=new Map();
+function drawerShortcut(id){
+  const item=byId.get(id),row=node('button','drawer-app');row.type='button';row.dataset.item=id;row.draggable=false;row.title=item.name;
+  row.append(icon(id),node('span','drawer-app-name',item.name));
+  wireDrawerActivation(row,()=>void mutate('open',{itemId:id},'已请求打开：'+item.name));
+  return row;
+}
 function folderCard(folder) {
   const card = node("article", "large-folder"), footprint = board.placements[folderKey(folder.id)]; card.dataset.folder = folder.id; card.dataset.tile = folderKey(folder.id); card.tabIndex = 0; card.setAttribute("aria-label", folder.name + "，右键调整布局");
-  const cover = node("div", "folder-cover"); cover.style.gridTemplateColumns = `repeat(${footprint.w},minmax(0,1fr))`; cover.style.gridTemplateRows = `repeat(${footprint.h},minmax(0,1fr))`;
-  const content = folderCover(folder.itemIds, footprint.w, footprint.h);
+  const preview=folderCoverGrid(footprint.w,footprint.h,folder.coverLayout);card.dataset.coverLayout=folder.coverLayout??(footprint.w===2&&footprint.h===1?'row-3':'');
+  const cover = node("div", "folder-cover"); cover.style.gridTemplateColumns = `repeat(${preview.columns},minmax(0,1fr))`; cover.style.gridTemplateRows = `repeat(${preview.rows},minmax(0,1fr))`;
+  const content = folderCover(folder.itemIds, footprint.w, footprint.h,folder.coverLayout);
+  if(content.drawer){
+    const scroll=node('div','drawer-viewport');cover.append(scroll,node('span','drawer-fade drawer-fade-top'),node('span','drawer-fade drawer-fade-bottom'));
+    const key=board.boardId+':'+folder.id;
+    drawerViews.set(key,createFolderDrawer({host:scroll,ids:folder.itemIds.filter(id=>byId.has(id)),create:drawerShortcut,scrollRows:drawerScrolls.get(key)||0,save:value=>drawerScrolls.set(key,value)}));
+  }else{
   for (const id of content.direct) cover.append(shortcut(id, folder.id, true));
   for (let index = 0; index < content.empty; index++) cover.append(node("div", "empty-slot"));
   const more = node("button", "mini-open"); more.type = "button"; more.setAttribute("aria-label", "展开" + folder.name);
@@ -211,9 +225,10 @@ function folderCard(folder) {
   if (content.plus) more.append(node("span", "empty-plus", "+"));
   if (content.overflow) more.append(node("span", "more-count", "+" + content.overflow));
   more.addEventListener("click", () => openFolder(folder.id)); cover.append(more);
+  }
   const title = node("button", "folder-name", folder.name + " (" + folder.itemIds.length + ")"); title.type = "button"; title.addEventListener("click", () => openFolder(folder.id)); card.append(cover, title);
   card.addEventListener("pointerdown", event => {
-    if (event.button !== 0 || model.readOnly || event.target.closest(".icon,.mini-icon,.more-count,.empty-plus")) return;
+    if (event.button !== 0 || model.readOnly || !content.drawer&&event.target.closest(".icon,.mini-icon,.more-count,.empty-plus") || content.drawer&&event.pointerType==='touch'&&event.target.closest('.drawer-viewport')) return;
     clearGesture();hideMenu();clearSelection();selectedTile=folderKey(folder.id);selected=null;
     document.getElementById("move-screen").disabled = document.getElementById("screen-target").options.length === 0;
     const rect = card.getBoundingClientRect(); gesture = { kind: "folder", folderId: folder.id, pointerId: event.pointerId, x: event.clientX, y: event.clientY, offset: grip(event,rect), source: card, active: false };
@@ -265,13 +280,15 @@ function showItemMenu(id,x,y,sourceFolder,anchor){
   clearGesture();const items=selectedItems();
   const extras=items.length===1?[{label:'在资源管理器中显示',key:'open',run:()=>request('/action',{monitorId,kind:'reveal',itemId:id})}]:[];
   if(items.length===1&&!sourceFolder)for(const screen of model.snapshot.boards.filter(row=>row.active&&row.id!==board.boardId))extras.push({label:'移动到 '+screen.name,key:'display',run:()=>mutate('move-screen',{tileId:itemKey(id),boardId:screen.id})});
+  if(items.length===1&&byId.get(id)?.isFolder&&!byId.get(id)?.isVirtual)extras.push({label:'展开为大文件夹',key:'folder',run:()=>mutate('expand-windows-folder',{itemId:id,sourceFolder:sourceFolder||null},'已展开为大文件夹，原文件路径保持不变。')});
   void windowsMenu?.show(x,y,{item:byId.get(id),items,anchor,extras});
 }
 function showMenu(id, x, y) {
   claimMenu();
   menu.querySelectorAll(".move-screen-option").forEach(node=>node.remove());screenMenuItems(menu,folderKey(id));
   clearGesture(); menuFolder = id; selectedTile = folderKey(id); menu.hidden = false; const rect = board.placements[selectedTile];
-  for (const button of menu.querySelectorAll("button")) { button.disabled = model.readOnly; if (button.dataset.size) button.setAttribute("aria-checked", String(button.dataset.size === `${rect.w}x${rect.h}`)); }
+  const layout=board.folders.find(folder=>folder.id===id)?.coverLayout??(rect.w===2&&rect.h===1?'row-3':'');
+  for (const button of menu.querySelectorAll("button")) { button.disabled = model.readOnly; if (button.dataset.size) button.setAttribute("aria-checked", String(button.dataset.size === `${rect.w}x${rect.h}`&&button.dataset.coverLayout===layout)); }
   menu.style.left = Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8)) + "px"; menu.style.top = Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8)) + "px"; menu.querySelector("button").focus();queueRegions();
 }
 function openFolder(id) {
@@ -289,6 +306,9 @@ function renderFolder() {
   document.getElementById("move-out").disabled = model.readOnly || !folder.itemIds.includes(selected);
 }
 function render() {
+  for(const view of drawerViews.values())view.dispose();drawerViews.clear();
+  const drawerIds=new Set(board.folders.filter(folder=>folder.coverLayout==='app-drawer').map(folder=>board.boardId+':'+folder.id));
+  for(const key of drawerScrolls.keys())if(!drawerIds.has(key))drawerScrolls.delete(key);
   document.body.dataset.takeover=String(!!model.takeoverActive);
   cardHost.setActive(!!model.takeoverActive);
   grid.replaceChildren(...board.rootIds.map(id=>{const value=shortcut(id);value.dataset.tile=itemKey(id);return value;}),...board.folders.filter(folder=>!model.hiddenFolders.includes(folder.id)).map(folderCard),...cardHost.sync(board.cards,model.cardDefinitions,model.honorServices));
@@ -413,11 +433,11 @@ document.addEventListener('keydown',event=>{
   if(command&&(command==='paste'||selection.size)){event.preventDefault();void windowsMenu?.command(command,selectedItems());return;}
   if((event.key==='ContextMenu'||event.shiftKey&&event.key==='F10')&&selection.size){event.preventDefault();const anchor=dialog.open?folderContents.anchor(selection.primary):[...grid.querySelectorAll('[data-item]')].find(el=>selection.has(el.dataset.item,scope));if(anchor){const r=anchor.getBoundingClientRect();void windowsMenu?.show(r.left+12,r.top+12,{item:byId.get(anchor.dataset.item),items:selectedItems(),anchor});}}
 });
-for (const [columns, rows] of sizes) {
-  const button = node("button", null, `${rows}行 × ${columns}列`); button.dataset.size = `${columns}x${rows}`; button.setAttribute("role", "menuitemradio");
-  button.addEventListener("click", () => { const folderId = menuFolder; hideMenu(); void mutate("resize", { folderId, columns, rows }, `已切换为 ${rows}行 × ${columns}列。`); }); menu.append(button);
+for (const {columns,rows,coverLayout,label} of folderLayouts) {
+  const button = node("button", null, label); button.dataset.size = `${columns}x${rows}`;button.dataset.coverLayout=coverLayout??''; button.setAttribute("role", "menuitemradio");
+  button.addEventListener("click", () => { const folderId = menuFolder; hideMenu(); void mutate("resize", { folderId, columns, rows,coverLayout }, `已切换为 ${label}。`); }); menu.append(button);
 }
-const dissolve = node("button", "dissolve-folder", "解散大文件夹"); dissolve.setAttribute("role", "menuitem"); dissolve.addEventListener("click", () => { const folderId = menuFolder; hideMenu(); void mutate("dissolve", { folderId }, "已解散；项目回到桌面网格，文件路径保持不变。"); }); menu.append(dissolve);
+const dissolve = node("button", "dissolve-folder", "解散大文件夹"); dissolve.setAttribute("role", "menuitem"); dissolve.addEventListener("click", () => { const folderId = menuFolder; hideMenu(); void mutate("dissolve", { folderId }, "已解散虚拟大文件夹，文件路径保持不变。"); }); menu.append(dissolve);
 document.getElementById("close-folder").addEventListener("click", () => { void motion.close(); });
 dialog.addEventListener("cancel", event => { event.preventDefault(); void motion.close(); });
 dialog.addEventListener("close", () => { clearSelection();openFolderId = null; folderContents.hide();queueRegions(); });
@@ -550,7 +570,7 @@ async function main() {
   crossChannel=crossPreviewChannel({sessionId:model.sessionId,monitorId,receive:receiveCrossPreview,diagnostic:phase=>{void request("/drop-diagnostic",{monitorId,channel:"cross-preview",phase}).catch(error=>console.warn("MAGIC_CROSS_PREVIEW",error.message));}});
   message("大文件夹为虚拟分组；拖入真实文件夹会移动文件，拖入回收站会回收。双击打开，右键查看更多操作。"); void watch();
 }
-window.addEventListener("pagehide", () => { stopped = true;folderContents.dispose();pageMotion.dispose();pages.dispose();cardManager.dispose();cardHost.dispose();cardData.dispose();monitorUnsubscribe?.();settingsUnsubscribe?.();marquee?.dispose();clearGesture();clearRemotePreview();crossChannel?.close();menus?.close();windowsMenu?.dispose();keyboard?.dispose();outbound?.dispose();watchController?.abort(); externalDrop?.dispose();if(regionFrame)cancelAnimationFrame(regionFrame);motion.cancel(); resizeObserver.disconnect(); });
+window.addEventListener("pagehide", () => { stopped = true;for(const view of drawerViews.values())view.dispose();drawerViews.clear();folderContents.dispose();pageMotion.dispose();pages.dispose();cardManager.dispose();cardHost.dispose();cardData.dispose();monitorUnsubscribe?.();settingsUnsubscribe?.();marquee?.dispose();clearGesture();clearRemotePreview();crossChannel?.close();menus?.close();windowsMenu?.dispose();keyboard?.dispose();outbound?.dispose();watchController?.abort(); externalDrop?.dispose();if(regionFrame)cancelAnimationFrame(regionFrame);motion.cancel(); resizeObserver.disconnect(); });
 main().catch(error => {if(stopped)return;message("桌面连接失败：" + error.message + "。请从固定入口重试。", true); console.error("MAGIC_DESKTOP_FAILED", error.message); });
 import {installScrollbars} from '../shared/overlay-scrollbars.js';
 installScrollbars();

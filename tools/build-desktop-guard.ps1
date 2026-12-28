@@ -3,7 +3,8 @@ $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if(-not $OutputDirectory){$OutputDirectory=Join-Path $root 'experiments/desktop-guard-build'}
 $output=[IO.Path]::GetFullPath($OutputDirectory)
-if(-not $output.StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Guard output must remain in this project.'}
+. (Join-Path $root 'tools/dev/owned-build-path.ps1')
+if(-not(Test-MagicOwnedBuildPath -SourceRoot $root -Path $output -LegacyRoot $root)){throw 'Guard output must remain in its real owned build area.'}
 [void][IO.Directory]::CreateDirectory($output)
 $vswhere=Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
 $vs=& $vswhere -latest -products '*' -property installationPath

@@ -1,0 +1,94 @@
+{
+  "icon_set": "MagicVision_Lucide_v2",
+  "source": "https://github.com/lucide-icons/lucide/tree/main/icons",
+  "fallbacks": {
+    "unknown_bluetooth": "bluetooth",
+    "unknown_network": "network",
+    "unknown_audio_endpoint": "speaker",
+    "unknown_file": "file"
+  },
+  "bluetooth_device_class": {
+    "mouse": "mouse",
+    "headphones": "headphones",
+    "headset": "headset",
+    "phone": "smartphone",
+    "smartphone": "smartphone",
+    "tablet": "tablet",
+    "laptop": "laptop",
+    "computer": "laptop",
+    "speaker": "speaker",
+    "keyboard": "keyboard",
+    "gamepad": "gamepad-2",
+    "watch": "watch",
+    "printer": "printer",
+    "unknown": "bluetooth"
+  },
+  "bluetooth_radio_state": {
+    "on": "bluetooth",
+    "off": "bluetooth-off",
+    "searching": "bluetooth-searching"
+  },
+  "bluetooth_connection_state": {
+    "connected": "bluetooth-connected",
+    "disconnected": "bluetooth",
+    "pairing": "bluetooth-searching"
+  },
+  "network_medium": {
+    "wifi": "wifi",
+    "wireless_lan": "wifi",
+    "ethernet": "cable",
+    "wired": "cable",
+    "mixed_or_unknown": "network",
+    "wireless_off": "wifi-off"
+  },
+  "wifi_signal": {
+    "unknown": "wifi",
+    "strong": "wifi",
+    "medium": "wifi-high",
+    "low": "wifi-low",
+    "minimal": "wifi-zero"
+  },
+  "audio_endpoint_class": {
+    "speaker": "speaker",
+    "microphone": "mic",
+    "headphones": "headphones",
+    "headset": "headset",
+    "display_audio": "monitor",
+    "unknown": "speaker"
+  },
+  "audio_state": {
+    "master": "volume-2",
+    "low": "volume-1",
+    "muted": "volume-x",
+    "microphone": "mic",
+    "mic_muted": "mic-off"
+  },
+  "system_action": {
+    "delete": "trash",
+    "cut": "scissors",
+    "copy": "copy",
+    "paste": "clipboard-paste",
+    "rename": "pencil-line",
+    "refresh": "refresh-cw",
+    "reset": "rotate-ccw",
+    "restart": "rotate-cw",
+    "shutdown": "power",
+    "sleep": "moon",
+    "lock": "lock",
+    "quit": "log-out"
+  },
+  "precedence": [
+    "Windows 系统返回的设备/连接类型",
+    "可信的设备类别元数据",
+    "产品自定义的已保存设备类型",
+    "设备名称启发式（仅辅助）",
+    "通用回退"
+  ],
+  "do_not_infer": [
+    "不能用SSID字符串认定是否移动热点",
+    "同名蓝牙设备不一定可安全去重",
+    "audio endpoint display-name 不等于声卡能力",
+    "Wi-Fi 信号弧形数量不可虚构",
+    "不能将应用音量会话直接按进程名全部合并"
+  ]
+}

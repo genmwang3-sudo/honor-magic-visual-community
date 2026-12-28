@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://magic-community.local/schemas/card.bilibili.dynamic.item/v1.json",
+  "title": "完整动态卡片 /api/v1/cards",
+  "description": "Magic.BilibiliDynamic.Card/1 的完整结构化卡片。2×4 快照即由本结构裁剪而来。字段缺失写 null 或空串，不伪造 0。所有 URL 均经域名白名单。",
+  "type": "object",
+  "required": ["id", "type", "typeLabel", "author", "links"],
+  "properties": {
+    "id": { "type": "string", "description": "动态 id_str" },
+    "type": { "type": "string", "description": "DYNAMIC_TYPE_* 原始类型" },
+    "typeLabel": { "type": "string" },
+    "visible": { "type": "boolean" },
+    "title": { "type": "string" },
+    "text": { "type": "string" },
+    "cover": { "type": "string" },
+    "author": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" }, "name": { "type": "string" },
+        "avatar": { "type": "string" }, "spaceUrl": { "type": "string" }
+      }
+    },
+    "publishedTs": { "type": "integer", "minimum": 0 },
+    "publishedAt": { "type": "string", "description": "ISO 8601 带时区" },
+    "publishedText": { "type": "string" },
+    "action": { "type": "string" },
+    "metrics": {
+      "type": "object",
+      "properties": {
+        "like": { "type": "integer", "minimum": 0 },
+        "comment": { "type": "integer", "minimum": 0 },
+        "forward": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "links": {
+      "type": "object",
+      "required": ["dynamic", "content"],
+      "properties": {
+        "dynamic": { "type": "string", "description": "https://t.bilibili.com/{id}" },
+        "content": { "type": "string", "description": "内容页，优先接口 jump_url，其次按类型兜底" },
+        "contentLabel": { "type": "string" }
+      }
+    },
+    "origin": {
+      "type": ["object", "null"],
+      "properties": {
+        "id": { "type": "string" }, "author": { "type": "string" },
+        "dynamic": { "type": "string" }
+      }
+    },
+    "collectedAt": { "type": "string" },
+    "commentId": { "type": "string" },
+    "rid": { "type": "string" }
+  }
+}

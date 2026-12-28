@@ -1,0 +1,6 @@
+{
+  "start-view-follow": "app-window",
+  "start-view-category": "blocks",
+  "start-view-grid": "layout-grid",
+  "start-view-list": "layout-list"
+}

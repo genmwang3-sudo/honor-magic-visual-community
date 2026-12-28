@@ -1,5 +1,8 @@
 #include "providers.h"
+#include "mobile-hotspot.h"
+#include "dock-progress.h"
 #include "configuration.h"
+#include "user-picture.h"
 #include <iostream>
 #include <fstream>
 #include <filesystem>
@@ -12,8 +15,10 @@ struct Endpoint
     std::shared_ptr<AudioProvider> audio, microphone;
     std::shared_ptr<BrightnessProvider> brightness;
     std::shared_ptr<MixerProvider> mixer;
+    std::shared_ptr<ApplicationAudioProvider> applicationAudio;
     std::shared_ptr<MediaProvider> media;
     std::shared_ptr<WifiProvider> wifi;
+    std::shared_ptr<MobileHotspotProvider> mobileHotspot;
     std::shared_ptr<BluetoothProvider> bluetooth;
     std::shared_ptr<NotificationProvider> notifications;
     std::shared_ptr<ConfigurationProvider> configuration;
@@ -37,8 +42,10 @@ struct Endpoint
           brightness(owner ? owner->brightness : std::make_shared<BrightnessProvider>(b.wake)),
           microphone(owner ? owner->microphone : std::make_shared<AudioProvider>(b.wake, true)),
           mixer(owner ? owner->mixer : std::make_shared<MixerProvider>(b.wake)),
+          applicationAudio(owner ? owner->applicationAudio : std::make_shared<ApplicationAudioProvider>(b.wake)),
           media(owner ? owner->media : std::make_shared<MediaProvider>(b.wake)),
           wifi(owner ? owner->wifi : std::make_shared<WifiProvider>(b.wake)),
+          mobileHotspot(owner ? owner->mobileHotspot : std::make_shared<MobileHotspotProvider>()),
           bluetooth(owner ? owner->bluetooth : std::make_shared<BluetoothProvider>(b.wake)),
           notifications(owner ? owner->notifications : std::make_shared<NotificationProvider>(b.wake, dataDirectory)),
           configuration(owner ? owner->configuration : std::make_shared<ConfigurationProvider>(dataDirectory, b.wake)),
@@ -70,8 +77,22 @@ struct Endpoint
     }
     bool Complete(OVERLAPPED &ov, DWORD &count, DWORD timeout)
     {
-        HANDLE waits[]{ov.hEvent, parent, broker.stop};
-        DWORD result = WaitForMultipleObjects(3, waits, FALSE, timeout);
+        HANDLE waits[]{ov.hEvent, parent, broker.stop, broker.wake->volumeKeys.ReadyEvent()};
+        DWORD result = WAIT_FAILED;
+        const auto began = GetTickCount64();
+        for (;;) {
+            DWORD remaining = timeout == INFINITE ? INFINITE :
+                static_cast<DWORD>(timeout - std::min<ULONGLONG>(timeout, GetTickCount64() - began));
+            result = WaitForMultipleObjects(eventChannel ? 4 : 3, waits, FALSE, remaining);
+            if (result != WAIT_OBJECT_0 + 3) break;
+            if (remaining == 0) {
+                result = WAIT_TIMEOUT;
+                break;
+            }
+            // This event thread stays responsive to keys while awaiting the
+            // adapter's next read or a backpressured pipe write.
+            audio->ProcessKeys();
+        }
         if (result != WAIT_OBJECT_0)
         {
             CancelIoEx(pipe, &ov);
@@ -185,6 +206,7 @@ struct Endpoint
         health.Insert(L"brightness", brightness->Health());
         health.Insert(L"microphone", microphone->Health());
         health.Insert(L"mixer", mixer->Health());
+        health.Insert(L"applicationAudio", applicationAudio->Health());
         health.Insert(L"media", media->Health());
         { std::unique_lock lock(timing->wifiGate, std::try_to_lock); if(lock.owns_lock())health.Insert(L"wifi", wifi->Health()); }
         { std::unique_lock lock(timing->bluetoothGate, std::try_to_lock); if(lock.owns_lock())health.Insert(L"bluetooth", bluetooth->Health()); }
@@ -203,6 +225,8 @@ struct Endpoint
     }
     void Unsubscribe()
     {
+        audio->SetKeyCapture(false);
+        broker.ConfigureVolumeKeys(false);
         {
             JsonObject args;
             Flag(args, L"enabled", false);
@@ -212,7 +236,9 @@ struct Endpoint
         brightness->Subscribe(false);
         microphone->Subscribe(false);
         mixer->Subscribe(false);
+        applicationAudio->Subscribe(false);
         media->Subscribe(false);
+        broker.DockProgress().Subscribe(false);
         { std::scoped_lock lock(timing->wifiGate); wifi->Subscribe(false); }
         { std::scoped_lock lock(timing->bluetoothGate); bluetooth->Subscribe(false); }
         {
@@ -261,6 +287,8 @@ struct Endpoint
             return configuration->Read();
         if (op == L"configuration-write")
             return configuration->Write(args);
+        if (op == L"wifi-hotspot-read") return mobileHotspot->Read();
+        if (op == L"wifi-hotspot-set") return mobileHotspot->Set(args);
         if (op == L"wifi-read")
             return wifi->Read(args.GetNamedBoolean(L"networkDetails", false));
         if (op == L"wifi-health")
@@ -311,6 +339,13 @@ struct Endpoint
             if (op == L"notifications-clear")
                 return notifications->Clear(args);
         }
+        if (op == L"application-audio-read") return applicationAudio->Read();
+        if (op == L"application-audio-subscribe") {
+            auto before=applicationAudio->Health();auto enabled=args.GetNamedBoolean(L"enabled",false);
+            auto after=applicationAudio->Subscribe(enabled);
+            if(before.GetNamedBoolean(L"subscribed")!=after.GetNamedBoolean(L"subscribed"))broker.wake->Notify(ApplicationAudioProvider::Topic);
+            return after;
+        }
         if (op == L"mixer-read")
             return mixer->Read();
         if (op == L"mixer-subscribe")
@@ -332,14 +367,33 @@ struct Endpoint
         if(op==L"brightness-read")return brightness->Read(args.GetNamedBoolean(L"refresh",false));
         if(op==L"brightness-subscribe")return brightness->Subscribe(args.GetNamedBoolean(L"enabled",false));
         if(op==L"brightness-action")return brightness->Set(args);
+        if(op==L"user-picture-read")return ReadUserPicture(broker.wake);
         if (op == L"audio-read")
             return audio->Read();
         if (op == L"audio-health")
             return audio->Health();
         if (op == L"audio-subscribe")
             return audio->Subscribe(args.GetNamedBoolean(L"enabled", false));
+        if (op == L"audio-keys-config") {
+            bool enabled = args.GetNamedBoolean(L"enabled", false);
+            if (enabled && !args.GetNamedBoolean(L"production", false))
+                throw std::invalid_argument("Volume key capture requires explicit production selection");
+            auto result = audio->SetKeyCapture(enabled);
+            try {
+                broker.ConfigureVolumeKeys(enabled);
+            } catch (...) {
+                audio->SetKeyCapture(false);
+                throw;
+            }
+            broker.wake->Notify(2);
+            return result;
+        }
         if (op == L"audio-action")
             return audio->Set(args);
+        if (op == L"dock-progress-read")
+            return broker.DockProgress().Read();
+        if (op == L"dock-progress-subscribe")
+            return broker.DockProgress().Subscribe(args.GetNamedBoolean(L"enabled", false));
         if (op == L"media-read")
             return media->Read();
         if (op == L"media-health")
@@ -371,18 +425,28 @@ struct Endpoint
             return InputProfileSelect(args, broker);
         if (op == L"input-target")
             return broker.CaptureInputTarget(static_cast<DWORD>(args.GetNamedNumber(L"popupProcessId",0)));
-        if (op == L"input-read")
-            return InputLayouts(args.HasKey(L"windowId") ? broker.ResolveInputWindow(RequiredText(args,L"windowId")).hwnd : nullptr);
+        if (op == L"input-feedback-wake") {
+            // Reconcile demand on the separate control channel. Wake a pending
+            // next without inventing an input-switch topic or clearing real ones.
+            broker.wake->Notify(0);JsonObject result;Flag(result,L"accepted",true);return result;
+        }
+        if (op == L"input-read") {
+            auto input=InputLayouts(args.HasKey(L"windowId") ? broker.ResolveInputWindow(RequiredText(args,L"windowId")).hwnd : nullptr,
+                                    args.GetNamedBoolean(L"includeProfiles", false));
+            broker.AppendInputLocks(input);return input;
+        }
         if (op == L"input-select")
             return InputSelect(args, broker);
         if (op == L"health")
             return Health();
         if (op == L"shortcuts-config")
         {
-            bool win=args.GetNamedBoolean(L"win"), winA=args.GetNamedBoolean(L"winA");
-            if((win||winA)&&!args.GetNamedBoolean(L"production",false))
+            bool win=args.GetNamedBoolean(L"win"), winA=args.GetNamedBoolean(L"winA"), winN=args.GetNamedBoolean(L"winN",false),
+                winShiftS=args.GetNamedBoolean(L"winShiftS",false);
+            std::wstring winDDesktop(args.GetNamedString(L"winDDesktop",L""));
+            if((win||winA||winN||winShiftS||!winDDesktop.empty())&&!args.GetNamedBoolean(L"production",false))
                 throw std::invalid_argument("Shortcut capture requires explicit production selection");
-            broker.SetShortcutModes(win,winA);
+            broker.SetShortcutModes(win,winA,winN,winShiftS,winDDesktop);
             return broker.Health();
         }
         if (op == L"shortcuts-subscribe")
@@ -403,7 +467,7 @@ struct Endpoint
             // Reordering the bar republishes its subscription. Keep the sample
             // deadline; an unchanged demand must not manufacture another sample.
             if(!broker.SystemDemand()||!system)timing->lastSample = 0;
-            broker.Configure(args.GetNamedBoolean(L"windows", false), system);
+            broker.Configure(args.GetNamedBoolean(L"windows", false), system, args.GetNamedBoolean(L"input", false));
             return Health();
         }
         if (op == L"unsubscribe")
@@ -445,6 +509,9 @@ struct Endpoint
             // A false response must never acknowledge a revision that arrived
             // after the decision, otherwise the consumer can skip that event.
             auto revision = broker.Revision();
+            // Capture the cursor before applying keys. Later queued input keeps
+            // a newer revision even when this response consumes the audio topic.
+            audio->ProcessKeys();
             bool changed = revision > after || due;
             JsonObject result;
             Flag(result, L"changed", changed);
@@ -476,8 +543,15 @@ struct Endpoint
                 if (mask & 128)
                     topics.Append(JsonValue::CreateStringValue(L"bluetooth"));
                 if(mask & 2048)topics.Append(JsonValue::CreateStringValue(L"brightness"));
+                if(mask & DockProgressProvider::Topic)topics.Append(JsonValue::CreateStringValue(L"dock-progress"));
+                if(mask & ApplicationAudioProvider::Topic)topics.Append(JsonValue::CreateStringValue(L"application-audio"));
                 result.Insert(L"changedTopics", topics);
-                result.Insert(L"snapshot", broker.Snapshot(due));
+                // A trace/receipt wake alone does not invalidate window or
+                // provider snapshots. Do not redraw the Dock just to log a phase.
+                const bool desktopOnly=!due&&mask==DesktopShortcutEvents::topic;
+                if(desktopOnly)Flag(result,L"winDOnly",true);
+                else result.Insert(L"snapshot", broker.Snapshot(due));
+                broker.AppendDesktopEvents(result);
             }
             return result;
         }

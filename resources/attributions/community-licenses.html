@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <title>第三方组件与数据来源 · Magic 视界社区版</title>
+  <style>
+    :root{--text:#182237;--sub:#4b596f;--link:#075cbd;--line:#dbe1eb;--bg:#f5f7fb;--panel:#fff}
+    @media(prefers-color-scheme:dark){
+      :root{--text:#eff3fc;--sub:#bdc7d9;--link:#91c6ff;--line:#343d4d;--bg:#131821;--panel:#1d2430}
+    }
+    *{box-sizing:border-box}
+    body{margin:auto;max-width:900px;padding:clamp(22px,6vw,60px) clamp(16px,4vw,36px);background:var(--bg);color:var(--text);
+      font:15px/1.75 system-ui,"Microsoft YaHei",sans-serif;overflow-wrap:anywhere}
+    header,footer{padding-inline:4px}
+    h1,h2,p,dl{margin:0}
+    h1{font-size:clamp(24px,5vw,34px);line-height:1.28;margin:8px 0 14px}
+    h2{font-size:20px;line-height:1.45;margin-bottom:12px}
+    header>span{color:var(--link);font-weight:650}
+    nav{display:flex;gap:8px 24px;flex-wrap:wrap;margin:20px 0 26px}
+    section{background:var(--panel);border-radius:18px;border:1px solid var(--line);padding:clamp(16px,4vw,28px);margin-bottom:16px;scroll-margin:16px}
+    a{color:var(--link);text-underline-offset:.2em;text-decoration-thickness:1px}
+    a:hover{text-decoration-thickness:2px}
+    :focus-visible{outline:2px solid var(--link);outline-offset:3px}
+    dl>div{display:grid;grid-template-columns:minmax(140px,26%) 1fr;gap:4px 18px;padding:14px 0;border-top:1px solid var(--line)}
+    dl>div:last-child{padding-bottom:0}
+    dt,summary{font-weight:650}
+    dd{margin:0}
+    dd,p,footer,li span{color:var(--sub)}
+    p+p,p+dl,details{margin-top:12px}
+    summary{cursor:pointer;color:var(--link)}
+    ul{list-style:none;margin:10px 0 0;padding:0;display:grid;grid-template-columns:1fr 1fr;column-gap:30px}
+    li{display:flex;justify-content:space-between;align-items:baseline;gap:8px;border-top:1px solid var(--line);padding:6px 0;font-size:14px}
+    li span{white-space:nowrap}
+    footer{margin:22px 0 6px;font-size:14px}
+    @media(max-width:650px){dl>div,ul{grid-template-columns:1fr}nav{display:grid;grid-template-columns:1fr 1fr;column-gap:12px}}
+    @media print{body{padding:0;background:white}section{break-inside:avoid}nav{display:none}}
+  </style>
+</head>
+<body>
+  <header id="top">
+    <span>Magic 视界社区版</span>
+    <h1>第三方组件与数据来源</h1>
+    <p>社区版使用原生桌面、顶栏和 Dock。下列清单说明安装包包含哪些组件、各项数据来自哪里。</p>
+    <nav aria-label="页内导航"><a href="#runtime">运行组件</a><a href="#data">数据服务</a><a href="#assets">图标与素材</a><a href="#compat">兼容资源</a></nav>
+  </header>
+  <main>
+    <section id="runtime">
+      <h2>运行组件</h2>
+      <dl>
+        <div><dt>Windows 桌面</dt><dd>社区版采用 Win32、Windows Composition 和 .NET 10。随包提供 .NET 与 Windows Desktop 运行时（含 WPF），以及 Microsoft Visual C++ 运行库。可查看 <a href="dotnet/LICENSE.txt">.NET 许可</a>、<a href="dotnet/ThirdPartyNotices.txt">.NET 第三方声明</a>和 <a href="third-party-licenses/Microsoft-Visual-C-Runtime.txt">Visual C++ 说明</a>。</dd></div>
+        <div><dt>卡片与顶栏</dt><dd>日历使用 <a href="third-party-licenses/moment-LICENSE">Moment.js</a> 的本地化数据。顶栏取色算法参考 <a href="third-party-licenses/Fast-Average-Color.txt">fast-average-color</a>。两项均采用 MIT 许可。</dd></div>
+        <div><dt>哔哩哔哩动态</dt><dd>本地服务使用 Python、FastAPI、HTTPX、qrcode 等组件。各项许可随本地服务存放于 third-party-licenses 目录。<a href="companions/bilibili/third-party-licenses/Python-LICENSE.txt">查看 Python 许可</a></dd></div>
+        <div><dt>互联</dt><dd>接收端附有 <a href="companions/interconnect/licenses/NODE-LICENSES.txt">Node.js</a> 和 <a href="companions/interconnect/licenses/QRCODE-GENERATOR-LICENSE.txt">二维码生成库</a>的声明。华为分享使用用户另行选择的本机 HiShare 命令行程序，安装包未附带该程序。</dd></div>
+      </dl>
+    </section>
+    <section id="data">
+      <h2>数据服务</h2>
+      <p>本页可以离线阅读。打开外部链接或使用相应联网功能时才需要连接网络。</p>
+      <dl>
+        <div><dt>天气与位置</dt><dd>天气预报来自 <a href="https://open-meteo.com/">Open-Meteo</a>，城市检索基于 <a href="https://www.geonames.org/">GeoNames</a>，空气质量预报来自 <a href="https://open-meteo.com/en/docs/air-quality-api">Open-Meteo 与 CAMS ENSEMBLE</a>。数据采用 <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>，免费端点适用<a href="https://open-meteo.com/en/terms">非商业使用条款</a>。</dd></div>
+        <div><dt>热搜与动态</dt><dd>热搜榜单和热度来自<a href="https://s.weibo.com/">微博</a>。关注、账号信息及动态来自<a href="https://www.bilibili.com/">哔哩哔哩</a>。</dd></div>
+        <div><dt>音乐与歌词</dt><dd>播放信息来自 Windows 媒体会话。在线歌词通过曲名、歌手等信息向 <a href="https://lrclib.net/">LRCLIB</a> 查询。</dd></div>
+        <div><dt>更新和网络</dt><dd>版本信息来自 GitHub Releases 及项目更新清单。网络状态来自 Windows，检测网络登录页时可能访问 Microsoft 的连通性检测服务。</dd></div>
+        <div><dt>设备状态</dt><dd>电源、存储和蓝牙状态由本机系统提供。部分设备的性能模式和温度信息取自本机荣耀电脑管家组件。</dd></div>
+      </dl>
+    </section>
+    <section id="assets">
+      <h2>图标与素材</h2>
+      <p>部分原生图标由 <a href="third-party-licenses/react-icons-LICENSE">react-icons 5.7.0</a> 导出，保留原始几何形状，颜色随主题调整。另有 <a href="third-party-licenses/Lucide.txt">Lucide</a> 图标与<a href="third-party-licenses/brand-NOTICE.md">品牌图标</a>。各图标集适用各自的许可。</p>
+      <details>
+        <summary>图标集署名与许可</summary>
+        <ul>
+          <li><a href="https://fontawesome.com/">Font Awesome 5</a><span>CC BY 4.0</span></li>
+          <li><a href="https://fontawesome.com/">Font Awesome 6</a><span>CC BY 4.0</span></li>
+          <li><a href="https://ionicons.com/">Ionicons 4</a><span>MIT</span></li>
+          <li><a href="https://ionicons.com/">Ionicons 5</a><span>MIT</span></li>
+          <li><a href="https://github.com/google/material-design-icons">Material Design icons</a><span>Apache-2.0</span></li>
+          <li><a href="https://github.com/primer/octicons">GitHub Octicons</a><span>MIT</span></li>
+          <li><a href="https://lucide.dev/">Lucide</a><span>ISC</span></li>
+          <li><a href="https://game-icons.net/">Game Icons</a><span>CC BY 3.0</span></li>
+          <li><a href="https://github.com/ant-design/ant-design-icons">Ant Design Icons</a><span>MIT</span></li>
+          <li><a href="https://github.com/twbs/icons">Bootstrap Icons</a><span>MIT</span></li>
+          <li><a href="https://github.com/Remix-Design/RemixIcon">Remix Icon</a><span>Apache-2.0</span></li>
+          <li><a href="https://github.com/tailwindlabs/heroicons">Heroicons</a><span>MIT</span></li>
+          <li><a href="https://github.com/tailwindlabs/heroicons">Heroicons 2</a><span>MIT</span></li>
+          <li><a href="https://github.com/atisawd/boxicons">BoxIcons</a><span>MIT</span></li>
+          <li><a href="https://github.com/astrit/css.gg">css.gg</a><span>MIT</span></li>
+          <li><a href="https://github.com/microsoft/vscode-codicons">VS Code Icons</a><span>CC BY 4.0</span></li>
+          <li><a href="https://github.com/tabler/tabler-icons">Tabler Icons</a><span>MIT</span></li>
+          <li><a href="https://github.com/phosphor-icons/core">Phosphor Icons</a><span>MIT</span></li>
+          <li><a href="https://icons8.com/line-awesome">Icons8 Line Awesome</a><span>MIT</span></li>
+        </ul>
+        <p>署名许可全文见 <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a> 和 <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>。</p>
+      </details>
+      <p>HONOR Sans CN、荣耀图标、进场动画及相关品牌素材由荣耀享有权利。项目负责人已确认取得单独的再分发授权，范围以授权文件和各素材目录的 NOTICE 为准。</p>
+    </section>
+    <section id="compat">
+      <h2>兼容资源与历史来源</h2>
+      <p>当前桌面无需安装或启动 Seelen UI。安装包仍包含兼容用的桌面 Widget，其中使用了 <a href="third-party-licenses/widget-LICENSE-Seelen-SDK.txt">@seelen-ui/lib 2.8.4</a>（AGPL-3.0-only）、<a href="https://github.com/tauri-apps/tauri">@tauri-apps/api</a>（Apache-2.0 或 MIT）及上游圆角样式。</p>
+      <p>部分 Dock 图标、界面翻译与蓝牙分类资料保留了上游来源。请参阅 <a href="third-party-licenses/Seelen-LICENSE">Seelen UI 许可</a>和<a href="third-party-licenses/widget-THIRD-PARTY-NOTICES.md">兼容组件说明</a>。</p>
+    </section>
+  </main>
+  <footer>
+    <p>Magic 视界社区版由社区独立开发，与荣耀无隶属关系。项目原创软件代码采用 AGPL-3.0-only，第三方软件、数据、素材及商标的权利归各自权利人所有。<a href="THIRD-PARTY-NOTICES.md">第三方声明</a></p>
+    <p><a href="#top">回到顶部</a></p>
+  </footer>
+</body>
+</html>

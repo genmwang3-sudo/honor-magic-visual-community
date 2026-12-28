@@ -13,17 +13,20 @@ function Start-MagicTransition([string]$Root,[ValidateSet('entrance','exit')][st
         if(Test-Path -LiteralPath $preferencesPath){$preferences=Get-Content -LiteralPath $preferencesPath -Raw -Encoding UTF8|ConvertFrom-Json;if($preferences.WindowAnimations -eq $false){return $null}}
         $directory=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath((Join-Path $Root $pointer.entry)))
         if(-not $directory.StartsWith((Join-Path $Root 'versions')+'\',[StringComparison]::OrdinalIgnoreCase)){return $null}
-        # Pre-alpha packages cannot acknowledge the compositor blackout event.
-        # Skip their animation during upgrade/rollback; keep the desktop transition.
-        if(-not(Test-Path -LiteralPath (Join-Path $directory 'transitions/entrance-alpha.frames')) -or -not(Test-Path -LiteralPath (Join-Path $directory 'transitions/entrance-alpha.manifest.json'))){return $null}
         $renderer=Join-Path $directory 'MagicDesktopComposition.exe'
         $receipt=Get-Content -LiteralPath (Join-Path $directory 'composition-renderer.json') -Raw -Encoding UTF8|ConvertFrom-Json
         if((Get-FileHash -LiteralPath $renderer -Algorithm SHA256).Hash -ne $receipt.sha256){return $null}
+        $legacyArgs=@()
+        if($receipt.desktopTransition -ne 'black-v1'){
+            # The main tree can still start/stop an older selected renderer.
+            # Skip packages that predate the blackout acknowledgement.
+            if(-not(Test-Path -LiteralPath (Join-Path $directory 'transitions/entrance-alpha.frames')) -or -not(Test-Path -LiteralPath (Join-Path $directory 'transitions/entrance-alpha.manifest.json'))){return $null}
+            $legacyArgs=@(('"' +(Join-Path $directory 'transitions/entrance.mp4')+ '"'))
+        }
         $nonce=[Guid]::NewGuid().ToString('N');$marker=Join-Path $Root ('runtime/desktop/transition-'+$nonce+'.signal')
         [IO.File]::WriteAllText($marker,$nonce+':pending',[Text.UTF8Encoding]::new($false))
-        $media=Join-Path $directory 'transitions/entrance.mp4'
-        # All quoted arguments are controlled paths or a GUID. No shell invocation.
-        $arguments=@('--desktop-transition',$Mode,('"'+$marker+'"'),$nonce,('"'+$media+'"'),[string]$PID,$(if($preferences.ReduceOnBatterySaver -eq $false){'0'}else{'1'}))
+        # Keep the legacy media argument only when invoking an older renderer.
+        $arguments=@('--desktop-transition',$Mode,('"'+$marker+'"'),$nonce)+$legacyArgs+@([string]$PID,$(if($preferences.ReduceOnBatterySaver -eq $false){'0'}else{'1'}))
         $opaque=$null
         try {
             $opaque=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::ManualReset,('Local\MagicTransition-'+$nonce+'-opaque'))

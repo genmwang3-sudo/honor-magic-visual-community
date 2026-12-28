@@ -13,6 +13,28 @@ inline RECT ExcludeBar(RECT work,std::wstring const &side,int boundary,float sca
     else if(side==L"Right")work.right=std::clamp<LONG>(boundary-gap,work.left+1,work.right);
     return work;
 }
+inline std::array<RECT,4> FolderRegions(RECT work,RECT cover,float scale){
+    LONG gap=static_cast<LONG>(std::ceil(20*scale));
+    return {{
+        {work.left,std::clamp(cover.bottom+gap,work.top,work.bottom),work.right,work.bottom},
+        {work.left,work.top,work.right,std::clamp(cover.top-gap,work.top,work.bottom)},
+        {std::clamp(cover.right+gap,work.left,work.right),work.top,work.right,work.bottom},
+        {work.left,work.top,std::clamp(cover.left-gap,work.left,work.right),work.bottom}
+    }};
+}
+inline Placement PlaceFolder(RECT cover,POINT pointer,RECT area,int width,int height,float scale){
+    int pad=static_cast<int>(std::ceil(6*scale));
+    int left=area.left+pad,top=area.top+pad;
+    int right=std::max(left,static_cast<int>(area.right)-pad-width);
+    int bottom=std::max(top,static_cast<int>(area.bottom)-pad-height);
+    bool above=area.bottom<=cover.top,below=area.top>=cover.bottom;
+    int x=above||below?cover.left+(cover.right-cover.left-width)/2:area.right<=cover.left?right:left;
+    int y=above?bottom:below?top:cover.top;
+    x=std::clamp(x,left,right);
+    y=std::clamp(y,top,bottom);
+    return {x,y,{std::clamp((pointer.x-x)/scale,4.f,std::max(4.f,width/scale-4)),
+        std::clamp((pointer.y-y)/scale,4.f,std::max(4.f,height/scale-4))}};
+}
 inline ChildSide ChildX(int parentLeft,int parentRight,int width,RECT work,float scale){
     int gap=static_cast<int>(std::ceil(2*scale)),pad=static_cast<int>(std::ceil(6*scale));
     int right=parentRight+gap,left=parentLeft-width-gap;
@@ -29,8 +51,7 @@ inline Placement Place(POINT anchor,RECT work,int width,int height,float scale,b
     return {x,y,{child?(flipped?w-4:4):std::clamp((anchor.x-x)/scale,4.f,std::max(4.f,w-4)),child?std::clamp((rowAnchor-y)/scale,4.f,std::max(4.f,h-4)):std::clamp((anchor.y-y)/scale,4.f,std::max(4.f,h-4))}};
 }
 inline bool Contains(float2 point,float2 size,float radius){
-    if(point.x<4||point.y<4||point.x>size.x-4||point.y>size.y-4)return false;
-    radius=std::max(0.f,std::min({radius,(size.x-8)/2,(size.y-8)/2}));float x=point.x-std::clamp(point.x,4+radius,size.x-4-radius),y=point.y-std::clamp(point.y,4+radius,size.y-4-radius);return x*x+y*y<=radius*radius;
+    return NativeContour::RoundedContains({4,4,size.x-4,size.y-4},radius,point.x,point.y);
 }
 inline float Gutter(float side){return std::ceil(side*.03f+2);}
 inline void Enter(Compositor const &c,ContainerVisual const &root,bool child){

@@ -12,6 +12,23 @@ public sealed partial class DesktopMenuHost
         string file=Path.Combine(fixture,"owned.txt"),other=Path.Combine(fixture,"other.txt");File.WriteAllText(file,"Owned staged menu fixture");File.WriteAllText(other,"Selection mismatch fixture");
         var checks=new List<object>();var metrics=new List<object>();
         void Check(string label,bool pass){checks.Add(new{label,pass});if(!pass)throw new InvalidDataException(label);}
+        var provider=Guid.NewGuid();
+        DesktopContextMenu.Entry Item(int index,string label,string? verb=null,bool disabled=false,bool submenu=false)=>
+            new(index,label,submenu,false,disabled,false,Verb:verb);
+        var packaged=Item(1000001,"在记事本中编辑") with{ExplorerProvider=provider};
+        var classic=new[]{
+            Item(1,"在记事本中编辑(&E)",provider.ToString("B")),
+            Item(2,"在记事本中编辑"),
+            Item(3,"在记事本中编辑",Guid.NewGuid().ToString("B")),
+            Item(4,"在记事本中编辑",submenu:true)};
+        Check("packaged duplicate is removed without hiding another identified command or submenu",
+            DesktopContextMenu.MergeExplorerCommands(classic,[packaged]).Select(row=>row.Index).SequenceEqual([1,3,4]));
+        Check("enabled packaged duplicate replaces a disabled classic entry",
+            DesktopContextMenu.MergeExplorerCommands([classic[0] with{Disabled=true}],[packaged]).Single().Index==packaged.Index);
+        var legacyShare=Item(6,"荣耀分享 ","25bf074f-33ad-4f99-836a-b25a30ac6ca7");
+        var explorerShare=Item(1000002,"荣耀分享") with{ExplorerProvider=new("9697b5b4-cf50-4cb5-86ae-5728b5984d5d")};
+        Check("HONOR Share's two registered handlers produce one visible command",
+            DesktopContextMenu.MergeExplorerCommands([legacyShare],[explorerShare]).Single().Index==legacyShare.Index);
         JsonElement Body(string id,int[]? path=null)=>JsonSerializer.SerializeToElement(new{requestId=id,path=path??[],fullFileMenu=true});
         async Task<JsonElement> First(DesktopMenuHost host,string id)=>JsonSerializer.SerializeToElement(await host.Route("/desktop-context-open",JsonSerializer.SerializeToElement(new{requestId=id}),CancellationToken.None,target:file),Wire);
         async Task Reject(Func<Task<object>> operation,string label)
@@ -43,7 +60,7 @@ public sealed partial class DesktopMenuHost
         Check("namespaced full submenu routes to its own real handler",fullChildren.GetProperty("items").GetArrayLength()==children.GetProperty("items").GetArrayLength());
         clock.Restart();var cached=JsonSerializer.SerializeToElement(await host.Route("/desktop-context-open",Body(id),CancellationToken.None,target:file),Wire);
         metrics.Add(new{readyMoreMs=clock.Elapsed.TotalMilliseconds});Check("More uses completed preload without another query",cached.GetProperty("prefetched").GetBoolean()&&source.starts==1);
-        foreach(var p in new[]{host.worker!,source.worker!}){p.Refresh();var cpu=p.TotalProcessorTime;await Task.Delay(1000);p.Refresh();metrics.Add(new{pid=p.Id,workingSetBytes=p.WorkingSet64,privateBytes=p.PrivateMemorySize64,idleCpuMs=(p.TotalProcessorTime-cpu).TotalMilliseconds,idleSampleMs=1000});}
+        foreach(var p in new[]{host.worker!.Child,source.worker!.Child}){p.Refresh();var cpu=p.TotalProcessorTime;await Task.Delay(1000);p.Refresh();metrics.Add(new{pid=p.Id,workingSetBytes=p.WorkingSet64,privateBytes=p.PrivateMemorySize64,idleCpuMs=(p.TotalProcessorTime-cpu).TotalMilliseconds,idleSampleMs=1000});}
         await host.Route("/menu-dismiss",Body(id),CancellationToken.None);
         Check("dismiss releases both selections under bounded warm retention",host.active is null&&host.prefetch is null&&source.active is null&&host.idlePrefetch==source);
         await Reject(()=>host.Route("/desktop-context-items",Body(id,[fullCompress.GetProperty("index").GetInt32()]),CancellationToken.None),"closed full command IDs are rejected");
@@ -61,7 +78,7 @@ public sealed partial class DesktopMenuHost
         int lastPrimary=host.worker!.Id,lastFull=host.prefetch!.Host.worker!.Id;host.Suspend();
         Check("suspension reclaims both pending and retained processes",!ProcessExists(lastPrimary)&&!ProcessExists(lastFull)&&host.prefetch is null&&host.idlePrefetch is null);
         host.Resume();string retryId=Guid.NewGuid().ToString("N");await First(host,retryId);await host.Route("/desktop-context-prefetch",Body(retryId),CancellationToken.None,target:file);
-        int preservedPrimary=host.worker!.Id;var failed=host.prefetch!.Host.worker!;failed.Kill(entireProcessTree:false);failed.WaitForExit(1000);
+        int preservedPrimary=host.worker!.Id;var failed=host.prefetch!.Host.worker!.Child;failed.Kill(entireProcessTree:false);failed.WaitForExit(1000);
         var retry=JsonSerializer.SerializeToElement(await host.Route("/desktop-context-open",Body(retryId),CancellationToken.None,target:file),Wire);
         Check("explicit More retries after preload worker exits",retry.GetProperty("fullFileMenu").GetBoolean()&&retry.GetProperty("prefetched").GetBoolean()&&retry.GetProperty("more").EnumerateArray().Any(r=>r.GetProperty("key").GetString()=="properties"));
         Check("retry preserves first-level command worker",host.worker?.Id==preservedPrimary&&host.active==retryId);

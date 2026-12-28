@@ -1,9 +1,26 @@
 #pragma once
-inline void NativePopup::PaintTrayItem(ID2D1DeviceContext *c,PopupRow const &row,D2D1_RECT_F rect,bool hot){
+inline void NativePopup::PaintTrayItem(ID2D1DeviceContext *c,PopupRow const &row,D2D1_RECT_F rect,bool hot,bool retainedLabel){
     NativePaint p(c,app.graphics,dark);auto ink=row.enabled?p.theme.Ink():p.theme.MaterialMuted();
-    float cx=(rect.left+rect.right)/2;D2D1_RECT_F icon{cx-12,rect.top+12,cx+12,rect.top+36};
-    if(!appearanceIcons.Draw(c,row.id,icon,p.Color(ink)))p.Icon(L"tray",icon,ink);
-    p.Icon(row.active?L"unpin":L"pin",{rect.right-14,rect.top+2,rect.right-3,rect.top+13},hot?p.theme.Ink():p.theme.MaterialMuted());
+    auto icon=NativePanelLayout::TrayIcon(rect,trayLayoutList);
+    if(!resizePainting&&!appearanceIcons.Draw(c,row.id,icon,p.Color(ink)))p.Icon(L"tray",icon,ink);
+    if(trayLayoutList&&!retainedLabel&&!row.label.empty()){
+        auto bounds=NativePanelLayout::TrayLabel(rect);
+        auto format=app.graphics.Format(NativePanelType::Body,false);
+        com_ptr<IDWriteTextLayout> layout;
+        check_hresult(app.graphics.text->CreateTextLayout(row.label.c_str(),static_cast<UINT32>(row.label.size()),format,
+            std::max(1.f,bounds.right-bounds.left),bounds.bottom-bounds.top,layout.put()));
+        layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};
+        com_ptr<IDWriteInlineObject> ellipsis;
+        check_hresult(app.graphics.text->CreateEllipsisTrimmingSign(format,ellipsis.put()));
+        layout->SetTrimming(&trim,ellipsis.get());
+        c->DrawTextLayout({bounds.left,bounds.top},layout.get(),p.Color(ink),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    }
+    auto pin=NativePanelLayout::TrayPin(rect,trayLayoutList);
+    if(trayAnchorEditing){
+        p.Icon(row.lowerMenu?L"circle-check":L"circle",pin,row.lowerMenu?p.theme.Accent():p.theme.MaterialMuted());
+    }else p.Icon(row.active?L"unpin":L"pin",pin,row.active?p.theme.Accent():hot?p.theme.Ink():p.theme.MaterialMuted());
 }
 inline D2D1_RECT_F NativePopup::TrayItemRect(int index)const{
     if(!trayDrag||index<0||index>=static_cast<int>(trayDrag->original.size()))return rows[index].rect;
@@ -46,21 +63,21 @@ inline void NativePopup::SyncTrayDrag(){
     for(int i=0;i<static_cast<int>(d->items.size());++i){auto &item=d->items[i];auto rect=TrayItemRect(i);float3 dest{rect.left*scale,rect.top*scale,0};
         int slot=static_cast<int>(std::find(d->order.begin(),d->order.end(),i)-d->order.begin());
         if(d->moving&&i==d->from){item.visual.StopAnimation(L"Offset");item.visual.Offset(dest);item.visual.Opacity(.94f);item.slot=-1;}
-        else if(item.slot!=slot){auto a=g.compositor.CreateVector3KeyFrameAnimation();a.InsertExpressionKeyFrame(0,L"this.StartingValue");a.InsertKeyFrame(1,dest,g.compositor.CreateCubicBezierEasingFunction({.22f,1},{.28f,1}));a.Duration(std::chrono::milliseconds(260));item.visual.StartAnimation(L"Offset",a);item.visual.Opacity(1);item.slot=slot;}
+        else if(item.slot!=slot){NativeTrayOrder::AnimateSlot(g.compositor,item.visual,dest);item.visual.Opacity(1);item.slot=slot;}
     }
 }
 inline void NativePopup::MoveTrayDrag(float x,float y){
-    if(kind!=L"@magic/system-tray"||pressedTray<0||pressedTray>=static_cast<int>(rows.size())||dismissing)return;
+    if(kind!=L"@magic/system-tray"||pressedTray<0||pressedTray>=static_cast<int>(rows.size())||rows[pressedTray].control!=L"tray"||dismissing)return;
     x-=contentX;y-=contentY;bool first=!trayDrag;
     {
     NativeRenderScope render(app.relay);if(!render)return;
-    if(first){auto d=std::make_shared<NativeTrayDrag>();d->original=rows;d->from=d->to=pressedTray;d->order=NativeTrayOrder::Build(static_cast<int>(rows.size()),pressedTray,pressedTray);
+    if(first){auto d=std::make_shared<NativeTrayDrag>();for(auto const&r:rows)if(r.control==L"tray")d->original.push_back(r);d->from=d->to=pressedTray;d->order=NativeTrayOrder::Build(static_cast<int>(d->original.size()),pressedTray,pressedTray);
         auto r=rows[pressedTray].rect;d->grab={trayPress.x*96/dpi-contentX-r.left,trayPress.y*96/dpi-contentY-r.top};trayDrag=d;
         hover=-1;if(tooltip)SendMessageW(tooltip,TTM_POP,0,0);
     }
     auto d=trayDrag;if(!d||!d->moving)return;trayDragging=true;d->pointer={x,y};auto cell=d->original[d->from].rect;
     d->to=NativeTrayOrder::Nearest(d->original,x-d->grab.x+(cell.right-cell.left)/2,y-d->grab.y+(cell.bottom-cell.top)/2);
-    d->order=NativeTrayOrder::Build(static_cast<int>(rows.size()),d->from,d->to);SyncTrayDrag();
+    d->order=NativeTrayOrder::Build(static_cast<int>(d->original.size()),d->from,d->to);SyncTrayDrag();
     }
     // Only the first event removes the baked icons. Following pointer events
     // move cached Composition visuals; there is no CPU frame timer or logging.
@@ -87,8 +104,8 @@ inline void NativePopup::FinishTrayFeedback(){
     if(deferred)Update(deferred);else Draw();
 }
 inline bool NativePopup::DeferTrayUpdate(JsonObject const &value){
-    auto next=value.GetNamedObject(L"data").GetNamedArray(L"rows",JsonArray{});bool same=next.Size()==rows.size();
-    if(same)for(size_t i=0;i<rows.size();++i)if(Str(next.GetAt(static_cast<uint32_t>(i)).GetObject(),L"id")!=rows[i].id){same=false;break;}
+    auto next=value.GetNamedObject(L"data").GetNamedArray(L"rows",JsonArray{});bool same=next.Size()==static_cast<uint32_t>(TrayCount());
+    if(same)for(size_t i=0;i<next.Size();++i)if(Str(next.GetAt(static_cast<uint32_t>(i)).GetObject(),L"id")!=rows[i].id){same=false;break;}
     auto d=trayDrag;
     if(!d){if(pressedTray>=0&&!same){pressedTray=-1;trayDragging=false;if(GetCapture()==hwnd)ReleaseCapture();}return false;}
     if(d->moving){

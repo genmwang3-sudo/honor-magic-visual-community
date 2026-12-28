@@ -33,7 +33,8 @@ public sealed partial class CompositionDesktopRuntime
         recoveryBoard = board.Id; recoveryFolder = folder?.Id;
         var root = NativeDesktopTrial.DesktopTiles(board).ToDictionary(t => t.Key);
         var cards = DesktopCards.Items(board).ToDictionary(DesktopCards.Key);
-        var keys = folder is not null ? folder.Items.Select(DesktopGridActions.ItemKey).ToArray() : DesktopDisplayRecovery.Order(board, controller.State.Displays?.SingleOrDefault(m => m.Id == board.Id)).ToArray();
+        var memory = controller.State.Displays?.SingleOrDefault(m => m.Id == board.Id);
+        var keys = DesktopDisplayRecovery.BrowseOrder(board, memory, folder?.Id).ToArray();
         offset = Math.Clamp(offset, 0, Math.Max(0, keys.Length - 1));
         var shownCards = new HashSet<string>();
         var definitions = bridge?.NativeCardDefinitions ?? catalog.Types;
@@ -49,7 +50,7 @@ public sealed partial class CompositionDesktopRuntime
                 var box = folder is null ? root.GetValueOrDefault(key)?.Folder : null;
                 if (item is null && box is null) continue;
                 tile = new { key, name = item?.Name ?? box!.Name, target = item?.Target, isVirtual = item?.IsVirtual ?? false, isFolder = item?.IsFolder ?? false, folderId = box?.Id,
-                    items = box?.Items.Take(9).Select(i => new { key = DesktopGridActions.ItemKey(i), i.Name, i.Target, isFolder = i.IsFolder, isVirtual = i.IsVirtual }) };
+                    items = box is null ? null : DesktopDisplayRecovery.BrowseItems(box, memory).Take(9).Select(i => new { key = DesktopGridActions.ItemKey(i), i.Name, i.Target, isFolder = i.IsFolder, isVirtual = i.IsVirtual }) };
             }
             int size = JsonSerializer.SerializeToUtf8Bytes(tile, Wire).Length;
             if (tiles.Count > 0 && bytes + size > 480 * 1024) break;
@@ -72,9 +73,18 @@ public sealed partial class CompositionDesktopRuntime
         VerifyRecovery(request); var board = OfflineBoard(Text(request, "board"));
         var keys = request.GetProperty("keys").EnumerateArray().Select(x => x.GetString()!).ToArray();
         if (keys.Length > 16 || keys.Any(k => k is null || k.Length > 160)) throw new InvalidDataException("图标批次无效。");
+        return RecoveryIconRows(board,keys,item=>
+            bridge?.NativeIconLookup(item)??previewIcons?.Lookup(item)??(Uri:(string?)null,Pending:false));
+    }
+    internal static object RecoveryIconRows(Board board,string[] keys,Func<DesktopItem,(string? Uri,bool Pending)> read)
+    {
         var members = board.RootItems.Concat(board.Boxes.SelectMany(b => b.Items)).GroupBy(DesktopGridActions.ItemKey).ToDictionary(g => g.Key, g => g.First());
-        return new { icons = keys.Select(key => { var item = members.GetValueOrDefault(key); string? uri = item is null ? null : bridge?.NativeIcon(item) ?? previewIcons?.Get(item);
-            return new { key, png = uri is not null && uri.StartsWith("data:image/png;base64,", StringComparison.Ordinal) && uri.Length < 90000 ? uri[22..] : null }; }).ToArray() };
+        return new { icons = keys.Select(key => {
+            var item=members.GetValueOrDefault(key);
+            var lookup=item is null?(Uri:(string?)null,Pending:false):read(item);
+            var uri=lookup.Uri;
+            return new { key, pending=lookup.Pending, png=uri is not null&&uri.StartsWith("data:image/png;base64,",StringComparison.Ordinal)&&uri.Length<90000?uri[22..]:null };
+        }).ToArray() };
     }
     private object RecoveryAction(JsonElement request)
     {
@@ -102,11 +112,7 @@ public sealed partial class CompositionDesktopRuntime
         {
             string before = Text(request, "before");
             if(key==before)return RecoveryView(boardId,folderId,recoveryOffset);
-            controller.Commit(state => {
-                var b = state.Boards.Single(b => b.Id == boardId);
-                if (folderId is not null) { var box = b.Boxes.Single(b => b.Id == folderId); var item = box.Items.Single(i => DesktopGridActions.ItemKey(i) == key); var target = box.Items.Single(i => DesktopGridActions.ItemKey(i) == before); box.Items.Remove(item); box.Items.Insert(box.Items.IndexOf(target), item); }
-                else { var memory = state.Displays!.Single(d => d.Id == boardId); var order = DesktopDisplayRecovery.Order(b, memory).ToList(); if (!order.Contains(key) || !order.Contains(before) || key == before) return; order.Remove(key); order.Insert(order.IndexOf(before), key); memory.Order = order; memory.Reordered = true; }
-            }, "副屏内容顺序已保存，接入时将按当前顺序重排。");
+            controller.Commit(state => DesktopDisplayRecovery.ReorderBrowse(state, boardId, key, before, folderId), "副屏面板浏览顺序已保存，重新接入时保留原桌面布局。");
         }
         else throw new InvalidDataException("未知的副屏操作。");
         return RecoveryView(boardId, folderId, recoveryOffset);

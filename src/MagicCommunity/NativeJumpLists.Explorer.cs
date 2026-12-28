@@ -108,13 +108,7 @@ internal static partial class NativeJumpLists
         var list = Read(request);
         var entry = list.Pinned.Concat(list.Frequent).SingleOrDefault(x => x.Id == id)
             ?? throw new InvalidDataException("文件夹已不在 Windows 跳转列表中。");
-        var iid = typeof(IShellItem).GUID; IShellItem? item = null;
-        try
-        {
-            Marshal.ThrowExceptionForHR(SHCreateItemFromParsingName(entry.Path, IntPtr.Zero, ref iid, out item));
-            DesktopContextMenu.InvokeDefaultAction(item);
-            return new { accepted = true, scope = "Windows Explorer destination activation" };
-        }
-        finally { if (item is not null) Marshal.ReleaseComObject(item); }
+        ShellDesktop.OpenNamespaceFolder(entry.Path);
+        return new { accepted = true, scope = "Windows Explorer destination activation" };
     }
 }

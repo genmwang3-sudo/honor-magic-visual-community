@@ -7,6 +7,10 @@ namespace MagicCommunity;
 
 public static class NativeMenuBitmap
 {
+    // All callers own the encoder stream. Encode its written segment directly
+    // into the final URI, without a second PNG buffer or a temporary Base64 string.
+    internal static string PngUri(MemoryStream stream)=>NativeMenuPng.PngUri(stream);
+
     // Keep the transport bound even for high-entropy icon packs. Retry from
     // the original source, preserving aspect/alpha and never enlarging it.
     internal static string? EncodeIcon(BitmapSource source)
@@ -18,7 +22,7 @@ public static class NativeMenuBitmap
             BitmapSource image=scale<1?new TransformedBitmap(source,new ScaleTransform(scale,scale)):source;
             var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(image));
             using var stream=new MemoryStream();encoder.Save(stream);
-            if(stream.Length<=65536)return "data:image/png;base64,"+Convert.ToBase64String(stream.ToArray());
+            if(stream.Length<=65536)return PngUri(stream);
             if(edge<=limit&&edge<=64)break;
         }
         return null;
@@ -59,13 +63,26 @@ public static class NativeMenuBitmap
             // A legacy bitmap without alpha has no reliable transparency mask.
             // Do not manufacture an opaque black background; use the SVG fallback.
             if(!alpha||!transparent&&!allowOpaque)return null;
-            var source=BitmapSource.Create(size.Width,size.Height,96,96,PixelFormats.Pbgra32,null,pixels,size.Width*4);
-            if(allowOpaque)return EncodeIcon(source);
-            var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(source));using var stream=new MemoryStream();encoder.Save(stream);
-            return "data:image/png;base64,"+Convert.ToBase64String(stream.ToArray());
+            return EncodePixels(pixels,size.Width,size.Height,allowOpaque);
         }
         catch(Exception ex)when(ex is ArgumentException or ExternalException or InvalidOperationException){return null;}
         finally{ReleaseDC(IntPtr.Zero,dc);}
+    }
+    internal static string? EncodePixels(byte[] pixels,int width,int height,bool allowOpaque,
+        Func<byte[],int,int,string>? smallEncoder=null)
+    {
+        if(width<=NativeMenuPng.MaximumEdge&&height<=NativeMenuPng.MaximumEdge)
+            try{return (smallEncoder??NativeMenuPng.Encode)(pixels,width,height);}
+            catch(Exception error)when(error is IOException or NotSupportedException or ArgumentException or InvalidOperationException){/* Keep the previous encoder as fallback. */}
+        return EncodePixelsWpf(pixels,width,height,allowOpaque);
+    }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static string? EncodePixelsWpf(byte[] pixels,int width,int height,bool allowOpaque)
+    {
+        var source=BitmapSource.Create(width,height,96,96,PixelFormats.Pbgra32,null,pixels,width*4);
+        if(allowOpaque)return EncodeIcon(source);
+        var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(source));using var stream=new MemoryStream();encoder.Save(stream);
+        return PngUri(stream);
     }
     [StructLayout(LayoutKind.Sequential)]private struct Bitmap{public int Type,Width,Height,Stride;public ushort Planes,Bits;public IntPtr Pixels;}
     [StructLayout(LayoutKind.Sequential)]private struct Header{public uint Size;public int Width,Height;public ushort Planes,Bits;public uint Compression,ImageSize;public int X,Y;public uint Used,Important;}

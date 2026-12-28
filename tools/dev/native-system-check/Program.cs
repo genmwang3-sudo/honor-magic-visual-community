@@ -6,10 +6,93 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Security.Cryptography;
+if(args.Length==2&&args[0]=="--recovery-checks"){await SystemRecoveryChecks.Run(args[1]);return 0;}
+if (args.Length == 1 && args[0] == "--parking-dock-checks")
+{
+    const string image = @"C:\Owned\Player.exe";
+    var receipt = JsonSerializer.SerializeToElement(new { token = "71", image });
+    int count = 0;
+    void CheckProjection(bool ok) { if (!ok) throw new InvalidDataException("parking dock " + count); ++count; }
+    foreach (var existing in new[] { "empty", "pinned", "otherWindow", "otherApp" })
+    {
+        var center = new JsonArray();
+        var dock = new JsonObject { ["left"] = new JsonArray(), ["center"] = center, ["right"] = new JsonArray() };
+        if (existing != "empty")
+            center.Add(new JsonObject { ["type"] = "AppOrFile", ["pinned"] = true, ["id"] = "old",
+                ["path"] = existing == "otherApp" ? @"C:\Other.exe" : image,
+                ["windows"] = existing == "otherWindow" ? new JsonArray(new JsonObject()) : new JsonArray() });
+        int initial = center.Count;
+        foreach (var bad in new[] { new { token = "0", image }, new { token = "bad", image }, new { token = "1", image = "relative.exe" } })
+            NativeSystemPresentation.ProjectParking(dock, JsonSerializer.SerializeToElement(bad));
+        CheckProjection(center.Count == initial);
+        NativeSystemPresentation.ProjectParking(dock, receipt);
+        NativeSystemPresentation.ProjectParking(dock, receipt);
+        CheckProjection(center.Count == (existing is "empty" or "pinned" ? 1 : 2));
+        if (center.Count == 2) CheckProjection(center[0]!["id"]!.GetValue<string>() == "old");
+        var item = center.Last()!.AsObject();
+        CheckProjection(item["id"]!.GetValue<string>() == "native:parked:71" && item["parkingToken"]!.GetValue<string>() == "71");
+        CheckProjection(item["pinned"]!.GetValue<bool>() && item["windows"]!.AsArray().Count == 0);
+        CheckProjection(item["path"]!.GetValue<string>() == "" && item["iconExecutable"]!.GetValue<string>() == image);
+    }
+    var config = JsonSerializer.SerializeToElement(new {
+        protocol = "Magic.System.Configuration/1", schemaVersion = 1,
+        toolbar = new { sections = new { left = new object[0], center = new object[0], right = new object[0] } },
+        dock = new { sections = new { left = new[] { new { id = "original", kind = "application", target = image, pinned = true } },
+            center = new object[0], right = new object[0] } }
+    });
+    string before = config.GetRawText();
+    JsonObject ParkingView(object[] records, bool interactive = true)
+    {
+        var input = JsonSerializer.SerializeToElement(new {
+            protocol = "Magic.System.Native/1", windows = new object[0], desktopParking = records
+        });
+        return NativeSystemPresentation.Project(input, config, interactive: interactive);
+    }
+    JsonObject[] ParkingItems(JsonObject view) => new[] { "left", "center", "right" }
+        .SelectMany(section => view["dock"]![section]!.AsArray()).OfType<JsonObject>().ToArray();
+    var first = new { token = "71", image, slot = 1 };
+    var second = new { token = "82", image, slot = 2, recovery = true };
+    var third = new { token = "93", image = @"C:\Other\Player.exe", slot = 3 };
+    var parkingView = ParkingView([first, second, third]);
+    var items = ParkingItems(parkingView);
+    CheckProjection(items.Length == 3 && items.Select(item => item["id"]!.GetValue<string>()).Distinct().Count() == 3);
+    CheckProjection(items.Select(item => item["label"]!.GetValue<string>()).Distinct().Count() == 3);
+    CheckProjection(items.All(item => item["preventPinning"]!.GetValue<bool>() && item["windows"]!.AsArray().Count == 0 &&
+        item["path"]!.GetValue<string>() == "" && item["nativeLaunch"] is null));
+    CheckProjection(items[1]["tooltip"]!.GetValue<string>().Contains("Win+Tab") && !items[0]["tooltip"]!.GetValue<string>().Contains("Win+Tab"));
+    CheckProjection(parkingView["appWindows"]!.AsArray().Count == 0 && parkingView["workspaces"]!.AsObject().Count == 0);
+    var remaining = ParkingItems(ParkingView([second, third]));
+    CheckProjection(remaining.Length == 2 && remaining[0]["id"]!.GetValue<string>() == "native:parked:82" &&
+        remaining[0]["label"]!.GetValue<string>() == items[1]["label"]!.GetValue<string>());
+    CheckProjection(ParkingItems(ParkingView([])).Single()["id"]!.GetValue<string>() == "original" && config.GetRawText() == before);
+    CheckProjection(ParkingItems(ParkingView([first, second], false)).Single()["id"]!.GetValue<string>() == "original");
+    var invalid = ParkingItems(ParkingView([first, new { token = "71", image, slot = 2 },
+        new { token = "82", image, slot = 1 }, new { token = "093", image, slot = 3 },
+        new { token = "94", image, slot = 9 }, new { token = "95", image, slot = 0 }, false, second]));
+    CheckProjection(invalid.Length == 2 && invalid[1]["id"]!.GetValue<string>() == "native:parked:82");
+    var batch = Enumerable.Range(1, 9).Select(slot => (object)new { token = (100 + slot).ToString(), image, slot }).ToArray();
+    CheckProjection(ParkingItems(ParkingView(batch)).Length == 8);
+    Console.WriteLine($"parking checks passed {count}");
+    return 0;
+}
+
+if(args.Length==2&&args[0]=="--music-application-audio-checks"){await MusicApplicationAudioChecks.Run(args[1]);return 0;}
+if(args.Length==2&&args[0]=="--application-audio-checks"){await ApplicationAudioChecks.Run(args[1]);return 0;}
+if(args.Length==2&&args[0]=="--media-application-checks"){MediaApplicationChecks.Run(args[1]);return 0;}
+if(args.Length==2&&args[0]=="--center-panel-checks"){CenterActionChecks.Report(args[1]);return 0;}
+if(args.Length==2&&args[0]=="--screen-snip-checks"){await ScreenSnipChecks.Run(args[1]);return 0;}
+if(args.Length==2&&args[0]=="--wifi-panel-checks"){NetworkPanelChecks.Run(args[1]);return 0;}
 if(args.Length==3&&args[0]=="--tray-order-checks"){TrayOrderChecks.Run(args[1],args[2]);return 0;}
 if(args.Length==2&&args[0]=="--weather-hours-checks"){WeatherHoursChecks.Run(args[1]);return 0;}
 if(args.Length==2&&args[0]=="--nov09-details-checks"){await Nov09DetailsChecks.Run(args[1]);return 0;}
 if(args.Length==2&&args[0]=="--icon-identity-checks"){IconIdentityChecks.Run(args[1]);return 0;}
+if(args.Length==2&&args[0]=="--input-caps-checks")return InputCapsChecks.Run(args[1]);
+if(args.Length==2&&args[0]=="--input-caps-session-checks")return await InputCapsSessionChecks.Run(args[1]);
+if(args.Length==2&&args[0]=="--input-caps-hot-control")return await InputCapsSessionChecks.Hot(args[1],true);
+if(args.Length==2&&args[0]=="--input-caps-hot-checks")return await InputCapsSessionChecks.Hot(args[1],false);
+if(args.Length==2&&args[0]=="--input-caps-race-control")return await InputCapsSessionChecks.Race(args[1],true);
+if(args.Length==2&&args[0]=="--input-caps-race-checks")return await InputCapsSessionChecks.Race(args[1],false);
+if(args.Length==4&&args[0]=="--input-motion-checks")return await InputMotionChecks.Run(args[1],args[2],args[3]);
 if(args.Length==4&&args[0]=="--media-inventory"){
     string output=Path.GetFullPath(args[3]);Directory.CreateDirectory(Path.GetDirectoryName(output)!);
     var stateDirectory=Path.Combine(Path.GetDirectoryName(output)!,"media-owned-state");Directory.CreateDirectory(stateDirectory);
@@ -17,7 +100,10 @@ if(args.Length==4&&args[0]=="--media-inventory"){
     var state=await owner.Request("media-read",new{});
     File.WriteAllText(output,JsonSerializer.Serialize(new{state,scope="Read-only SMTC metadata; no subscriptions, artwork, playback actions or desktop activation."},new JsonSerializerOptions{WriteIndented=true}));return 0;
 }
+if(args.Length==3&&args[0]=="--music-width-wire-checks"){MusicWidthChecks.Wire(args[1],args[2]);return 0;}
+if(args.Length==2&&args[0]=="--music-width-checks"){MusicWidthChecks.Run(args[1]);return 0;}
 if(args.Length==2&&args[0]=="--music-sources-checks"){await ToolbarSourcesChecks.Run(args[1]);return 0;}
+if(args.Length==2&&args[0]=="--music-follow-checks"){await MusicFollowChecks.Run(args[1]);return 0;}
 if(args.Length==2&&args[0]=="--music-checks"){await ToolbarMusicChecks.Run(args[1]);return 0;}
 if(args.Length==2&&args[0]=="--lyrics-user-samples"){await ToolbarMusicChecks.Live(args[1]);return 0;}
 if(args.Length==2&&args[0]=="--lyrics-checks"){await ToolbarLyricsChecks.Run(args[1]);return 0;}
@@ -37,6 +123,7 @@ if(args.Length==4&&args[0]=="--brightness-inventory"){
  var before=await owner.Request("health",new{});await owner.Request("brightness-subscribe",new{enabled=false});var after=await owner.Request("health",new{});
  File.WriteAllText(output,JsonSerializer.Serialize(new{readOnly=true,realBrightnessWrites=false,displays,before=before.GetProperty("brightness"),after=after.GetProperty("brightness")},new JsonSerializerOptions{WriteIndented=true}));return 0;
 }
+if(args.Length is 2 or 3&&args[0]=="--network-connection-checks"){NetworkConnectionChecks.Run(args[1],args.Length==3?args[2]:null);return 0;}
 if(args.Length>0&&args[0]=="--ui-contract"){var contracts=new Dictionary<string,bool>();PresentationChecks.Run(contracts);UiContractChecks.Run(contracts,args[1],args[2]);File.WriteAllText(Path.Combine(args[2],"checks.json"),JsonSerializer.Serialize(new{allPass=contracts.Values.All(x=>x),checks=contracts},new JsonSerializerOptions{WriteIndented=true}));return 0;}
 if(args.Length==2 && args[0]=="--power-panel-checks"){
     var powerChecks=new Dictionary<string,bool>();var fixtures=PowerPanelChecks.Run(powerChecks);Directory.CreateDirectory(args[1]);
@@ -44,6 +131,43 @@ if(args.Length==2 && args[0]=="--power-panel-checks"){
     File.WriteAllText(Path.Combine(args[1],"fixtures.json"),fixtures.ToJsonString());return 0;
 }
 if (args.Length > 0 && args[0] == "--guard-owned-wait") { await Task.Delay(Timeout.Infinite); return 0; }
+if(args.Length is 2 or 3 && args[0]=="--taskbar-recovery-checks"){
+    string output=Path.GetFullPath(args[1]);
+    Directory.CreateDirectory(output);
+    var results=new Dictionary<string,bool>();
+    using var identity=System.Security.Principal.WindowsIdentity.GetCurrent();
+    var principal=new System.Security.Principal.WindowsPrincipal(identity);
+    bool elevated=principal.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+    try{
+        if(args.Length==3)await TaskbarChecks.Run(Path.GetFullPath(args[2]),output,results);
+        else await TaskbarChecks.CheckRecovery(Path.Combine(output,"owned-lease"),results);
+    }
+    catch(Exception error){
+        File.WriteAllText(Path.Combine(output,"failure.txt"),error.ToString());
+        return 1;
+    }
+    File.WriteAllText(Path.Combine(output,"checks.json"),JsonSerializer.Serialize(
+        new{allPass=results.Values.All(x=>x),elevated,checks=results},new JsonSerializerOptions{WriteIndented=true}));
+    return results.Values.All(x=>x)?0:1;
+}
+if(args.Length==4&&args[0]=="--dock-progress-checks"){
+    var results=new Dictionary<string,bool>();
+    string output=Path.GetFullPath(args[3]);
+    Directory.CreateDirectory(output);
+    try {
+        PresentationChecks.Run(results);
+        string data=Path.Combine(output,"data");
+        Directory.CreateDirectory(data);
+        await using var owner=await NativeSystemClient.Start(args[1],args[2],CancellationToken.None,data);
+        await DockProgressChecks.Run(owner,results);
+    } catch(Exception error) {
+        File.WriteAllText(Path.Combine(output,"failure.txt"),error.ToString());
+        return 1;
+    }
+    File.WriteAllText(Path.Combine(output,"checks.json"),JsonSerializer.Serialize(
+        new{allPass=results.Values.All(x=>x),checks=results},new JsonSerializerOptions{WriteIndented=true}));
+    return results.Values.All(x=>x)?0:1;
+}
 if(args.Length==2&&args[0]=="--taskbar-journal-read-only"){
     var clock=Stopwatch.StartNew();bool preserve=NativeTaskbarRecovery.UserChanged(args[1]);
     Console.WriteLine(JsonSerializer.Serialize(new{bytes=new FileInfo(args[1]).Length,preserveCurrentPreferences=preserve,elapsedMs=clock.Elapsed.TotalMilliseconds,scope="read_only_no_taskbar_or_lease_changes"}));return 0;
@@ -107,21 +231,41 @@ try
     Require("wrong-binary-hash-rejected-before-start", wrongHash);
     await using (var backend = await NativeSystemClient.Start(exe, hash, CancellationToken.None))
     {
+        await DockProgressChecks.Run(backend, checks);
         await TrayChecks.Run(backend, checks);
         var health = await backend.Request("health", new { }); Require("independent-protocol-handshake", health.GetProperty("implementation").GetString() == "win32-native");
         Require("no-background-demand-on-start", !health.GetProperty("windowsSubscribed").GetBoolean() && !health.GetProperty("systemSubscribed").GetBoolean());
+        Require("desktop-shortcut-observer-starts-idle",
+            !health.GetProperty("desktopShortcutObserverActive").GetBoolean()&&
+            health.GetProperty("desktopShortcutMinimized").GetInt64()==0&&health.GetProperty("desktopShortcutRestored").GetInt64()==0);
         bool unknown = false; try { await backend.Request("does-not-exist", new { }); } catch (NativeSystemRequestException) { unknown = true; }
         Require("unknown-operation-rejected", unknown);
-        foreach(var (win,winA) in new[]{(false,false),(true,false),(false,true),(true,true),(false,false)}){
-            var keys=await backend.Request("shortcuts-config",new{win,winA,production=true});
-            Require($"shortcuts-{win}-{winA}-remain-unhooked-without-subscription",keys.GetProperty("shortcutModes").GetInt32()==((win?1:0)|(winA?2:0))&&!keys.GetProperty("shortcutHookActive").GetBoolean());
+        foreach(var (win,winA,winN) in new[]{(false,false,false),(true,false,false),(false,true,false),(false,false,true),(true,true,true),(false,false,false)}){
+            var keys=await backend.Request("shortcuts-config",new{win,winA,winN,production=true});
+            Require($"shortcuts-{win}-{winA}-{winN}-remain-unhooked-without-subscription",
+                keys.GetProperty("shortcutModes").GetInt32()==((win?1:0)|(winA?2:0)|(winN?4:0))&&!keys.GetProperty("shortcutHookActive").GetBoolean());
+            Require($"shortcuts-{win}-{winA}-{winN}-notification-epoch-unchanged",keys.GetProperty("notificationsEpoch").GetInt64()==0);
         }
         bool deniedShortcuts=false;
         try{await backend.Request("shortcuts-config",new{win=false,winA=true});}catch(NativeSystemRequestException){deniedShortcuts=true;}
         Require("shortcuts-mode-requires-explicit-production-choice",deniedShortcuts);
         var passthrough=await backend.Request("shortcuts-subscribe",new{enabled=true,production=true});
         Require("shortcuts-all-off-never-install-hook",!passthrough.GetProperty("shortcutHookActive").GetBoolean());
+        Require("desktop-shortcut-observer-needs-window-and-production-subscription",
+            !passthrough.GetProperty("desktopShortcutObserverActive").GetBoolean());
         await backend.Request("shortcuts-subscribe",new{enabled=false});
+        var volumeKeysOff = await backend.Request("audio-keys-config", new { enabled = false });
+        Require("disabled-volume-keys-remain-unhooked",
+            !volumeKeysOff.GetProperty("keyCapture").GetBoolean() &&
+            !(await backend.Request("health", new { })).GetProperty("volumeKeyHookActive").GetBoolean());
+        bool deniedVolumeKeys = false;
+        try { await backend.Request("audio-keys-config", new { enabled = true }); }
+        catch (NativeSystemRequestException) { deniedVolumeKeys = true; }
+        Require("volume-keys-require-explicit-production-selection", deniedVolumeKeys);
+        bool unsubscribedVolumeKeys = false;
+        try { await backend.Request("audio-keys-config", new { enabled = true, production = true }); }
+        catch (NativeSystemRequestException) { unsubscribedVolumeKeys = true; }
+        Require("volume-keys-require-subscribed-output-without-changing-volume", unsubscribedVolumeKeys);
         bool interval = false; try { await backend.Request("subscribe", new { windows = false, system = true, intervalMs = 10 }); } catch (NativeSystemRequestException) { interval = true; }
         Require("subsecond-sampling-rejected", interval);
         bool forged = false; try { await backend.Request("window-action", new { windowId = "1:2:3", action = "close" }); } catch (NativeSystemRequestException) { forged = true; }
@@ -136,7 +280,9 @@ try
         var mixerReleased=(await backend.Request("health",new{})).GetProperty("mixer");Require("mixer-close-releases-session-and-manager-callbacks",mixerReleased.GetProperty("sessionCallbacks").GetInt32()==0&&mixerReleased.GetProperty("managerCallbacks").GetInt32()==0&&mixerReleased.GetProperty("cachedSessions").GetInt32()==0);
         bool forgedSession=false;try{await backend.Request("mixer-action",new{sessionId="forged",deviceId="forged",action="set-volume",value=0.1});}catch(NativeSystemRequestException){forgedSession=true;}Require("unoffered-mixer-session-rejected",forgedSession);
         var brightness=await backend.Request("brightness-subscribe",new{enabled=true});
-        Require("brightness-availability-explicit",brightness.TryGetProperty("available",out _));
+        Require("brightness-availability-explicit",brightness.TryGetProperty("available",out _)&&brightness.GetProperty("subscribed").GetBoolean());
+        var brightnessStartup=(await backend.Request("health",new{})).GetProperty("brightness");
+        Require("startup-brightness-defers-external-hardware-discovery",brightnessStartup.GetProperty("physicalDiscoveryRuns").GetInt32()==0&&brightnessStartup.GetProperty("physicalHandles").GetInt32()==0);
         metrics["brightnessDisplays"]=brightness.GetProperty("displays").GetArrayLength();
         metrics["brightnessEvents"]=brightness.GetProperty("events").GetBoolean();
         bool invalidBrightness=false;try{await backend.Request("brightness-action",new{displayId="fixture-missing",value=2.0});}catch(NativeSystemRequestException){invalidBrightness=true;}Require("brightness-rejects-out-of-range-without-changing-level",invalidBrightness);
@@ -172,6 +318,7 @@ try
         Require("invalid-input-argument-reports-operation-and-field-without-values",namedInputError);
         var profiles = await backend.Request("input-profiles", new { }); metrics["inputProfileCount"] = profiles.GetProperty("profiles").GetArrayLength(); Require("tsf-profile-capability-explicit", profiles.TryGetProperty("available", out _) && !profiles.GetProperty("foregroundProfileSelectionKnown").GetBoolean());
         if (profiles.GetProperty("available").GetBoolean()) { var profileIds = profiles.GetProperty("profiles").EnumerateArray().Select(p => p.GetProperty("id").GetString()).ToArray(); Require("tsf-profile-identities-unique", profileIds.Distinct().Count() == profileIds.Length); }
+        metrics["inputSelectorChoiceCount"] = await InputMotionChecks.CheckSelector(backend, checks, profiles);
         bool profileScope = false; try { await backend.Request("input-profile-select", new { scope = "foreground", profileId = "not-a-profile", windowId = "not-a-window" }); } catch (NativeSystemRequestException) { profileScope = true; }
         Require("session-input-switch-needs-explicit-desktop-scope", profileScope);
         bool invalidLayout = false; try { await backend.Request("input-select", new { layoutId = "not-a-layout", windowId = "not-a-window" }); } catch (NativeSystemRequestException) { invalidLayout = true; }
@@ -240,6 +387,28 @@ try
             Require("owned-window-inspect-verified",inspection.GetProperty("accepted").GetBoolean()&&inspection.GetProperty("pid").GetString()==Environment.ProcessId.ToString()&&inspection.GetProperty("created").GetString()!.Length>0&&inspection.GetProperty("path").GetString()!.Length>0);
             fixture.Taskbar(false);await Until(s=>!Found(s,fixture.Title));Require("noactivate-window-without-taskbar-opt-in-is-excluded",true);
             fixture.Taskbar(true);var restored=await Until(s=>Found(s,fixture.Title));id=restored.GetProperty("windows").EnumerateArray().Single(w=>w.GetProperty("title").GetString()==fixture.Title).GetProperty("id").GetString()!;
+            using(var sibling=new Fixture())
+            {
+                await Until(s=>Found(s,sibling.Title));
+                fixture.ShellListed(false,notify:false);
+                bool optedOut=false;
+                try{await backend.Request("window-action",new{windowId=id,action="inspect"});}
+                catch(NativeSystemRequestException){optedOut=true;}
+                Require("shell-taskbar-opt-out-rechecks-cached-id-before-window-action",optedOut);
+                fixture.ShellListed(false);
+                var excluded=await Until(s=>!Found(s,fixture.Title)&&Found(s,sibling.Title));
+                Require("shell-taskbar-opt-out-removes-only-its-owned-window",true);
+                var view=NativeSystemPresentation.Project(excluded,JsonSerializer.SerializeToElement(NativeSystemBarDefaults.CreateInstalledConfiguration()));
+                var links=new[]{"left","center","right"}.SelectMany(section=>view["dock"]![section]!.AsArray())
+                    .Where(item=>item?["windows"] is JsonArray).SelectMany(item=>item!["windows"]!.AsArray()).ToArray();
+                Require("dock-projection-retains-sibling-and-excludes-opted-out-hwnd",
+                    links.Any(link=>link?["hwnd"]?.ToString()==sibling.Window.ToInt64().ToString())&&
+                    !links.Any(link=>link?["hwnd"]?.ToString()==fixture.Window.ToInt64().ToString()));
+                fixture.ShellListed(true);
+                restored=await Until(s=>Found(s,fixture.Title)&&Found(s,sibling.Title));
+                id=restored.GetProperty("windows").EnumerateArray().Single(w=>w.GetProperty("title").GetString()==fixture.Title).GetProperty("id").GetString()!;
+                Require("shell-taskbar-opt-in-reenters-with-current-window-identity",id.Length>0);
+            }
             fixture.RenameTo("Windows 默认锁屏界面 - owned ordinary fixture");await Until(s=>Found(s,fixture.Title));Require("ordinary-title-is-not-a-security-window-filter",true);
             IntPtr relay=IntPtr.Zero;
             while((relay=Native.FindWindowEx(IntPtr.Zero,relay,"MagicNativeSystemEvents",null))!=IntPtr.Zero){Native.GetWindowThreadProcessId(relay,out uint pid);if(pid==backend.ProcessId)break;}
@@ -327,16 +496,37 @@ try
     JsonObject document = JsonNode.Parse("""
     {"protocol":"Magic.System.Configuration/1","schemaVersion":1,"revision":1,"toolbar":{"locked":false,"sections":{"left":[{"id":"clock-1","kind":"module","module":"magic.clock"}],"center":[],"right":[]},"appearance":{"edge":"Top","itemSize":16}},"dock":{"locked":false,"sections":{"left":[],"center":[{"id":"separator-1","kind":"separator"}],"right":[]},"appearance":{"edge":"Bottom","iconSize":40}},"preferences":{"language":"zh-CN","reduceMotion":false}}
     """)!.AsObject();
+    document["preferences"]![NativeDockPin.DisplaysPreference] = new JsonArray("screen-a", "screen-b");
     string configFile = Path.Combine(configRoot, "configuration.json");
     await using (var configured = await NativeSystemClient.Start(exe, hash, CancellationToken.None, configRoot))
     {
         var empty = await configured.Request("configuration-read", new { }); Require("new-config-namespace-starts-empty", !empty.GetProperty("present").GetBoolean());
         var written = await configured.Request("configuration-write", new { expectedRevision = 0, configuration = document }); Require("native-schema-published-atomically", written.GetProperty("written").GetBoolean() && File.Exists(configFile)); byte[] original = File.ReadAllBytes(configFile);
         var read = await configured.Request("configuration-read", new { }); Require("native-schema-roundtrip", read.GetProperty("configuration").GetProperty("toolbar").GetProperty("sections").GetProperty("left")[0].GetProperty("module").GetString() == "magic.clock");
+        Require("dock-screen-pins-roundtrip-in-owned-configuration",
+            read.GetProperty("configuration").GetProperty("preferences").GetProperty(NativeDockPin.DisplaysPreference)
+                .EnumerateArray().Select(key => key.GetString()).SequenceEqual(new[] { "screen-a", "screen-b" }));
         await using (var presentation = new NativeSystemPresentationSession(configured))
         {
             var view = await presentation.Initialize(); Require("native-provider-session-produces-renderer-data", view["projectionOnly"]!.GetValue<bool>() && view["monitors"]!.AsArray().Count > 0 && view["toolbar"]!["left"]![0]!["nativeModule"]!.GetValue<string>() == "magic.clock");
             var listenerState = await configured.Request("health", new { }); Require("native-provider-session-subscribes-only-needed-data", listenerState.GetProperty("windowsSubscribed").GetBoolean() && !listenerState.GetProperty("systemSubscribed").GetBoolean() && listenerState.GetProperty("bluetooth").GetProperty("watchers").GetInt32() == 0);
+            await presentation.Next(1);
+            var volumeWait = presentation.Next(10000);
+            await Task.Delay(25);
+            metrics["volumeDemandHadPendingRead"] = !volumeWait.IsCompleted;
+            var volumeWatch = Stopwatch.StartNew();
+            var demand = presentation.SetVolumeFeedbackDemand(true, CancellationToken.None);
+            await configured.Request("audio-keys-config", new { enabled = false });
+            await Task.WhenAll(volumeWait, demand);
+            metrics["volumeDemandEnableMs"] = volumeWatch.Elapsed.TotalMilliseconds;
+            var volumeDemandState = await configured.Request("audio-health", new { });
+            Require("volume-feedback-subscribes-without-a-visible-audio-module",
+                volumeDemandState.GetProperty("subscribed").GetBoolean() && presentation.State.Providers.ContainsKey("audio"));
+            Require("volume-demand-wakes-the-existing-long-event-wait", volumeWatch.ElapsedMilliseconds < 1500);
+            await presentation.SetVolumeFeedbackDemand(false, CancellationToken.None);
+            var volumeDemandOff = await configured.Request("audio-health", new { });
+            Require("disabled-volume-feedback-releases-its-own-audio-demand",
+                !volumeDemandOff.GetProperty("subscribed").GetBoolean() && volumeDemandOff.GetProperty("volumeCallbacks").GetInt32() == 0);
             // Drain initial registration events, then stop during a long wait.
             await presentation.Next(1); var waiting = presentation.Next(10000); await Task.Delay(25); var disposeWatch = Stopwatch.StartNew(); await presentation.DisposeAsync(); await waiting;
             metrics["presentationDisposeWhileWaitingMs"] = disposeWatch.Elapsed.TotalMilliseconds; Require("presentation-dispose-wakes-event-wait-promptly", disposeWatch.ElapsedMilliseconds < 750);
@@ -348,6 +538,12 @@ try
         Require("legacy-executable-module-id-not-accepted-as-native", module && File.ReadAllBytes(configFile).SequenceEqual(original));
         invalid = document.DeepClone().AsObject(); invalid["dock"]!["sections"]!["right"] = new JsonArray(invalid["toolbar"]!["sections"]!["left"]![0]!.DeepClone()); bool duplicate = false; try { await configured.Request("configuration-write", new { expectedRevision = 1, configuration = invalid }); } catch (NativeSystemRequestException) { duplicate = true; }
         Require("duplicate-config-item-id-rejected", duplicate && File.ReadAllBytes(configFile).SequenceEqual(original));
+        invalid = document.DeepClone().AsObject();
+        invalid["preferences"]![NativeDockPin.DisplaysPreference] = new JsonArray("screen-a", "SCREEN-A");
+        bool duplicateScreen = false;
+        try { await configured.Request("configuration-write", new { expectedRevision = 1, configuration = invalid }); }
+        catch (NativeSystemRequestException) { duplicateScreen = true; }
+        Require("duplicate-dock-screen-pin-rejected", duplicateScreen && File.ReadAllBytes(configFile).SequenceEqual(original));
         File.WriteAllText(configFile, "{broken"); bool corrupt = false; try { await configured.Request("configuration-write", new { expectedRevision = 1, configuration = document }); } catch (NativeSystemRequestException) { corrupt = true; }
         Require("corrupt-existing-config-is-not-reset", corrupt && File.ReadAllText(configFile) == "{broken"); File.WriteAllBytes(configFile, original);
         var next = await configured.Request("configuration-write", new { expectedRevision = 1, configuration = document }); Require("config-revision-advances", next.GetProperty("revision").GetInt32() == 2);
@@ -384,20 +580,74 @@ sealed class Fixture : IDisposable
 {
     readonly Thread thread; readonly ManualResetEventSlim ready = new(); readonly Native.WndProc callback; IntPtr hwnd; readonly string className = "MagicSystemCheck-" + Guid.NewGuid().ToString("N"); public string Title { get; private set; } = "Magic-owned-fixture-" + Guid.NewGuid().ToString("N");
     public IntPtr Window => hwnd;
-    public Fixture(string prefix = "MagicSystemCheck-") { className=prefix+Guid.NewGuid().ToString("N"); callback = Procedure; thread = new Thread(Run) { IsBackground = true }; thread.Start(); if (!ready.Wait(3000) || hwnd == IntPtr.Zero) throw new InvalidOperationException("Fixture creation failed"); }
-    void Run() { var wc = new Native.WndClass { lpfnWndProc = callback, lpszClassName = className, hInstance = Native.GetModuleHandle(null) }; Native.RegisterClass(ref wc); hwnd = Native.CreateWindowEx(0x08040000, className, Title, 0x00CF0000, -30000, -30000, 180, 100, IntPtr.Zero, IntPtr.Zero, wc.hInstance, IntPtr.Zero); Native.ShowWindow(hwnd, 4); ready.Set(); while (Native.GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0) { Native.TranslateMessage(ref msg); Native.DispatchMessage(ref msg); } Native.UnregisterClass(className, wc.hInstance); }
+    private readonly bool useProgress;
+    private IntPtr progress;
+    private const uint PbmSetPos = 0x402, PbmSetRange32 = 0x406, PbmSetState = 0x410, PbmGetState = 0x411;
+
+    public Fixture(string prefix = "MagicSystemCheck-", bool progressBar = false)
+    {
+        useProgress = progressBar;
+        className=prefix+Guid.NewGuid().ToString("N");
+        callback=Procedure;
+        thread=new Thread(Run){IsBackground=true};
+        thread.Start();
+        if (!ready.Wait(3000) || hwnd == IntPtr.Zero || (useProgress && progress == IntPtr.Zero))
+            throw new InvalidOperationException("Fixture creation failed");
+    }
+    void Run()
+    {
+        var wc = new Native.WndClass { lpfnWndProc = callback, lpszClassName = className, hInstance = Native.GetModuleHandle(null) };
+        Native.RegisterClass(ref wc);
+        hwnd = Native.CreateWindowEx(useProgress ? 0x08000000u : 0x08040000u, className, Title, 0x00CF0000, -30000, -30000, 180, 100,
+            IntPtr.Zero, IntPtr.Zero, wc.hInstance, IntPtr.Zero);
+        if (useProgress && hwnd != IntPtr.Zero)
+        {
+            var common=new Native.CommonControls { size = 8, classes = 0x20 };
+            if (Native.InitCommonControlsEx(ref common))
+            {
+                progress = Native.CreateWindowEx(0, "msctls_progress32", "", 0x50000000, 4, 4, 120, 16,
+                    hwnd, IntPtr.Zero, wc.hInstance, IntPtr.Zero);
+                if (progress != IntPtr.Zero) Native.SendMessage(progress, PbmSetRange32, IntPtr.Zero, (IntPtr)200);
+            }
+        }
+        Native.ShowWindow(hwnd, 4);
+        ready.Set();
+        while (Native.GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0) {
+            Native.TranslateMessage(ref msg);
+            Native.DispatchMessage(ref msg);
+        }
+        Native.UnregisterClass(className, wc.hInstance);
+    }
+    public bool SetProgress(int value, bool paused = false)
+    {
+        Native.SendMessage(progress, PbmSetPos, (IntPtr)value, IntPtr.Zero);
+        Native.SendMessage(progress, PbmSetState, (IntPtr)(paused ? 3 : 1), IntPtr.Zero);
+        return Native.SendMessage(progress, PbmGetState, IntPtr.Zero, IntPtr.Zero).ToInt64() == 3;
+    }
+    public void ShowProgress(bool visible) => Native.ShowWindow(progress, visible ? 4 : 0);
     IntPtr Procedure(IntPtr h, uint m, IntPtr w, IntPtr l) { if (m == 2) { hwnd = IntPtr.Zero; Native.PostQuitMessage(0); } return Native.DefWindowProc(h, m, w, l); }
     public void RenameTo(string title) { Title = title; Native.SetWindowText(hwnd, Title); }
     public void Rename() { Title += "-renamed"; Native.SetWindowText(hwnd, Title); }
     public void Taskbar(bool enabled){Native.SetWindowLongPtr(hwnd,-20,new IntPtr(enabled?0x08040000:0x08000000));Native.NotifyWinEvent(0x800A,hwnd,0,0);}
+    public void ShellListed(bool listed,bool notify=true){
+        if(listed)Native.RemovePropW(hwnd,"ITaskList_Deleted");
+        else if(!Native.SetPropW(hwnd,"ITaskList_Deleted",new IntPtr(1)))throw new InvalidOperationException("Owned Shell opt-out fixture failed");
+        if(notify)Native.NotifyWinEvent(0x800A,hwnd,0,0);
+    }
     public void Dispose() { if (hwnd != IntPtr.Zero) Native.PostMessage(hwnd, 0x10, IntPtr.Zero, IntPtr.Zero); thread.Join(2000); ready.Dispose(); }
 }
 static class Native
 {
+    [StructLayout(LayoutKind.Sequential)] internal struct CommonControls { public uint size, classes; }
+    [DllImport("comctl32.dll")] internal static extern bool InitCommonControlsEx(ref CommonControls settings);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern IntPtr SendMessage(
+        IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")]internal static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll",CharSet=CharSet.Unicode)]internal static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string cls,string? title);
     [DllImport("user32.dll")]internal static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
     [DllImport("user32.dll")]internal static extern IntPtr SetWindowLongPtr(IntPtr hwnd,int index,IntPtr value);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)]internal static extern bool SetPropW(IntPtr hwnd,string name,IntPtr value);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]internal static extern IntPtr RemovePropW(IntPtr hwnd,string name);
     [DllImport("user32.dll")]internal static extern void NotifyWinEvent(uint eventId,IntPtr hwnd,int objectId,int childId);
     internal delegate IntPtr WndProc(IntPtr h, uint m, IntPtr w, IntPtr l);
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] internal struct WndClass { public uint style; public WndProc lpfnWndProc; public int cbClsExtra, cbWndExtra; public IntPtr hInstance, hIcon, hCursor, hbrBackground; public string? lpszMenuName, lpszClassName; }

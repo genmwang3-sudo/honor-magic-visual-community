@@ -40,7 +40,7 @@ public static class Displays
     internal static string? ReadActiveIdentity(Func<uint, (string Id, uint Flags)?> read)
     {
         // An adapter's first monitor can be the disabled laptop panel. Keep
-        // the Windows order for clone views, but never select an inactive entry.
+        // the Windows order when the clone topology cannot identify an internal panel.
         for (uint index = 0; index < 64; index++)
         {
             var device = read(index);
@@ -76,7 +76,8 @@ public static class Displays
         {
             var info = new MonitorInfo { Size = (uint)Marshal.SizeOf<MonitorInfo>() };
             if (!GetMonitorInfo(monitor, ref info)) { error = new Win32Exception(); return false; }
-            var activeId = ReadActiveIdentity(index =>
+            var internalClone = (info.Flags & 1) != 0 ? ClonedDisplayIdentity.InternalPanel(info.Device) : null;
+            var activeId = internalClone ?? ReadActiveIdentity(index =>
             {
                 var device = new DisplayDevice { Size = (uint)Marshal.SizeOf<DisplayDevice>() };
                 return EnumDisplayDevices(info.Device, index, ref device, 1) ? (device.Id, device.Flags) : null; // EDD_GET_DEVICE_INTERFACE_NAME
@@ -89,6 +90,10 @@ public static class Displays
             return true;
         };
         if (!EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, callback, IntPtr.Zero) || error is not null) throw error ?? new Win32Exception();
+        // Only alias a sole remote output. Keep the live GDI device, DPI and
+        // geometry for placement, and the built-in panel identity for layout.
+        if (displays is [{ Primary: true } only] && ClonedDisplayIdentity.RemotePanel(only.Id) is { } panel)
+            displays[0] = only with { Id = panel, HardwareIdentity = Hardware(panel) };
         return displays.OrderByDescending(x => x.Primary).ToList();
     }
     public static void Place(Window window, Display display)

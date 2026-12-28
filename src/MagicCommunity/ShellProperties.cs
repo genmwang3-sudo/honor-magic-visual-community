@@ -17,24 +17,31 @@ public static class ShellProperties
         foreach(string target in targets)if(!target.StartsWith("::",StringComparison.Ordinal)&&!File.Exists(target)&&!Directory.Exists(target))throw new FileNotFoundException("项目已不存在。",target);
         RunWindowCommand(()=>{
             // A hidden Explorer icon ListView must never own the property sheet.
-            if(targets.Length==1){var info=new ExecuteInfo{Size=Marshal.SizeOf<ExecuteInfo>(),Mask=0x410c,Verb="properties",File=targets[0],Show=1};if(!ShellExecuteEx(ref info))throw new Win32Exception(Marshal.GetLastWin32Error());}
+            if(targets.Length==1)ShellDesktop.ShowItemProperties(targets[0]);
             else{object data=ShellDesktop.ContextObjects(targets,typeof(IDataObject).GUID,unowned:true);try{Marshal.ThrowExceptionForHR(SHMultiFileProperties((IDataObject)data,0));}finally{Marshal.ReleaseComObject(data);}}
         },targets.Any(target=>!target.StartsWith("::",StringComparison.Ordinal)),"Windows 未显示属性窗口，请重试。");
     }
     // Some Shell wizards create an asynchronous caller-owned window without
     // taking a Shell thread reference. Reuse the existing window event lifetime.
-    internal static void RunWindowCommand(Action invoke,bool requireWindow,string missingWindow)
+    internal static void RunWindowCommand(Action invoke,bool requireWindow,string missingWindow,Func<bool>? completed=null)
     {
         uint thread=GetCurrentThreadId(),pid=(uint)Environment.ProcessId;bool shown=false,finished=false,timedOut=false;
         UIntPtr timer=UIntPtr.Zero;
         var windows=new HashSet<IntPtr>();
+        var existing=new HashSet<IntPtr>();
+        void Visible(Action<IntPtr> found)=>EnumWindows((hwnd,_)=>{
+            GetWindowThreadProcessId(hwnd,out uint owner);
+            if(owner==pid&&IsWindowVisible(hwnd)&&GetAncestor(hwnd,2)==hwnd)found(hwnd);
+            return true;
+        },IntPtr.Zero);
+        if(completed is not null)Visible(hwnd=>existing.Add(hwnd));
         void Update()
         {
             windows.RemoveWhere(hwnd=>!IsWindow(hwnd)||!IsWindowVisible(hwnd));
-            if(shown&&windows.Count==0){finished=true;PostThreadMessage(thread,0x8001,UIntPtr.Zero,IntPtr.Zero);}
+            if((shown||completed?.Invoke()==true)&&windows.Count==0){finished=true;PostThreadMessage(thread,0x8001,UIntPtr.Zero,IntPtr.Zero);}
         }
         WinEvent callback=(_,kind,hwnd,objectId,child,_,_)=>{
-            if(objectId!=0||child!=0||hwnd==IntPtr.Zero)return;
+            if(objectId!=0||child!=0||hwnd==IntPtr.Zero||existing.Contains(hwnd))return;
             if(kind==0x8002){GetWindowThreadProcessId(hwnd,out uint owner);if(owner!=pid||GetAncestor(hwnd,2)!=hwnd)return;}
             if(kind==0x8002&&IsWindowVisible(hwnd)){windows.Add(hwnd);shown=true;if(timer!=UIntPtr.Zero){KillTimer(IntPtr.Zero,timer);timer=UIntPtr.Zero;}}
             if(kind is 0x8001 or 0x8003)windows.Remove(hwnd);
@@ -47,6 +54,11 @@ public static class ShellProperties
         try
         {
             invoke();
+            // SHOW events are queued. A provider can report its placeholder
+            // before that event is dispatched; retain its already visible
+            // command window before accepting a synchronous receipt.
+            if(completed is not null)Visible(hwnd=>{if(!existing.Contains(hwnd)){windows.Add(hwnd);shown=true;}});
+            Update();if(finished)return;
             timer=SetTimer(IntPtr.Zero,UIntPtr.Zero,10000,IntPtr.Zero);if(timer==UIntPtr.Zero)throw new Win32Exception();
             while(!finished)
             {
@@ -61,10 +73,10 @@ public static class ShellProperties
         }
         finally{if(timer!=UIntPtr.Zero)KillTimer(IntPtr.Zero,timer);UnhookWinEvent(hook);GC.KeepAlive(callback);}
     }
-    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]private struct ExecuteInfo{public int Size;public uint Mask;public IntPtr Owner;public string? Verb,File,Parameters,Directory;public int Show;public IntPtr Instance,Pidl;public string? Class;public IntPtr ClassKey;public uint HotKey;public IntPtr Icon,Process;}
     [StructLayout(LayoutKind.Sequential)]private struct Message{public IntPtr Window;public uint Id;public UIntPtr W;public IntPtr L;public uint Time;public int X,Y;public uint Private;}
+    private delegate bool WindowEnum(IntPtr hwnd,IntPtr context);
+    [DllImport("user32.dll")]private static extern bool EnumWindows(WindowEnum callback,IntPtr context);
     private delegate void WinEvent(IntPtr hook,uint kind,IntPtr hwnd,int objectId,int child,uint thread,uint time);
-    [DllImport("shell32.dll",CharSet=CharSet.Unicode,SetLastError=true)]private static extern bool ShellExecuteEx(ref ExecuteInfo info);
     [DllImport("shell32.dll")]private static extern int SHMultiFileProperties([MarshalAs(UnmanagedType.Interface)]IDataObject data,uint flags);
     [DllImport("user32.dll",SetLastError=true)]private static extern IntPtr SetWinEventHook(uint first,uint last,IntPtr module,WinEvent callback,uint process,uint thread,uint flags);
     [DllImport("user32.dll")]private static extern bool UnhookWinEvent(IntPtr hook);

@@ -1,6 +1,10 @@
 #include "providers.h"
 #include <wlanapi.h>
+#include "wifi-profile.h"
+#include "network-connection.h"
 #include <cstring>
+#include <cmath>
+#include <cstdint>
 #include <winrt/Windows.Networking.Connectivity.h>
 namespace magic::system
 {
@@ -31,7 +35,8 @@ struct WifiProvider::Impl
 {
     std::shared_ptr<ChangeState> state;
     HANDLE client = nullptr;
-    bool subscribed = false;
+    bool subscribed = false, wirelessWanted = false;
+    HRESULT wirelessError = S_OK, connectivityError = S_OK;
     winrt::Windows::Networking::Connectivity::NetworkInformation::NetworkStatusChanged_revoker connectivityChanged;
     std::map<std::wstring, GUID> interfaces;
     std::map<std::wstring, std::set<std::wstring>> profiles;
@@ -48,6 +53,10 @@ struct WifiProvider::Impl
         {
             DWORD version = 0;
             WlanCheck(WlanOpenHandle(2, nullptr, &version, &client));
+        }
+        if(wirelessWanted&&!subscribed){
+            WlanCheck(WlanRegisterNotification(client,WLAN_NOTIFICATION_SOURCE_ACM,TRUE,Changed,this,nullptr,nullptr));
+            subscribed=true;
         }
     }
     void Enumerate()
@@ -67,9 +76,8 @@ struct WifiProvider::Impl
             throw std::invalid_argument("Wi-Fi interface not offered");
         return found->second;
     }
-    void Stop()
+    void ResetWireless()
     {
-        connectivityChanged.revoke();
         if (client)
         {
             if (subscribed)
@@ -82,6 +90,10 @@ struct WifiProvider::Impl
         interfaces.clear();
         profiles.clear();
     }
+    void Stop()
+    {
+        connectivityChanged.revoke();wirelessWanted=false;ResetWireless();
+    }
     ~Impl()
     {
         Stop();
@@ -89,8 +101,14 @@ struct WifiProvider::Impl
     JsonObject Health() const
     {
         JsonObject result;
-        Flag(result, L"subscribed", subscribed);
-        Number(result, L"callbacks", subscribed ? 1 : 0);
+        bool watchingConnectivity=static_cast<bool>(connectivityChanged);
+        Flag(result, L"subscribed", subscribed||watchingConnectivity);
+        Flag(result, L"available", subscribed||watchingConnectivity);
+        Flag(result, L"wirelessNotificationActive", subscribed);
+        Flag(result, L"connectivityNotificationActive", watchingConnectivity);
+        Number(result, L"callbacks", (subscribed?1:0)+(watchingConnectivity?1:0));
+        Number(result, L"wirelessError", wirelessError);
+        Number(result, L"connectivityError", connectivityError);
         Number(result, L"cachedInterfaces", double(interfaces.size()));
         return result;
     }
@@ -109,17 +127,19 @@ JsonObject WifiProvider::Subscribe(bool enabled)
         impl->Stop();
     else
     {
-        impl->Open();
-        WlanCheck(WlanRegisterNotification(impl->client, WLAN_NOTIFICATION_SOURCE_ACM, TRUE, Impl::Changed, impl.get(),
-                                           nullptr, nullptr));
-        impl->subscribed = true;
-        if(!impl->connectivityChanged)try{auto signal=impl->state;impl->connectivityChanged=winrt::Windows::Networking::Connectivity::NetworkInformation::NetworkStatusChanged(winrt::auto_revoke,[signal](auto const &){signal->Notify(64);});}catch(winrt::hresult_error const &){}
+        // Ethernet changes must remain observable when WLAN is absent/stopped.
+        if(!impl->connectivityChanged)try{auto signal=impl->state;impl->connectivityChanged=winrt::Windows::Networking::Connectivity::NetworkInformation::NetworkStatusChanged(winrt::auto_revoke,[signal](auto const &){signal->Notify(64);});impl->connectivityError=S_OK;}catch(winrt::hresult_error const &error){impl->connectivityError=error.code();}
+        try{
+            impl->wirelessWanted=true;impl->Open();impl->wirelessError=S_OK;
+        }catch(winrt::hresult_error const &error){impl->ResetWireless();impl->wirelessError=error.code();}
 
     }
     return impl->Health();
 }
 JsonObject WifiProvider::Read(bool networkDetails)
 {
+    auto active=network_connection::Read();
+    try{
     impl->Enumerate();
     WlanMemory memory;
     WlanCheck(WlanEnumInterfaces(impl->client, nullptr, reinterpret_cast<WLAN_INTERFACE_INFO_LIST **>(&memory.value)));
@@ -141,6 +161,7 @@ JsonObject WifiProvider::Read(bool networkDetails)
             if(WlanQueryInterface(impl->client,&item.InterfaceGuid,wlan_intf_opcode_current_connection,nullptr,&bytes,&connection.value,&value)==ERROR_SUCCESS&&bytes>=sizeof(WLAN_CONNECTION_ATTRIBUTES)){
                 auto current=static_cast<WLAN_CONNECTION_ATTRIBUTES*>(connection.value);std::wstring hex;wchar_t pair[3]{};auto const &ssid=current->wlanAssociationAttributes.dot11Ssid;
                 for(ULONG b=0;b<std::min(ssid.uSSIDLength,32ul);++b){swprintf_s(pair,L"%02x",ssid.ucSSID[b]);hex+=pair;}Text(row,L"ssidHex",hex);
+                Number(row,L"signal",current->wlanAssociationAttributes.wlanSignalQuality);
             }
         }
 
@@ -174,6 +195,7 @@ JsonObject WifiProvider::Read(bool networkDetails)
                     JsonObject n;
                     Text(n, L"profile", network.strProfileName);
                     Number(n, L"authentication", network.dot11DefaultAuthAlgorithm);
+                    Number(n,L"cipher",network.dot11DefaultCipherAlgorithm);
                     Number(n, L"signal", network.wlanSignalQuality);
                     Flag(n, L"secured", network.bSecurityEnabled != FALSE);
                     Flag(n, L"connected", (network.dwFlags & WLAN_AVAILABLE_NETWORK_CONNECTED) != 0);
@@ -192,11 +214,25 @@ JsonObject WifiProvider::Read(bool networkDetails)
         }
         rows.Append(row);
     }
+    impl->wirelessError=S_OK;
     JsonObject result = impl->Health();
     Flag(result, L"available", true);
+    Flag(result, L"wirelessAvailable", true);
     Flag(result, L"networkDetailsRequested", networkDetails);
+    result.Insert(L"connection",active);
     result.Insert(L"interfaces", rows);
     return result;
+    }catch(winrt::hresult_error const &error){
+        // Keep connectivity and subscription intent; a later explicit/event read
+        // reopens and registers WLAN once, without a timer or retry loop.
+        impl->ResetWireless();impl->wirelessError=error.code();
+        JsonObject result=impl->Health();
+        Flag(result,L"available",active.GetNamedBoolean(L"known",false));
+        Flag(result,L"wirelessAvailable",false);
+        Flag(result,L"networkDetailsRequested",networkDetails);
+        result.Insert(L"connection",active);result.Insert(L"interfaces",JsonArray{});
+        return result;
+    }
 }
 JsonObject WifiProvider::Profiles(JsonObject const &args)
 {
@@ -247,6 +283,7 @@ JsonObject WifiProvider::Action(JsonObject const &args)
     }
     else if (action == L"forget-profile")
     {
+        if(!args.GetNamedBoolean(L"confirmed",false))throw std::invalid_argument("请再次点击“不保存”确认。");
         auto profile = RequiredText(args, L"profile", 256);
         auto list = impl->profiles.find(id);
         if (list == impl->profiles.end() || !list->second.contains(profile))
@@ -260,83 +297,30 @@ JsonObject WifiProvider::Action(JsonObject const &args)
                 return (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f');
             }))
             throw std::invalid_argument("Invalid SSID identity");
+        double authValue=args.GetNamedNumber(L"authentication",-1),cipherValue=args.GetNamedNumber(L"cipher",-1);
+        if(!std::isfinite(authValue)||!std::isfinite(cipherValue)||authValue<0||cipherValue<0||authValue>UINT32_MAX||cipherValue>UINT32_MAX||std::floor(authValue)!=authValue||std::floor(cipherValue)!=cipherValue)throw std::invalid_argument("网络安全配置已失效，请刷新网络列表。");
+        auto authentication=static_cast<DOT11_AUTH_ALGORITHM>(static_cast<uint32_t>(authValue));auto cipher=static_cast<DOT11_CIPHER_ALGORITHM>(static_cast<uint32_t>(cipherValue));
         WlanMemory memory;
         WlanCheck(WlanGetAvailableNetworkList(impl->client, &adapterGuid, 0, nullptr,
                                               reinterpret_cast<WLAN_AVAILABLE_NETWORK_LIST **>(&memory.value)));
         auto networks = static_cast<WLAN_AVAILABLE_NETWORK_LIST *>(memory.value);
-        WLAN_AVAILABLE_NETWORK const *selected = nullptr;
-        for (DWORD n = 0; n < std::min(networks->dwNumberOfItems, 256ul); n++)
-        {
-            auto const &network = networks->Network[n];
-            std::wstring candidate;
-            wchar_t pair[3]{};
-            for (ULONG b = 0; b < std::min(network.dot11Ssid.uSSIDLength, 32ul); b++)
-            {
-                swprintf_s(pair, L"%02x", network.dot11Ssid.ucSSID[b]);
-                candidate += pair;
-            }
-            if (candidate == hex)
-            {
-                selected = &network;
-                break;
-            }
-        }
+        auto selected=wifi_profile::Find({networks->Network,std::min(networks->dwNumberOfItems,256ul)},hex,authentication,cipher);
         if (!selected || selected->dot11BssType != dot11_BSS_type_infrastructure)
             throw std::invalid_argument("Wireless network no longer offered");
         bool secure = selected->bSecurityEnabled != FALSE;
-        if (secure && (selected->dot11DefaultAuthAlgorithm != DOT11_AUTH_ALGO_RSNA_PSK ||
-                       selected->dot11DefaultCipherAlgorithm != DOT11_CIPHER_ALGO_CCMP))
-            throw std::runtime_error("This security mode requires Windows network settings; no downgrade attempted");
-        auto password = std::wstring(args.GetNamedString(L"password", L""));
-        if (secure && (password.size() < 8 || password.size() > 63))
-            throw std::invalid_argument("Wi-Fi password length must be 8..63");
-        auto escape = [](std::wstring const &value) {
-            std::wstring encoded;
-            for (auto c : value)
-            {
-                switch (c)
-                {
-                case L'&':
-                    encoded += L"&amp;";
-                    break;
-                case L'<':
-                    encoded += L"&lt;";
-                    break;
-                case L'>':
-                    encoded += L"&gt;";
-                    break;
-                case L'"':
-                    encoded += L"&quot;";
-                    break;
-                case L'\'':
-                    encoded += L"&apos;";
-                    break;
-                default:
-                    if (c < 32)
-                        throw std::invalid_argument("Invalid password character");
-                    encoded += c;
-                }
-            }
-            return encoded;
-        };
-        std::wstring profile = L"Magic-" + hex;
-        std::wstring xml = L"<?xml version=\"1.0\"?><WLANProfile "
-                           L"xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>" +
-                           profile + L"</name><SSIDConfig><SSID><hex>" + hex +
-                           L"</hex></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>manual</"
-                           L"connectionMode><MSM><security><authEncryption><authentication>" +
-                           (secure ? std::wstring(L"WPA2PSK") : std::wstring(L"open")) +
-                           L"</authentication><encryption>" + (secure ? std::wstring(L"AES") : std::wstring(L"none")) +
-                           L"</encryption><useOneX>false</useOneX></authEncryption>";
-        if (secure)
-            xml += L"<sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>" +
-                   escape(password) + L"</keyMaterial></sharedKey>";
-        xml += L"</security></MSM></WLANProfile>";
+        auto security=wifi_profile::Mode(authentication,cipher,secure);
+        wifi_profile::Secret password{std::wstring(args.GetNamedString(L"password",L""))},xml;
+        auto profile=wifi_profile::Name(hex,authentication,cipher);
+        wifi_profile::Build(xml,profile,hex,security,password.value);
         DWORD reason = 0;
-        DWORD created = WlanSetProfile(impl->client, &adapterGuid, WLAN_PROFILE_USER, xml.c_str(), nullptr, FALSE,
+        DWORD created = WlanSetProfile(impl->client, &adapterGuid, WLAN_PROFILE_USER, xml.value.c_str(), nullptr, FALSE,
                                        nullptr, &reason);
-        SecureZeroMemory(password.data(), password.size() * sizeof(wchar_t));
-        SecureZeroMemory(xml.data(), xml.size() * sizeof(wchar_t));
+        if(created!=ERROR_SUCCESS){
+            wchar_t detail[512]{};if(reason)WlanReasonCodeToString(reason,512,detail,nullptr);
+            if(!detail[0])FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM|FORMAT_MESSAGE_IGNORE_INSERTS,nullptr,created,0,detail,512,nullptr);
+            std::wstring message=L"Windows 未能保存网络配置（"+std::to_wstring(created)+L"）："+detail;
+            throw winrt::hresult_error(HRESULT_FROM_WIN32(created),winrt::hstring(message));
+        }
         WlanCheck(created);
         WLAN_CONNECTION_PARAMETERS parameters{};
         parameters.wlanConnectionMode = wlan_connection_mode_profile;

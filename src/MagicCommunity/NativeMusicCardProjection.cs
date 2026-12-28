@@ -3,6 +3,29 @@ using System.Text.Json.Nodes;
 using static MagicCommunity.NativeSystemPanel;
 namespace MagicCommunity;
 
+// Artwork is an immutable string already owned by the cover. Keep a reference
+// and compare exact values without embedding it in every metadata snapshot.
+internal sealed class MediaCardStamp
+{
+    private byte[]? metadata;
+    private string artwork="";
+    internal bool Clear()
+    {
+        bool wasPublished=metadata is not null;
+        metadata=null;
+        artwork="";
+        return wasPublished;
+    }
+    internal bool Changed(JsonObject data,string png)
+    {
+        var next=JsonSerializer.SerializeToUtf8Bytes(data);
+        if(artwork==png&&next.AsSpan().SequenceEqual(metadata))return false;
+        artwork=png;
+        metadata=next;
+        return true;
+    }
+}
+
 // One media selection policy and one lyric stream for the toolbar and cards.
 // Retain the timeline anchor across lyric-only publications; no extra polling.
 internal sealed class NativeMusicCardProjection
@@ -15,7 +38,7 @@ internal sealed class NativeMusicCardProjection
     {
         var media=NativeSystemPresentation.CurrentMedia(provider);
         bool available=Flag(provider,"available"),hasSession=available&&media.ValueKind==JsonValueKind.Object;
-        var data=JsonNode.Parse(hasSession?media.GetRawText():"{}")!.AsObject();
+        var data=hasSession?JsonObject.Create(media)!:new JsonObject();
         data["available"]=available;data["hasSession"]=hasSession;
         string signature=hasSession?media.GetRawText():"";
         if(signature!=timeline){

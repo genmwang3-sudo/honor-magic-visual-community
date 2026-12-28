@@ -31,6 +31,58 @@ internal static class IconIdentityChecks
                 ((dynamic)link).IconLocation=custom;((dynamic)link).Save();Check("custom-shortcut-icon-kept",ApplicationIconIdentity.Resolve(path)=="");
             }catch(Exception e){failure=e;}finally{foreach(var value in new[]{link,shell})if(value is not null&&Marshal.IsComObject(value))Marshal.FinalReleaseComObject(value);}
         }){IsBackground=true};thread.SetApartmentState(ApartmentState.STA);thread.Start();if(!thread.Join(15000))throw new TimeoutException("Owned STA probe timed out");if(failure is not null)throw failure;
+        Check("virtual-this-pc-identity", ApplicationIconIdentity.Resolve("", ApplicationIconIdentity.ThisPc) ==
+            ApplicationIconIdentity.AppIdentity(ApplicationIconIdentity.ThisPc.ToLowerInvariant()));
+        Check("browser-hosted-app-keeps-registered-identity", ApplicationIconIdentity.Resolve(exe, "Fixture_Web!App") ==
+            "aumid:Fixture_Web!App");
+        Check("browser-app-argument-does-not-identify-as-edge", ApplicationIconIdentity.Target(exe, "--app=https://example.invalid") == "");
+        CheckDockProjection(Check);
         File.WriteAllText(output,JsonSerializer.Serialize(new{allPass=true,checks,scope="Owned fake files and shortcuts; no application executed or user shortcuts changed"},new JsonSerializerOptions{WriteIndented=true}));
+    }
+
+    private static void CheckDockProjection(Action<string, bool> check)
+    {
+        JsonElement Rows(string pinId, string shellId, string resolvedPath, bool custom, string arguments, string windowExe, string windowId, string extraAumid = "")
+        {
+            var pin = new { kind = "application", id = "pin", target = @"C:\Fixture\QQ.lnk", displayName = "QQ", pinned = true, aumid = pinId };
+            var config = JsonSerializer.SerializeToElement(new
+            {
+                protocol = "Magic.System.Configuration/1", schemaVersion = 1,
+                toolbar = new { }, dock = new { sections = new { left = new[] { pin } } }
+            });
+            var windows = new List<object> { new { id = "running", hwnd = "101", title = "Active window", executable = windowExe, aumid = windowId } };
+            if (extraAumid.Length != 0)
+                windows.Add(new { id = "other", hwnd = "102", title = "Other window", executable = windowExe, aumid = extraAumid,
+                    applicationName = "Installed website" });
+            var snapshot = JsonSerializer.SerializeToElement(new { protocol = NativeSystemClient.Protocol, windows });
+            var launches = JsonSerializer.SerializeToElement(new { items = new[] { new { id = "pin", target = resolvedPath, aumid = shellId, customIcon = custom, arguments } } });
+            var view = NativeSystemPresentation.Project(snapshot, config, new Dictionary<string, JsonElement> { ["launches"] = launches });
+            return JsonSerializer.SerializeToElement(view["dock"]!["left"]!.AsArray().Concat(view["dock"]!["center"]!.AsArray()).ToArray());
+        }
+        const string qq = @"C:\Fixture\QQ.exe", link = @"C:\Fixture\QQ.lnk", id = "Fixture.Tencent.QQ";
+        var matched = Rows("", id, link, false, "", qq, id);
+        check("opaque-pin-associates-by-shortcut-app-id", matched.GetArrayLength() == 1 &&
+            matched[0].GetProperty("windows").GetArrayLength() == 1 && matched[0].GetProperty("iconIdentity").GetString() == qq);
+        check("pin-keeps-original-launch-target", matched[0].GetProperty("path").GetString() == link);
+        var custom = Rows("", id, link, true, "", qq, id);
+        check("exact-match-respects-explicit-shortcut-artwork", custom.GetArrayLength() == 1 && custom[0].GetProperty("customIcon").GetBoolean());
+        var separate = Rows("", "", @"C:\Other\QQ.exe", false, "", qq, "");
+        check("same-executable-name-alone-does-not-merge", separate.GetArrayLength() == 2);
+        const string browser = @"C:\Fixture\msedge.exe", webId = "Fixture.PWA!App";
+        var shared = Rows(webId, "", browser, false, "--app-id=fixture", browser, webId, "Fixture.Browser");
+        check("shared-browser-keeps-distinct-application-ids", shared.GetArrayLength() == 2 &&
+            shared[0].GetProperty("windows").GetArrayLength() == 1 && shared[0].GetProperty("iconIdentity").GetString() == "aumid:" + webId);
+        var unknown = Rows(webId, "", browser, false, "--app-id=fixture", browser, "");
+        check("browser-with-unknown-id-cannot-claim-the-web-pin", unknown.GetArrayLength() == 2 && unknown[0].GetProperty("windows").GetArrayLength() == 0);
+        var browserPin = Rows("", "", browser, false, "", browser, webId, "Fixture.Browser");
+        check("unqualified-browser-pin-does-not-claim-a-separate-web-app", browserPin.GetArrayLength() == 2 &&
+            browserPin[0].GetProperty("windows").GetArrayLength() == 1 &&
+            browserPin[1].GetProperty("iconIdentity").GetString() == "aumid:" + webId &&
+            browserPin[1].GetProperty("path").GetString() == "");
+        var site = Rows("MSEdge", "", browser, false, "", browser, "MSEdge", webId)[1];
+        check("site-name-comes-from-windows-registration-rather-than-the-browser-or-document-title",
+            site.GetProperty("label").GetString() == "Installed website" &&
+            site.GetProperty("umid").GetString() == webId &&
+            site.GetProperty("path").GetString() == "");
     }
 }

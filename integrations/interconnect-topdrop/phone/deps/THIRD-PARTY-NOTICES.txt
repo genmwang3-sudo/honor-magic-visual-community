@@ -1,0 +1,9 @@
+ZXing core 3.5.4. Copyright ZXing authors. Apache License 2.0. Full license in ZXING-LICENSE.txt.
+Source: https://github.com/zxing/zxing/tree/zxing-3.5.4. Used unmodified.
+
+Lucide icons converted from SVG into Android vectors. ISC and Feather MIT notices in LUCIDE-LICENSE.txt.
+Source: https://lucide.dev
+
+Liquid Glass (Backdrop), Copyright 2025 Kyant. Apache License 2.0.
+Adapted shader and native motion, pinned upstream commit eb4a0ea2e17542ea28c2e71088f7dd9acf77aad5.
+Source: https://github.com/Kyant0/AndroidLiquidGlass. Full license and adaptation details in BACKDROP-LICENSE.txt and BACKDROP-NOTICE.txt.

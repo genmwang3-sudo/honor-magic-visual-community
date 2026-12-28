@@ -16,8 +16,8 @@ public sealed class SecondaryWallpaperWindow:CommunityWindow
     private bool busy,closed;
     public SecondaryWallpaperWindow(AppController controller)
     {
-        this.controller=controller;Title="副屏壁纸保护";Width=650;Height=520;MinWidth=480;MinHeight=320;
-        WindowStartupLocation=WindowStartupLocation.CenterOwner;theme.Apply(this);Background=theme.MaterialBackground(false);
+        AppearanceRoot=controller.Root;this.controller=controller;Title="副屏壁纸保护";Width=650;Height=520;MinWidth=480;MinHeight=320;
+        WindowStartupLocation=WindowStartupLocation.CenterOwner;theme.Apply(this);Background=theme.MaterialBackground(SurfaceTranslucency.Low);
         Content=new ScrollViewer{Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         Closed+=(_,_)=>{closed=true;if(subscribed is not null)subscribed.Changed-=Changed;};
         Activated+=(_,_)=>Render();Render();
@@ -43,7 +43,7 @@ public sealed class SecondaryWallpaperWindow:CommunityWindow
             restore.Click+=async(_,_)=>{
                 if(MessageBox.Show(this,$"仅恢复以下副屏：{target.Label}\n\n图片：{target.SavedImage}\n\n主屏与壁纸显示方式保持不变。是否恢复？","恢复副屏壁纸",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
                 busy=true;Render();try{string result=await guard.RestoreAsync(target);if(!closed)MessageBox.Show(this,result,"副屏壁纸保护");}finally{busy=false;if(!closed)Render();}
-            };box.Children.Add(restore);body.Children.Add(new Border{Background=theme.WindowCard,CornerRadius=new(10),Child=box,Margin=new(0,0,0,12)});
+            };box.Children.Add(restore);body.Children.Add(new NativeSmoothBorder{Background=theme.WindowCard,CornerRadius=new(10),Child=box,Margin=new(0,0,0,12)});
         }
         Text("仅支持可确认身份的在线副屏及静态图片。纯色、幻灯片、跨屏、Windows 聚焦及不可读取的图片不执行恢复。记录不复制图片；原文件被改写或删除后不会用旧记录强行恢复。",12,theme.Muted);
     }

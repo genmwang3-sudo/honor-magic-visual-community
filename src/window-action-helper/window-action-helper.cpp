@@ -11,7 +11,11 @@
 #include <string>
 #include <vector>
 #include "window-action.h"
+#include "fullscreen-parking.h"
 #include "../shared/trusted-win32-install.h"
+
+#include <UIAutomation.h>
+#include <atomic>
 
 // The elevated helper accepts its own build's package family only.
 #ifndef MAGIC_WINDOW_PARENT_FAMILY
@@ -35,6 +39,7 @@ std::wstring Sid(HANDLE p) {
     std::wstring result(sid);LocalFree(sid);return result;
 }
 DWORD Session(DWORD pid){DWORD n=0;if(!ProcessIdToSessionId(pid,&n))throw 1;return n;}
+#include "task-performance.h"
 bool Elevated(){HANDLE t=nullptr;if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&t))return false;Handle token(t);TOKEN_ELEVATION e{};DWORD n=0;return GetTokenInformation(t,TokenElevation,&e,sizeof(e),&n)&&e.TokenIsElevated;}
 bool Transfer(HANDLE pipe,HANDLE parent,void* bytes,DWORD length,bool write,DWORD timeout){
     auto deadline=timeout==INFINITE?0:GetTickCount64()+timeout;
@@ -69,6 +74,7 @@ void Serve(HANDLE pipe,HANDLE parent,DWORD pid,uint64_t created,DWORD session,st
     ULONG server=0;
     JsonObject hello;Text(hello,L"protocol",L"Magic.WindowAction/1");Text(hello,L"nonce",nonce);Send(pipe,parent,hello);
     uint64_t sequence=0;
+    magic::window_action::FullscreenParking parking;
     while(WaitForSingleObject(parent,0)==WAIT_TIMEOUT) {
         auto request=Receive(pipe,parent);JsonObject response;
         auto requestId=std::wstring(request.GetNamedString(L"id",L""));
@@ -77,8 +83,20 @@ void Serve(HANDLE pipe,HANDLE parent,DWORD pid,uint64_t created,DWORD session,st
         if(requestId.size()!=32||requestId.find_first_not_of(L"0123456789abcdef")!=requestId.npos||Integer(request,L"sequence")!=++sequence)throw 1;
         if(!GetNamedPipeServerProcessId(pipe,&server)||server!=pid||Created(parent)!=created)throw 3;
         auto action=std::wstring(request.GetNamedString(L"action"));
-        if(action==L"shutdown"){Flag(response,L"accepted",true);Text(response,L"status",L"stopped");Send(pipe,parent,response);break;}
-        if(action!=L"activate"&&action!=L"restore"&&action!=L"minimize"&&action!=L"close"){Text(response,L"status",L"unsupported_action");Flag(response,L"accepted",false);Send(pipe,parent,response);continue;}
+        if(action==L"shutdown"){
+            unsigned count=0;
+            if(request.HasKey(L"receipts"))count=parking.Close(request.GetNamedArray(L"receipts"),Integer(request,L"queued"));
+            response.Insert(L"returnSubmitted",JsonValue::CreateNumberValue(count));
+            Flag(response,L"accepted",true);Text(response,L"status",L"stopped");Send(pipe,parent,response);break;
+        }
+        if(action==L"task-performance"){
+            bool queued=false;
+            try{queued=request.Size()==5&&task_performance::Queue(Integer(request,L"until"));}catch(...){}
+            Flag(response,L"accepted",queued);Text(response,L"status",queued?L"queued":L"unavailable");
+            Send(pipe,parent,response);continue;
+        }
+        const bool desktop=action==L"wind-park"||action==L"wind-return";
+        if(!desktop&&action!=L"activate"&&action!=L"restore"&&action!=L"minimize"&&action!=L"close"){Text(response,L"status",L"unsupported_action");Flag(response,L"accepted",false);Send(pipe,parent,response);continue;}
         HWND hwnd=reinterpret_cast<HWND>(uintptr_t(Integer(request,L"hwnd")));DWORD targetPid=DWORD(Integer(request,L"pid"));
         Handle target(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE,FALSE,targetPid));DWORD actual=0;
         auto match=[&](){
@@ -88,7 +106,15 @@ void Serve(HANDLE pipe,HANDLE parent,DWORD pid,uint64_t created,DWORD session,st
                 !_wcsicmp(Canonical(Image(target.h)).c_str(),Canonical(std::wstring(request.GetNamedString(L"path"))).c_str());
         };
         bool valid=false;try{valid=match();}catch(...){}
-        if(!valid){Text(response,L"status",L"target_expired");Flag(response,L"accepted",false);Send(pipe,parent,response);continue;}
+        if(!valid){if(desktop)Flag(response,L"submitted",false);Text(response,L"status",L"target_expired");Flag(response,L"accepted",false);Send(pipe,parent,response);continue;}
+        if(desktop){
+            bool submitted=false,accepted=false;
+            try{accepted=parking.Apply(request,hwnd,target.h,action==L"wind-return",submitted,Integer);}
+            catch(...){accepted=false;}
+            Flag(response,L"accepted",accepted);Flag(response,L"submitted",submitted);
+            Text(response,L"status",accepted?L"submitted":submitted?L"uncertain":L"declined");
+            Send(pipe,parent,response);continue;
+        }
         auto result=magic::window_action::Perform(hwnd,action);
         // A successful close may destroy the HWND before this read. The exact
         // target was authenticated immediately before posting WM_CLOSE.

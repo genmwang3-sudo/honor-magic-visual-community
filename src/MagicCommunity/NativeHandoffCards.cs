@@ -14,20 +14,24 @@ using System.Windows.Threading;
 using Microsoft.VisualBasic.FileIO;
 using Node=MagicCommunity.NativeHandoffStorage.Node;
 namespace MagicCommunity;
-internal sealed class NativeHandoffCards : IDisposable{
-    private readonly AppController controller;private readonly string root;private readonly Action changed;private readonly Func<DesktopItem,string?>? icon;
+internal sealed partial class NativeHandoffCards : IDisposable{
+    private readonly AppController controller;private readonly string root;private readonly Action changed;
     private readonly Dictionary<string,bool> present=new(StringComparer.OrdinalIgnoreCase);private readonly Dictionary<string,(string Card,string Path)> retired=new(StringComparer.OrdinalIgnoreCase);
     private readonly object gate=new();private string demandKey="";private string[] desired=[];private Task? sampling;private int copyPending;private bool disposed,listening;
     private int editorPreparing;private long cleanupRevision=-1;private int cleanupBusy;private readonly Dispatcher dispatcher=Dispatcher.CurrentDispatcher;private readonly HashSet<string> retiredOwners=new(StringComparer.Ordinal);
-    private Window? editor;private string editing="";private HwndSource? clipboardWindow;
-    private readonly List<(Image Image,string Path)> editorImages=[];private Action? saveEditor;
-    internal NativeHandoffCards(AppController controller,Action changed,Func<DesktopItem,string?>? icon){this.controller=controller;root=controller.Store.DirectoryPath;this.changed=changed;this.icon=icon;ReadRetired();}
+    private NativeHandoffInputHost? editor;private string editing="";private HwndSource? clipboardWindow;
+    private long editorEpoch;private Func<bool>? closeEditor;
+    private readonly Func<NativeHandoffInputHost.Origin,string,NativeHandoffInputHost> createEditor;
+    private readonly NativeHandoffAttachmentCache attachmentCache=new();private NativeHandoffAttachmentPreview? attachmentPreview;private Action? saveEditor;
+    internal NativeHandoffCards(AppController controller,Action changed,Func<DesktopItem,string?>? icon,Func<NativeHandoffInputHost.Origin,string,NativeHandoffInputHost>? createEditor=null){this.controller=controller;root=controller.Store.DirectoryPath;this.changed=changed;this.createEditor=createEditor??((origin,directory)=>new(origin,directory));ReadRetired();}
     private DesktopCard Require(string board,string id){var card=DesktopCards.Require(controller.State.Boards.Single(b=>b.Id==board),id);if(card.Type!="system.handoff")throw new LayoutEditException("交接卡片已变化。");return card;}
     private static string Stamp(JsonElement settings)=>JsonNode.Parse(settings.GetRawText())!.ToJsonString();
     internal void Demand(IEnumerable<DesktopCard> cards){
         if(disposed)return;if(cleanupRevision!=controller.State.Revision){cleanupRevision=controller.State.Revision;if(retired.Count>0)dispatcher.BeginInvoke(DispatcherPriority.ContextIdle,new Action(CollectRetired));}
+        var active=cards.ToArray();if(editor is {} host&&!controller.State.Boards.SelectMany(DesktopCards.Items).Any(c=>c.Type=="system.handoff"&&c.Id==editing))closeEditor?.Invoke();
+        if(editor is null&&!active.Any(c=>c.Type=="system.handoff"))attachmentCache.Clear();
         var paths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var stamp=new StringBuilder();
-        foreach(var card in cards.Where(c=>c.Type=="system.handoff")){stamp.Append(card.Id).Append(card.Settings.GetRawText());try{foreach(var n in NativeHandoffStorage.Read(card.Settings,root,card.Id).Nodes.Where(n=>n.Type=="file").Take(16))if(paths.Count<64)paths.Add(n.Path);}catch(Exception e)when(e is not OutOfMemoryException){}}
+        foreach(var card in active.Where(c=>c.Type=="system.handoff")){stamp.Append(card.Id).Append(card.Settings.GetRawText());try{foreach(var n in NativeHandoffStorage.Read(card.Settings,root,card.Id).Nodes.Where(n=>n.Type=="file").Take(16))if(paths.Count<64)paths.Add(n.Path);}catch(Exception e)when(e is not OutOfMemoryException){}}
         string key=stamp.ToString();lock(gate){if(disposed||demandKey==key)return;demandKey=key;desired=paths.ToArray();foreach(string old in present.Keys.Except(paths,StringComparer.OrdinalIgnoreCase).ToArray())present.Remove(old);if(sampling is {IsCompleted:false})return;sampling=Task.Run(Sample);}
     }
     internal void ObservePresence(string path,bool exists){bool different;lock(gate){if(disposed||!desired.Contains(path,StringComparer.OrdinalIgnoreCase))return;different=!present.TryGetValue(path,out bool old)||old!=exists;present[path]=exists;}if(different)changed();}
@@ -37,12 +41,12 @@ internal sealed class NativeHandoffCards : IDisposable{
         }
     }
     internal object Projection(IEnumerable<DesktopCard> cards){
-        int pngBudget=65536;var values=new List<object>();
+        var values=new List<object>();
         foreach(var card in cards.Where(c=>c.Type=="system.handoff")){
             try{var state=NativeHandoffStorage.Read(card.Settings,root,card.Id);int chars=state.Nodes.Where(n=>n.Type=="text").Sum(n=>n.Chars),images=state.Nodes.Count(n=>n.Type=="file"&&n.Kind=="image"),files=state.Nodes.Count(n=>n.Type=="file"&&n.Kind!="image"),textBudget=1024;var flow=new List<object>();
                 foreach(var node in state.Nodes.Take(16)){
                     if(node.Type=="text"){string preview=node.Text[..Math.Min(node.Text.Length,textBudget)];textBudget-=preview.Length;flow.Add(new{t="text",v=preview,chars=node.Chars});if(textBudget==0)break;}
-                    else{bool? exists;lock(gate)exists=present.TryGetValue(node.Path,out bool found)?found:null;string? uri=node.Kind=="image"&&exists!=false?icon?.Invoke(new DesktopItem{Name=node.Name,Target=node.Path}):null;string? png=uri is not null&&uri.StartsWith("data:image/png;base64,",StringComparison.Ordinal)&&uri.Length-22<=pngBudget&&uri.Length<22000?uri[22..]:null;if(png is not null)pngBudget-=png.Length;flow.Add(new{t="file",name=node.Name,ext=node.Extension,kind=node.Kind,bytes=node.Bytes,path=node.Path,missing=exists==false,png});}
+                    else{bool? exists;lock(gate)exists=present.TryGetValue(node.Path,out bool found)?found:null;flow.Add(new{t="file",name=NativeHandoffAttachmentCache.Name(node),ext=node.Extension,kind=node.Kind,bytes=node.Bytes,path=node.Path,missing=exists==false,png=(string?)null});}
                 }values.Add(new{id=card.Id,chars,images,files,flow,editing=editing==card.Id,invalid=state.Skipped,error=state.Skipped>0?$"有 {state.Skipped} 项格式无效，原设置保留。":""});
             }catch(Exception e)when(e is not OutOfMemoryException){values.Add(new{id=card.Id,error=e.Message,flow=Array.Empty<object>(),editing=false,chars=0,images=0,files=0});}
         }return values;
@@ -77,9 +81,10 @@ internal sealed class NativeHandoffCards : IDisposable{
             if(Path.GetFileName(owner)!=NativeHandoffStorage.Owner(id))continue;retiredOwners.Add(id);foreach(var value in doc.RootElement.GetProperty("files").EnumerateArray().Take(1024)){string name=value.GetString()??"";if(name!=Path.GetFileName(name))continue;string file=Path.Combine(owner,name);if(NativeHandoffStorage.Owned(root,id,file))retired[file]=(id,file);}
         }if(retired.Count>0)dispatcher.BeginInvoke(DispatcherPriority.ContextIdle,new Action(CollectRetired));}catch(Exception e)when(e is not OutOfMemoryException){controller.Log("handoff_retired_records_unavailable",new{type=e.GetType().Name});}
     }
-    private void Retire(string id,IEnumerable<string> paths){foreach(string path in paths)if(NativeHandoffStorage.Owned(root,id,path))retired[path]=(id,path);retiredOwners.Add(id);PersistRetired(id);CollectRetired();}
+    private void Retire(string id,IEnumerable<string> paths){bool any=false;foreach(string path in paths)if(NativeHandoffStorage.Owned(root,id,path)){retired[path]=(id,path);any=true;}if(!any)return;retiredOwners.Add(id);PersistRetired(id);CollectRetired();}
     private void CollectRetired(){
-        if(disposed||Interlocked.CompareExchange(ref cleanupBusy,1,0)!=0)return;var keep=Protected();var next=keep is null?[]:retired.Values.Where(v=>!keep.Contains(v.Path)&&NativeHandoffStorage.Owned(root,v.Card,v.Path)).Take(32).ToArray();
+        if(disposed)return;if(retired.Count==0){if(listening&&clipboardWindow is not null){RemoveClipboardFormatListener(clipboardWindow.Handle);listening=false;}return;}
+        if(Interlocked.CompareExchange(ref cleanupBusy,1,0)!=0)return;var keep=Protected();var next=keep is null?[]:retired.Values.Where(v=>!keep.Contains(v.Path)&&NativeHandoffStorage.Owned(root,v.Card,v.Path)).Take(32).ToArray();
         if(retired.Count>0&&!listening)listening=AddClipboardFormatListener(ClipboardWindow().Handle);else if(retired.Count==0&&listening){RemoveClipboardFormatListener(ClipboardWindow().Handle);listening=false;}
         if(next.Length==0){Volatile.Write(ref cleanupBusy,0);return;}
         var thread=new Thread(()=>{
@@ -91,51 +96,104 @@ internal sealed class NativeHandoffCards : IDisposable{
     internal void Removed(string id){
         string directory=NativeHandoffStorage.DirectoryFor(root,id);if(!Directory.Exists(directory))return;NativeHandoffStorage.NoLinks(root,directory);var owned=Directory.EnumerateFiles(directory).Take(1024).Where(p=>NativeHandoffStorage.Owned(root,id,p)).ToArray();Retire(id,owned);
     }
-    internal void RefreshImages(){foreach(var image in editorImages)image.Image.Source=Bitmap(image.Path);}
-    private ImageSource? Bitmap(string path){
-        string? data=icon?.Invoke(new DesktopItem{Name=Path.GetFileName(path),Target=path});if(data is null||!data.StartsWith("data:image/png;base64,",StringComparison.Ordinal)||data.Length>22000)return null;
-        try{var image=new BitmapImage();image.BeginInit();image.StreamSource=new MemoryStream(Convert.FromBase64String(data[22..]),false);image.CacheOption=BitmapCacheOption.OnLoad;image.DecodePixelWidth=128;image.EndInit();image.Freeze();return image;}catch(Exception e)when(e is FormatException or NotSupportedException or IOException){return null;}
-    }
+    internal void RefreshImages(){} // Attachment chips are vectors; previews load only on hover.
+    internal NativeHandoffAttachmentPreview? AttachmentPreview=>attachmentPreview;
+    internal NativeHandoffAttachmentCache AttachmentCache=>attachmentCache;
     internal static NativeHandoffStorage.Node[] ReadDocument(FlowDocument document){
-        IEnumerable<Node> Inlines(InlineCollection values){foreach(Inline inline in values){if(inline is Run run){if(run.Text.Length>0)yield return new("text",run.Text,Chars:run.Text.Length,Original:run.Tag is JsonElement raw?raw:null);}else if(inline is LineBreak)yield return new("text","\n");else if(inline is Span span)foreach(var node in Inlines(span.Inlines))yield return node;else if(inline is InlineUIContainer container&&container.Child is FrameworkElement child&&child.Tag is Node node)yield return node;}}
+        IEnumerable<Node> Inlines(InlineCollection values){foreach(Inline inline in values){if(inline is Run run){if(run.Text.Length>0)yield return new("text",run.Text,Chars:run.Text.Length,Original:NativeHandoffDocumentTags.ReadText(run.Tag));}else if(inline is LineBreak)yield return new("text","\n");else if(inline is Span span)foreach(var node in Inlines(span.Inlines))yield return node;else if(inline is InlineUIContainer container&&container.Child is FrameworkElement child)yield return NativeHandoffDocumentTags.ReadAttachment(child.Tag);}}
         var result=new List<Node>();bool first=true;foreach(var block in document.Blocks){if(!first)result.Add(new("text","\n"));first=false;if(block is Paragraph paragraph)result.AddRange(Inlines(paragraph.Inlines));else throw new LayoutEditException("请使用文字和文件的行内交接内容。");}return result.ToArray();
     }
-    internal async Task Show(string board,string id){
-        if(editor is {} open&&editing==id){open.Activate();return;}if(Interlocked.CompareExchange(ref editorPreparing,1,0)!=0)throw new LayoutEditException("编辑器正在准备，请稍候。");try{
+    internal async Task Show(string board,string id,NativeHandoffInputHost.Origin origin){
+        NativeHandoffInputHost.Validate(origin);
+        if(editor is {} open&&editing==id&&open.Alive){open.Show(origin);open.Focus();return;}
+        if(Interlocked.CompareExchange(ref editorPreparing,1,0)!=0)throw new LayoutEditException("编辑器正在准备，请稍候。");long epoch=++editorEpoch;try{
         var card=Require(board,id);string originalStamp=Stamp(card.Settings);var initial=NativeHandoffStorage.Read(card.Settings,root,id);if(initial.Skipped>0)throw new LayoutEditException("交接数据含有无法识别的条目，原内容已保留，请先检查数据。");
         var expanded=await Task.Run(()=>{int bytes=0;return initial.Nodes.Select(n=>{if(n.Type!="text")return n;string text=NativeHandoffStorage.FullText(n,root,id);bytes+=Encoding.UTF8.GetByteCount(text);if(bytes>NativeHandoffStorage.CopyTextLimit)throw new LayoutEditException("文字过大，原内容保留；请使用文件附件。");return n with{Text=text,Chars=text.Length};}).ToArray();});
-        if(disposed)return;if(Stamp(Require(board,id).Settings)!=originalStamp)throw new LayoutEditException("读取期间卡片已变化，请重新打开。");
-        if(editor is {} existing){if(editing==id){existing.Activate();return;}existing.Close();if(editor is not null){existing.Activate();return;}}
-        var window=new CommunityWindow{Title="文本交接台",Width=540,Height=390,MinWidth=420,MinHeight=260,MaxHeight=620,ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.CenterScreen};editor=window;editing=id;var theme=new NativeWpfTheme();theme.Apply(window);
-        var rootPanel=new DockPanel{Margin=new Thickness(16)};window.Content=rootPanel;var footer=new StackPanel();DockPanel.SetDock(footer,Dock.Bottom);rootPanel.Children.Add(footer);
-        var message=new TextBlock{TextWrapping=TextWrapping.Wrap,Foreground=theme.Muted,Margin=new(0,6,0,6)};footer.Children.Add(message);var bar=new DockPanel();footer.Children.Add(bar);var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};DockPanel.SetDock(actions,Dock.Right);bar.Children.Add(actions);
-        Button Button(string text)=>new(){Content=text,Padding=new(10,6,10,6),Margin=new(4,0,0,0)};var insert=Button("＋ 插入文件");var copy=Button("复制");var done=Button("完成");bar.Children.Add(insert);actions.Children.Add(copy);actions.Children.Add(done);
-        var paragraph=new Paragraph{Margin=new(0),LineHeight=22};var document=new FlowDocument(paragraph){PagePadding=new(8),FontFamily=CommunityFont.Family,FontSize=12,IsOptimalParagraphEnabled=false};var input=new RichTextBox(document){Background=theme.Surface,Foreground=theme.Ink,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,AcceptsReturn=true,UndoLimit=20,AllowDrop=true,MinHeight=118,MaxHeight=420,BorderBrush=theme.Divider,BorderThickness=new(1)};rootPanel.Children.Add(input);
-        var uncommitted=new HashSet<string>(StringComparer.OrdinalIgnoreCase);bool building=true,saving=false,dirty=false;string saved=Stamp(card.Settings);var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(380)};editorImages.Clear();
-        Node FileNode(string path){if(!NativeHandoffStorage.LocalFile(path)||!File.Exists(path)||Directory.Exists(path))throw new LayoutEditException("只能插入本地文件；原文件不会被移动。");var info=new FileInfo(path);string extension=info.Extension.TrimStart('.').ToUpperInvariant();string name=info.Name;if(name.Length>120)name=name[..120];if(extension.Length>8)extension=extension[..8];return new("file",Path:info.FullName,Name:name,Extension:extension,Kind:new[]{".png",".jpg",".jpeg",".bmp",".gif",".webp"}.Contains(info.Extension,StringComparer.OrdinalIgnoreCase)?"image":"file",Bytes:info.Length);}
-        Inline Attachment(Node node,TextPointer? insertion=null){var panel=new StackPanel{Orientation=Orientation.Horizontal};if(node.Kind=="image"){var image=new Image{Width=64,Height=46,Stretch=Stretch.UniformToFill,Source=Bitmap(node.Path)};editorImages.Add((image,node.Path));panel.Children.Add(image);}panel.Children.Add(new TextBlock{Text=node.Kind=="image"?"":node.Extension+" "+node.Name,MaxWidth=290,TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center,Margin=new(5,0,5,0)});
-            var border=new Border{Child=panel,Tag=node,Background=theme.WindowCard,BorderBrush=theme.Divider,BorderThickness=new(1),CornerRadius=new(6),Padding=new(2),ToolTip=node.Path};return insertion is null?new InlineUIContainer(border){BaselineAlignment=BaselineAlignment.Center}:new InlineUIContainer(border,insertion){BaselineAlignment=BaselineAlignment.Center};}
-        foreach(var node in expanded){if(node.Type=="text")paragraph.Inlines.Add(new Run(node.Text){Tag=node.Original});else paragraph.Inlines.Add(Attachment(node));}
+        if(disposed||epoch!=editorEpoch)return;if(Stamp(Require(board,id).Settings)!=originalStamp)throw new LayoutEditException("读取期间卡片已变化，请重新打开。");
+        if(editor is not null&&closeEditor?.Invoke()!=true)throw new LayoutEditException("另一张交接卡片尚未保存，请先核对草稿。");
+        var window=createEditor(origin,controller.Root);editor=window;editing=id;var theme=new NativeWpfTheme();
+        void Message(string text)=>window.Window.Status.Text=text;
+        var paragraph=new Paragraph{Margin=new(0),LineHeight=28,LineStackingStrategy=LineStackingStrategy.BlockLineHeight};
+        var document=new FlowDocument(paragraph){PagePadding=new(6),FontFamily=CommunityFont.Family,FontSize=12.5,Foreground=theme.Ink,LineHeight=28,LineStackingStrategy=LineStackingStrategy.BlockLineHeight,IsOptimalParagraphEnabled=false};
+        document.Resources[typeof(Paragraph)]=new Style(typeof(Paragraph)){Setters={
+            new Setter(Block.MarginProperty,new Thickness(0)),new Setter(Block.LineHeightProperty,28d),
+            new Setter(Block.LineStackingStrategyProperty,LineStackingStrategy.BlockLineHeight)}};
+        var input=new RichTextBox(document){IsDocumentEnabled=true,Padding=new(0),Background=Brushes.Transparent,BorderThickness=new(0),Foreground=theme.Ink,CaretBrush=theme.Ink,SelectionBrush=theme.Selection,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,AcceptsReturn=true,UndoLimit=20,AllowDrop=true};
+        window.Root.Children.Add(input);
+        attachmentPreview=new(window.Window,input,attachmentCache);
+        window.Window.PaletteChanged+=palette=>{
+            theme=palette;input.Foreground=input.CaretBrush=document.Foreground=palette.Ink;input.SelectionBrush=palette.Selection;
+            foreach(var line in document.Blocks.OfType<Paragraph>())foreach(var attachment in line.Inlines.OfType<InlineUIContainer>())if(attachment.Child is Border capsule){capsule.Background=palette.WindowCard;capsule.BorderBrush=palette.Divider;}
+        };
+        var uncommitted=new HashSet<string>(StringComparer.OrdinalIgnoreCase);trackEditorAsset=path=>uncommitted.Add(path);bool building=true,saving=false,dirty=false;long textEpoch=0;string saved=Stamp(card.Settings);var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(380)};
+        Inline Attachment(Node node,TextPointer? insertion=null){
+            string full=NativeHandoffAttachmentCache.Name(node),suffix=Path.GetExtension(full),stem=full[..(full.Length-suffix.Length)];var panel=new StackPanel{Orientation=Orientation.Horizontal,Margin=new(5,0,5,0)};
+            panel.Children.Add(CommunityLucideIcon.Create(node.Kind=="image"?"image":"file",theme.Muted));
+            panel.Children.Add(new TextBlock{Text=stem,MaxWidth=230,TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center,Margin=new(5,0,0,0)});
+            panel.Children.Add(new TextBlock{Text=suffix,VerticalAlignment=VerticalAlignment.Center});
+            // RichTextBox's restrictive undo reader replaces custom element
+            // subclasses with Grid. Keep a standard document Border and apply
+            // the same frozen parent contour without changing document nodes.
+            var border=new Border{Child=panel,Tag=NativeHandoffDocumentTags.Attachment(node),Height=24,Background=theme.WindowCard,BorderBrush=theme.Divider,BorderThickness=new(1),CornerRadius=new(6),Padding=new(0),Margin=new(2,0,2,0)};NativeContinuousCorners.ClipSurface(border,6,preserveOriginal:false);return insertion is null?new InlineUIContainer(border){BaselineAlignment=BaselineAlignment.Center}:new InlineUIContainer(border,insertion){BaselineAlignment=BaselineAlignment.Center};}
+        foreach(var node in expanded){if(node.Type=="text")paragraph.Inlines.Add(new Run(node.Text){Tag=NativeHandoffDocumentTags.Text(node.Original)});else paragraph.Inlines.Add(Attachment(node));}
         Node[] Nodes()=>ReadDocument(input.Document);
         bool Save(){
             timer.Stop();if(building||saving||!dirty)return true;saving=true;try{var current=Require(board,id);if(Stamp(current.Settings)!=saved)throw new LayoutEditException("卡片已被其它操作修改，当前草稿保留，请重新核对。");var previous=NativeHandoffStorage.Read(current.Settings,root,id).Nodes;var nodes=Nodes();var next=NativeHandoffStorage.Write(current.Settings,nodes,root,id,uncommitted);
-                controller.Commit(state=>{var target=DesktopCards.Require(state.Boards.Single(b=>b.Id==board),id);if(Stamp(target.Settings)!=saved)throw new LayoutEditException("交接卡片已变化。");target.Settings=next;},"已保存交接内容。");saved=Stamp(next);dirty=false;message.Text=$"{nodes.Count(n=>n.Type=="file"&&n.Kind=="image")} 张图 · {nodes.Count(n=>n.Type=="file"&&n.Kind!="image")} 个文件";var keep=OwnedFiles(NativeHandoffStorage.Read(next,root,id).Nodes,id).ToHashSet(StringComparer.OrdinalIgnoreCase);Retire(id,OwnedFiles(previous,id).Concat(uncommitted).Where(p=>!keep.Contains(p)));uncommitted.Clear();return true;
-            }catch(Exception e)when(e is not OutOfMemoryException){message.Text=e.Message;return false;}finally{saving=false;}}
-        saveEditor=()=>Save();timer.Tick+=(_,_)=>Save();input.TextChanged+=(_,_)=>{if(building)return;dirty=true;timer.Stop();timer.Start();};building=false;
-        void InsertPaths(IEnumerable<string> paths){try{var list=paths.Take(513).ToArray();if(list.Length>512)throw new LayoutEditException("一次最多插入 512 个文件。");var entries=list.Select(FileNode).ToArray();foreach(var node in entries){var cursor=input.CaretPosition.GetInsertionPosition(LogicalDirection.Forward);var attachment=Attachment(node,cursor);input.CaretPosition=attachment.ElementEnd;}dirty=true;Save();}catch(Exception e)when(e is not OutOfMemoryException){message.Text=e.Message;}}
-        insert.Click+=(_,_)=>{var dialog=new Microsoft.Win32.OpenFileDialog{Title="插入交接文件",Multiselect=true,CheckFileExists=true};if(dialog.ShowDialog(window)==true)InsertPaths(dialog.FileNames);};
-        DataObject.AddPastingHandler(input,(_,e)=>{try{if(e.DataObject.GetDataPresent(DataFormats.FileDrop)){e.CancelCommand();InsertPaths((string[])e.DataObject.GetData(DataFormats.FileDrop));return;}
-            if(e.DataObject.GetDataPresent(DataFormats.Bitmap)){e.CancelCommand();if(e.DataObject.GetData(DataFormats.Bitmap) is not BitmapSource source)throw new LayoutEditException("无法读取此图片。");if((long)source.PixelWidth*source.PixelHeight>16*1024*1024)throw new LayoutEditException("图片像素过大，请先保存成文件再插入。");var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(source));using var stream=new MemoryStream();png.Save(stream);string path=NativeHandoffStorage.SaveImage(root,id,stream.ToArray());uncommitted.Add(path);InsertPaths([path]);return;}
+                controller.Commit(state=>{var target=DesktopCards.Require(state.Boards.Single(b=>b.Id==board),id);if(Stamp(target.Settings)!=saved)throw new LayoutEditException("交接卡片已变化。");target.Settings=next;},"已保存交接内容。");saved=Stamp(next);dirty=false;Message($"{nodes.Count(n=>n.Type=="file"&&n.Kind=="image")} 张图 · {nodes.Count(n=>n.Type=="file"&&n.Kind!="image")} 个文件");var keep=OwnedFiles(NativeHandoffStorage.Read(next,root,id).Nodes,id).ToHashSet(StringComparer.OrdinalIgnoreCase);Retire(id,OwnedFiles(previous,id).Concat(uncommitted).Where(p=>!keep.Contains(p)));uncommitted.Clear();return true;
+            }catch(Exception e)when(e is not OutOfMemoryException){Message(e.Message);return false;}finally{saving=false;}}
+        void RestoreAttachmentContours(){foreach(var line in input.Document.Blocks.OfType<Paragraph>())foreach(var attachment in line.Inlines.OfType<InlineUIContainer>())if(attachment.Child is Border capsule)NativeContinuousCorners.ClipSurface(capsule,6,preserveOriginal:false);}
+        var attachmentSelection=new NativeHandoffAttachmentSelection(input);
+        saveEditor=()=>Save();timer.Tick+=(_,_)=>Save();input.TextChanged+=(_,e)=>{++textEpoch;if(building)return;RestoreAttachmentContours();
+            dirty=true;timer.Stop();timer.Start();};building=false;
+        insertEditorFiles=(entries,position)=>{
+            if(Nodes().Length+entries.Length>512)throw new LayoutEditException("交接条目最多 512 项，原内容保留。");
+            var cursor=(position??input.Document.ContentEnd).GetInsertionPosition(LogicalDirection.Forward);
+            if(cursor is null)throw new LayoutEditException("插入位置已经变化，请重新拖入。");
+            input.BeginChange();try{foreach(var node in entries){var attachment=Attachment(node,cursor);cursor=attachment.ElementEnd;input.CaretPosition=cursor;}}finally{input.EndChange();}
+            dirty=true;return Save();
+        };
+        async void InsertPaths(IEnumerable<string> paths,TextPointer? position=null,int maximum=100){try{await AppendFiles(board,id,paths,position,maximum);}catch(Exception e)when(e is not OutOfMemoryException){if(window.Alive)Message(e.Message);}}
+        async void InsertBitmap(BitmapSource source){try{await AppendBitmap(board,id,source,input.CaretPosition);}catch(Exception e)when(e is not OutOfMemoryException){if(window.Alive)Message(e.Message);}}
+        void Insert(){var dialog=new Microsoft.Win32.OpenFileDialog{Title="插入交接文件",Multiselect=true,CheckFileExists=true};if(dialog.ShowDialog(window.Window)==true)InsertPaths(dialog.FileNames,input.CaretPosition,512);}
+        const string inlineDragFormat="MagicCommunity.HandoffInlineDrag.v1";string inlineDragIdentity="";Node[] inlineDragNodes=[];TextRange? inlineDragRange=null;IDataObject? inlineDragData=null;long inlineDragEpoch=-1;
+        void ClearInlineDrag(){inlineDragNodes=[];inlineDragRange=null;inlineDragData=null;inlineDragIdentity="";inlineDragEpoch=-1;}
+        input.LostMouseCapture+=(_,_)=>ClearInlineDrag();
+        DataObject.AddCopyingHandler(input,(_,e)=>{if(!e.IsDragDrop)return;try{ClearInlineDrag();if(!input.IsMouseCaptured||Mouse.LeftButton!=MouseButtonState.Pressed){e.CancelCommand();return;}inlineDragNodes=NativeHandoffSelectionNodes.Read(input.Selection);inlineDragRange=new(input.Selection.Start,input.Selection.End);inlineDragData=e.DataObject;inlineDragEpoch=textEpoch;inlineDragIdentity=Guid.NewGuid().ToString("N");e.DataObject.SetData(inlineDragFormat,inlineDragIdentity,false);}catch(Exception error)when(error is not OutOfMemoryException){ClearInlineDrag();e.CancelCommand();Message(error.Message);}});
+        DataObject.AddPastingHandler(input,(_,e)=>{try{if(e.DataObject.GetDataPresent(DataFormats.FileDrop)){e.CancelCommand();InsertPaths((string[])e.DataObject.GetData(DataFormats.FileDrop),input.CaretPosition,512);return;}
+            if(e.DataObject.GetDataPresent(DataFormats.Bitmap)){e.CancelCommand();if(e.DataObject.GetData(DataFormats.Bitmap) is not BitmapSource source)throw new LayoutEditException("无法读取此图片。");InsertBitmap(source);return;}
             if(e.DataObject.GetDataPresent(DataFormats.UnicodeText)){e.CancelCommand();string text=e.DataObject.GetData(DataFormats.UnicodeText) as string??"";string currentText=new TextRange(input.Document.ContentStart,input.Document.ContentEnd).Text;
-                if(Encoding.UTF8.GetByteCount(text)>NativeHandoffStorage.CopyTextLimit||Encoding.UTF8.GetByteCount(currentText)-Encoding.UTF8.GetByteCount(input.Selection.Text)+Encoding.UTF8.GetByteCount(text)>NativeHandoffStorage.CopyTextLimit)throw new LayoutEditException("编辑文字最多 8 MiB，请改用文件附件。");input.Selection.Text=text;}
-        }catch(Exception error)when(error is not OutOfMemoryException){e.CancelCommand();message.Text=error.Message;}});
-        input.PreviewDrop+=(_,e)=>{if(e.Data.GetDataPresent(DataFormats.FileDrop)){var position=input.GetPositionFromPoint(e.GetPosition(input),true);if(position is not null)input.CaretPosition=position;e.Handled=true;InsertPaths((string[])e.Data.GetData(DataFormats.FileDrop));}};
-        copy.Click+=async(_,_)=>{if(Save())try{message.Text=await Copy(board,id,false);}catch(Exception e)when(e is not OutOfMemoryException){message.Text=e.Message;}};done.Click+=(_,_)=>{if(Save())window.Close();};
-        window.PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Escape||e.Key==Key.Enter&&Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;if(Save())window.Close();}};
-        window.Closing+=(_,e)=>{if(!disposed&&!Save())e.Cancel=true;};window.Closed+=(_,_)=>{timer.Stop();editor=null;editing="";saveEditor=null;editorImages.Clear();CollectRetired();changed();};message.Text=initial.Skipped>0?$"有 {initial.Skipped} 项无效数据，原设置尚未改写。":"文字与附件在同一条流里；可在任意位置粘贴或插入。";changed();window.Show();input.Focus();
-        }finally{Volatile.Write(ref editorPreparing,0);}
+                if(Encoding.UTF8.GetByteCount(text)>NativeHandoffStorage.CopyTextLimit||Encoding.UTF8.GetByteCount(currentText)-Encoding.UTF8.GetByteCount(input.Selection.Text)+Encoding.UTF8.GetByteCount(text)>NativeHandoffStorage.CopyTextLimit)throw new LayoutEditException("编辑文字最多 8 MiB，请改用文件附件。");input.Selection.Text=text;return;}
+            e.CancelCommand();Message("请使用文字、图片或文件交接内容。");
+        }catch(Exception error)when(error is not OutOfMemoryException){e.CancelCommand();Message(error.Message);}});
+        window.Root.AllowDrop=true;
+        bool MarkedInline(IDataObject data)=>data.GetDataPresent(inlineDragFormat,false);
+        bool OwnInline(IDataObject data)=>ReferenceEquals(data,inlineDragData)&&input.IsMouseCaptured&&inlineDragEpoch==textEpoch&&inlineDragRange is not null&&inlineDragNodes.Length>0&&data.GetDataPresent(inlineDragFormat,false)&&data.GetData(inlineDragFormat,false) as string==inlineDragIdentity;
+        void InlineEffect(DragEventArgs e){e.Handled=true;e.Effects=(e.KeyStates&DragDropKeyStates.ControlKey)!=0?(e.AllowedEffects&DragDropEffects.Copy):(e.AllowedEffects&DragDropEffects.Move)!=0?DragDropEffects.Move:e.AllowedEffects&DragDropEffects.Copy;}
+        bool DropInline(DragEventArgs e){
+            if(!ReferenceEquals(e.Data,inlineDragData)){if(!MarkedInline(e.Data))return false;e.Handled=true;e.Effects=DragDropEffects.None;return true;}if(!OwnInline(e.Data)){e.Handled=true;e.Effects=DragDropEffects.None;ClearInlineDrag();return true;}InlineEffect(e);if(e.Effects==DragDropEffects.None){ClearInlineDrag();return true;}
+            var position=input.GetPositionFromPoint(e.GetPosition(input),true);if(position is null||inlineDragRange!.IsEmpty||(position.CompareTo(inlineDragRange.Start)>=0&&position.CompareTo(inlineDragRange.End)<=0)){e.Effects=DragDropEffects.None;ClearInlineDrag();return true;}
+            try{NativeHandoffSelectionNodes.Validate(input.Document,inlineDragRange,inlineDragNodes,e.Effects==DragDropEffects.Move,position);}catch{ClearInlineDrag();throw;}
+            var entries=inlineDragNodes;inlineDragNodes=[];input.BeginChange();try{
+                if(e.Effects==DragDropEffects.Move)inlineDragRange.Text="";
+                var cursor=position.GetInsertionPosition(LogicalDirection.Forward)!;foreach(var entry in entries){if(entry.Type=="file"){var inserted=Attachment(entry,cursor);cursor=inserted.ElementEnd;}else{var inserted=new Run(entry.Text,cursor){Tag=NativeHandoffDocumentTags.Text(entry.Original)};cursor=inserted.ElementEnd;}}input.CaretPosition=cursor;
+            }finally{input.EndChange();ClearInlineDrag();}return true;
+        }
+        void DragFiles(object sender,DragEventArgs e){try{if(OwnInline(e.Data)){InlineEffect(e);return;}if(MarkedInline(e.Data)){e.Handled=true;e.Effects=DragDropEffects.None;return;}if(!e.Data.GetDataPresent(DataFormats.FileDrop,false))return;e.Handled=true;e.Effects=(e.AllowedEffects&DragDropEffects.Copy)!=0?DragDropEffects.Copy:DragDropEffects.None;}catch(Exception error)when(error is not OutOfMemoryException){e.Handled=true;e.Effects=DragDropEffects.None;}}
+        window.Root.AddHandler(DragDrop.PreviewDragEnterEvent,new DragEventHandler(DragFiles),true);
+        window.Root.AddHandler(DragDrop.PreviewDragOverEvent,new DragEventHandler(DragFiles),true);
+        window.Root.AddHandler(DragDrop.PreviewDropEvent,new DragEventHandler((sender,e)=>{try{if(DropInline(e))return;if(!e.Data.GetDataPresent(DataFormats.FileDrop,false))return;DragFiles(sender,e);if(e.Effects!=DragDropEffects.Copy)return;var position=input.GetPositionFromPoint(e.GetPosition(input),true)??input.Document.ContentEnd;InsertPaths((string[])e.Data.GetData(DataFormats.FileDrop,false),position);}catch(Exception error)when(error is not OutOfMemoryException){e.Handled=true;e.Effects=DragDropEffects.None;Message(error.Message);}}),true);
+        void Closed(){timer.Stop();ClearInlineDrag();attachmentSelection.Dispose();attachmentPreview?.Dispose();attachmentPreview=null;window.Dispose();if(ReferenceEquals(editor,window)){editor=null;editing="";trackEditorAsset=null;insertEditorFiles=null;saveEditor=null;closeEditor=null;CollectRetired();changed();}}
+        window.Window.CloseGuard=Save;
+        window.Window.Closed+=(_,_)=>Closed();
+        bool Finish()=>window.TryClose();
+        closeEditor=Finish;window.Window.Command=async command=>{if(command=="insert")Insert();else if(command=="done")Finish();else if(command=="copy"&&Save())try{Message(await Copy(board,id,false));}catch(Exception e)when(e is not OutOfMemoryException){Message(e.Message);}};
+        window.Window.PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Escape||e.Key==Key.Enter&&Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;Finish();}};
+        changed();window.Show(origin);window.FocusInput(input);
+        _=window.Window.Dispatcher.BeginInvoke(DispatcherPriority.Input,new Action(()=>{if(window.Visible)window.FocusInput(input);}));
+        }catch{if(editor is {Visible:false} orphan&&editing==id){attachmentPreview?.Dispose();attachmentPreview=null;orphan.Dispose();editor=null;editing="";trackEditorAsset=null;insertEditorFiles=null;closeEditor=null;saveEditor=null;}throw;}
+        finally{Volatile.Write(ref editorPreparing,0);}
     }
-    public void Dispose(){if(disposed)return;saveEditor?.Invoke();foreach(string id in retiredOwners)PersistRetired(id);disposed=true;editor?.Close();if(listening&&clipboardWindow is not null)RemoveClipboardFormatListener(clipboardWindow.Handle);clipboardWindow?.Dispose();editorImages.Clear();lock(gate){desired=[];present.Clear();}retired.Clear();}
+    public void Dispose(){if(disposed)return;saveEditor?.Invoke();foreach(string id in retiredOwners)PersistRetired(id);disposed=true;++editorEpoch;attachmentPreview?.Dispose();attachmentPreview=null;editor?.Dispose();attachmentCache.Dispose();if(listening&&clipboardWindow is not null)RemoveClipboardFormatListener(clipboardWindow.Handle);clipboardWindow?.Dispose();lock(gate){desired=[];present.Clear();}retired.Clear();}
     [DllImport("user32.dll")]private static extern bool AddClipboardFormatListener(IntPtr window);
     [DllImport("user32.dll")]private static extern bool RemoveClipboardFormatListener(IntPtr window);
 }

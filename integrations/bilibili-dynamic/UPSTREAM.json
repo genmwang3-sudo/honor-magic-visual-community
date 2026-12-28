@@ -1,0 +1,63 @@
+{
+  "source": "User supplied B站动态卡片服务",
+  "version": "1.0.0",
+  "imported": "2026-11-16",
+  "files": [
+    {
+      "path": "bili_card/cards.py",
+      "sha256": "bb6698f6511ef69c96aba9997e56c0b0db58d4042692c4debee87c6e1855fc9b"
+    },
+    {
+      "path": "bili_card/config.py",
+      "sha256": "aa934db073ce0c9eec6ccb8370b122d1dcee2a9dcda0f4d8331039d4c56e9c87"
+    },
+    {
+      "path": "bili_card/core.py",
+      "sha256": "136ab2c8a8cabb3f7973ea814559e7fd09c9ed5e2fff7abf420aed20013ba9b2"
+    },
+    {
+      "path": "bili_card/service.py",
+      "sha256": "8d9d54175d198237423410779159c598fa4ecd34c534f58cc891b5a94a635bee"
+    },
+    {
+      "path": "bili_card/store.py",
+      "sha256": "f6e6582ad7eac67cb162f7d6a4ff0edaa34d36c7014c4b2452e1e6dac7720b4f"
+    },
+    {
+      "path": "bili_card/__init__.py",
+      "sha256": "74b44b7854f24ff7de2336e17697754df986385586c4e5fb47cbb74006f35c90"
+    },
+    {
+      "path": "bili_card/__main__.py",
+      "sha256": "72f7f612678d98d10b740547b8e4200659113d29d8314b23a0e53421510f703e"
+    },
+    {
+      "path": "schemas/card.schema.json",
+      "sha256": "58371c9ffd4369c6e81add11ad7b5975d1cb28642ac124a4e783f6511458d8ec"
+    },
+    {
+      "path": "schemas/following.schema.json",
+      "sha256": "72961ff68d6ee53cabf2e0db0e2c6b255ccd7f7990ce49c04ce680b971a061e0"
+    },
+    {
+      "path": "schemas/snapshot.schema.json",
+      "sha256": "6347b610a13cce1f7ae421c94f3932e13e427379524213037dffaf484ac80937"
+    },
+    {
+      "path": "examples/dynamic.snapshot.json",
+      "sha256": "af14c29185361dacda206e4e8b4002a4f9cc8d4f1ca77b7794d6e5fb01cf02b2"
+    },
+    {
+      "path": "web/card.html",
+      "sha256": "91a07050bbfa49b8df2788643f672365d8829c624fa2d452901137dfbf2655fe"
+    },
+    {
+      "path": "web/index.html",
+      "sha256": "b5fc110aa25254c4af5589825f646c3ff1bdb7ec0c1f93c8c36189f1225cb8f9"
+    },
+    {
+      "path": "requirements.txt",
+      "sha256": "ff221d2b1255a4da7946f831e1e4cee8cf0ac42688b034a249ec0cf3d6f779f1"
+    }
+  ]
+}

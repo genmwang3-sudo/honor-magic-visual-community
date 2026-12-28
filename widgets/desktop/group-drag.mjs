@@ -1,4 +1,5 @@
 import {placementError} from './unified-geometry.mjs';
+import {nearestSparseAnchor} from './sparse-grid.mjs';
 export function dragMembers(value){return value.itemIds?.length?value.itemIds:[value.itemId];}
 export function groupOffsets(value,board){
  const ids=dragMembers(value);if(ids.length===1)return [{dx:0,dy:0,w:1,h:1}];
@@ -15,11 +16,6 @@ export function groupPlacement(anchor,offsets,board,exclude=[]){
 // Same distance and row/column tie-break as DesktopPages.Drop. Called only
 // while dragging between pages; a failed fit keeps the source untouched.
 export function nearestGroupPlacement(anchor,offsets,board,exclude=[]){
- let best=null,distance=Infinity;
- for(let y=0;y<board.rows;y++)for(let x=0;x<board.columns;x++){
-  const next=(x-anchor.x)**2+(y-anchor.y)**2;if(next>=distance)continue;
-  const placed=groupPlacement({x,y},offsets,board,exclude);
-  if(!placed.error){best=placed;distance=next;if(next===0)return best;}
- }
- return best??groupPlacement(anchor,offsets,board,exclude);
+ const point=nearestSparseAnchor(anchor,offsets,board,exclude);
+ return groupPlacement(point??anchor,offsets,board,exclude);
 }

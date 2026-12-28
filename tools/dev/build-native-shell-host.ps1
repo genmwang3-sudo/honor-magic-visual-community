@@ -13,7 +13,7 @@ $out=Join-Path $root ('artifacts/native-shell-host-build/'+(Get-Date -Format 'yy
 # embedding, then freeze the exact assets alongside the host source hashes.
 $frontendReceipt=$null
 if($Phase -eq 'build'){
-    $version=[regex]::Match([IO.File]::ReadAllText((Join-Path $root 'src/MagicCommunity/AppController.cs')),'const string Version = "([^"]+)"').Groups[1].Value
+    $version=& (Join-Path $PSScriptRoot 'get-community-version.ps1') -ProjectRoot $root
     $frontendOut=Join-Path $out 'frontends'
     & node (Join-Path $root 'experiments/native-host-patch/node_modules/tsx/dist/cli.mjs') (Join-Path $root 'tools/review/build_integrated_frontends.mts') $version $frontendOut *> (Join-Path $out 'frontend-build.log')
     if($LASTEXITCODE -ne 0){throw ('Complete frontend build failed; refusing to embed partial assets: '+$out)}

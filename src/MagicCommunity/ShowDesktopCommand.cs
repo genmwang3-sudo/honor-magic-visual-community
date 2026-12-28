@@ -17,14 +17,16 @@ internal sealed class ShowDesktopCommand
     }
     private static async Task Observe(Func<Exception,Task> notice)
     {
-        try { await Execute(); }
+        try { await Task.Run(() => Execute()); }
         catch(Exception error)when(error is not OutOfMemoryException){await notice(error);}
     }
-    private static async Task Execute()
+    internal static Task Reveal() => Execute(reveal: true);
+
+    private static async Task Execute(bool reveal=false)
     {
         var start=new ProcessStartInfo(Environment.ProcessPath!){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardError=true,StandardErrorEncoding=Encoding.UTF8};
         if(Path.GetFileNameWithoutExtension(start.FileName).Equals("dotnet",StringComparison.OrdinalIgnoreCase))start.ArgumentList.Add(Assembly.GetExecutingAssembly().Location);
-        start.ArgumentList.Add("--show-desktop");
+        start.ArgumentList.Add(reveal?"--show-desktop-for-grid":"--show-desktop");
         using var child=Process.Start(start)??throw new IOException("显示桌面操作未启动。");
         var error=child.StandardError.ReadToEndAsync();
         AllowSetForegroundWindow((uint)child.Id);
@@ -40,10 +42,16 @@ internal sealed class ShowDesktopCommand
         string detail=(await error).Trim();
         if(child.ExitCode!=0)throw new IOException(detail.Length is >0 and <=2048?detail:"Windows 未完成显示桌面操作。");
     }
-    internal static int Run()=>RecycleBinCommand.Run(Toggle,@"Local\MagicCommunity.ShowDesktop");
-    private static void Toggle(){
+    internal static int Run(bool reveal=false)=>RecycleBinCommand.Run(()=>Apply(reveal),@"Local\MagicCommunity.ShowDesktop");
+    private static void Apply(bool reveal){
         object? shell=null;
-        try{shell=Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!);((dynamic)shell!).ToggleDesktop();}
+        try
+        {
+            shell=Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!);
+            // Avoid initializing the entire C# dynamic binder in a one-shot STA.
+            shell!.GetType().InvokeMember(reveal ? "MinimizeAll" : "ToggleDesktop",
+                BindingFlags.InvokeMethod | BindingFlags.Public | BindingFlags.Instance, null, shell, null);
+        }
         finally{if(shell is not null&&Marshal.IsComObject(shell))Marshal.ReleaseComObject(shell);}
     }
     [DllImport("user32.dll")]private static extern bool AllowSetForegroundWindow(uint pid);
