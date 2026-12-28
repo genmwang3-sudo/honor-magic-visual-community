@@ -1,6 +1,7 @@
 #pragma once
 // Implementations use the existing PopupRow command identities and native EDITs.
 // The same rectangles feed drawing, hit-testing and UI Automation.
+#include "native-chinese-calendar.h"
 inline bool NativeConnectionRow(PopupRow const &r){return r.id.rfind(L"radio:",0)==0||r.id==L"wifi"||r.id==L"bluetooth";}
 inline bool NativePopup::PowerView() const
 {
@@ -26,7 +27,7 @@ inline void NativePopup::LayoutPreview70()
     auto set=[&](PopupRow &r,D2D1_RECT_F b){r.rect=b;r.offscreen=false;};
     if(FunctionalPanel()){LayoutFunctionalPanel();}
     else if(kind==L"@magic/calendar-popup"){
-        float cell=(width-36)/7;
+        float cell=(width-36)/7,cellH=CalendarCellHeight();
         for(auto &r:rows){
             if(r.key==L"previous")set(r,{width-90,22,width-58,54});
             else if(r.key==L"heading")set(r,{18,22,width-100,54});
@@ -36,7 +37,7 @@ inline void NativePopup::LayoutPreview70()
                 auto first=year_month_day{std::chrono::year{year},std::chrono::month{static_cast<unsigned>(month)},day{1}};
                 int lead=(static_cast<int>(weekday{sys_days{first}}.c_encoding())-firstWeekday+7)%7;
                 int index=lead+_wtoi(r.id.c_str())-1;
-                set(r,{left+index%7*cell,88+index/7*cell,left+(index%7+1)*cell-4,88+(index/7+1)*cell-4});
+                set(r,{left+index%7*cell,88+index/7*cellH,left+(index%7+1)*cell-4,88+(index/7+1)*cellH-4});
             }else if(r.action==L"month"){
                 int i=_wtoi(r.id.c_str())-1;float w=(width-40)/3;
                 set(r,{20+i%3*w,82+i/3*58.f,20+(i%3+1)*w-8,132+i/3*58.f});
@@ -217,7 +218,23 @@ inline void NativePopup::PaintPreview70(ID2D1DeviceContext *c)
             float cx=(rect.left+rect.right)/2;p.Icon(suffix==L"prev"?L"previous":suffix==L"next"?L"next":L"play",{cx-10,rect.top+8,cx+10,rect.top+28},ink);
         }else if(grid){
             if(r.key==L"previous"||r.key==L"next")p.Icon(r.key,{rect.left+7,rect.top+7,rect.left+25,rect.top+25},ink);
-            else p.Text(label,rect,r.action==L"day"?12.8f:13.f,ink,r.key==L"heading"?600:400,
+            else if(r.action==L"day"&&!english){
+                // Gregorian number over the lunar label; the rest/work tag sits in the corner.
+                using NativeChineseCalendar::DayMark;
+                auto info=NativeChineseCalendar::Lookup(year,month,_wtoi(r.id.c_str()));
+                float split=(rect.top+rect.bottom)/2,tag=info.mark==DayMark::None?0.f:12.f;
+                if(info.sublabel.empty())p.Text(label,rect,13.f,ink,500,DWRITE_TEXT_ALIGNMENT_CENTER);
+                else{
+                    p.Text(label,{rect.left,rect.top,rect.right-tag,split},13.f,ink,500,DWRITE_TEXT_ALIGNMENT_CENTER);
+                    p.Text(info.sublabel,{rect.left,split,rect.right,rect.bottom},9.5f,r.active?t.OnAccent():info.isHighlight?t.Accent():t.MaterialMuted(),400,DWRITE_TEXT_ALIGNMENT_CENTER);
+                }
+                if(info.mark!=DayMark::None){
+                    bool rest=info.mark==DayMark::Rest;
+                    D2D1_COLOR_F color=t.Danger();
+                    if(r.active)color=t.OnAccent();else if(rest)color=D2D1::ColorF(dark?0x52c77c:0x2e9e5b);
+                    p.Text(std::wstring(rest?L"休":L"班"),{rect.right-12,rect.top+1,rect.right,rect.top+15},8.5f,color,600,DWRITE_TEXT_ALIGNMENT_CENTER);
+                }
+            }else p.Text(label,rect,r.action==L"day"?12.8f:13.f,ink,r.key==L"heading"?600:400,
                 r.key==L"heading"?DWRITE_TEXT_ALIGNMENT_LEADING:DWRITE_TEXT_ALIGNMENT_CENTER);
         }else if(quick){
             auto key=r.id;bool radio=NativeConnectionRow(r);

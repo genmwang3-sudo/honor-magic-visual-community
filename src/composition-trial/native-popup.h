@@ -63,12 +63,15 @@ struct NativePopup
     std::set<std::wstring> iconRequests;
     std::map<std::wstring,std::wstring> imageSources,resolvedExecutables;
     void RequestAppearanceIcons();
+    // A Chinese cell stacks the Gregorian number over its lunar label; English
+    // keeps the square cell.
+    float CalendarCellHeight()const{return english?(width-36)/7:std::max((width-36)/7,46.f);}
     float CalendarHeight()const{
         using namespace std::chrono;if(yearMode)return 82+4*58.f+68;
         auto first=year_month_day{std::chrono::year{year},std::chrono::month{static_cast<unsigned>(month)},day{1}};
         int lead=(static_cast<int>(weekday{sys_days{first}}.c_encoding())-firstWeekday+7)%7;
         int days=static_cast<int>(static_cast<unsigned>((std::chrono::year{year}/std::chrono::month{static_cast<unsigned>(month)}/last).day()));
-        return 88+((lead+days+6)/7)*((width-36)/7)+68;
+        return 88+((lead+days+6)/7)*CalendarCellHeight()+68;
     }
     bool ToolbarDropdown()const{return kind==L"@magic/user-menu"||kind==L"@magic/calendar-popup"||kind==L"@magic/keyboard-selector"||kind==L"@magic/bluetooth-popup"||kind==L"@magic/network-popup"||kind==L"@magic/media-popup"||kind==L"@magic/system-tray"||kind==L"@magic/quick-settings"||kind==L"@magic/notifications";}
     // Tray/apps pixels belong entirely to Composition. Apps text uses a small
