@@ -319,6 +319,7 @@ struct NativeDesktopMenu : std::enable_shared_from_this<NativeDesktopMenu> {
       if(w->folderId.empty()){
         rows.Append(Row(L"grid-settings",L"桌面图标设置",L"settings"));
         rows.Append(Row(L"desktop-sort",L"排序方式",L"sort",true,L"submenu"));
+        rows.Append(Row(L"desktop-organize",L"一键整理桌面",L"sort"));
       }
       rows.Append(Row(L"new-folder", L"新建大文件夹", L"folder"));
       rows.Append(Row(L"new-card", L"新建卡片", L"add"));
@@ -528,6 +529,9 @@ struct NativeDesktopMenu : std::enable_shared_from_this<NativeDesktopMenu> {
       auto mode=id.rfind(L"sort-mode:",0)==0?id.substr(10):b->sortMode;
       bool descending=id==L"sort-descending"?true:id==L"sort-ascending"?false:b->sortDescending;
       Close();if(physical)Request(L"dismiss");JsonObject r;Put(r,L"op",std::wstring(L"desktop-sort"));Put(r,L"board",board);Put(r,L"mode",mode);r.Insert(L"descending",JsonValue::CreateBooleanValue(descending));app.Request(r);return;
+    }
+    if(id==L"desktop-organize"){
+      Close();if(physical)Request(L"dismiss");JsonObject r;Put(r,L"op",std::wstring(L"desktop-organize"));Put(r,L"board",board);app.Request(r);return;
     }
     if (id == L"retry") {
       Request(L"dismiss");

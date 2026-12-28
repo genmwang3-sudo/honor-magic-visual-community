@@ -199,6 +199,28 @@ public sealed partial class CompositionDesktopRuntime : IDisposable
                         });
                     }finally{sorting.Release();}break;
                 }
+                case "desktop-organize":{
+                    if(!await sorting.WaitAsync(0,stop.Token))throw new LayoutEditException("正在整理桌面，请稍候。");
+                    try{
+                        string board=Text(request,"board");
+                        var source=await ui.InvokeAsync(()=>{
+                            if(controller.Store.ReadOnly||controller.Collections.IsBusy)throw new LayoutEditException("当前布局暂时不可编辑。");
+                            var current=Board(board);var display=controller.Screens.Single(s=>s.Id==board);double scale=windows.GetValueOrDefault(board).Scale;if(scale==0)scale=1;
+                            // The preview has no bridge; both modes need the projection the screen is drawn with.
+                            return(Original:DesktopGridLayout.Copy(current),Projection:bridge?.Projection(current,display,scale)??DesktopGridLayout.Project(current,display,scale,bridge?.NativeDock(board)??DesktopDockFootprint.None));
+                        });
+                        var organized=await Task.Run(()=>DesktopOrganizer.Organize(source.Original,source.Projection),stop.Token);
+                        await ui.InvokeAsync(()=>{
+                            if(organized.MovedCount==0){controller.SetStatus("当前桌面没有需要整理的零散项目。");return;}
+                            layoutUndo.CheckSize(source.Original,organized.Board);
+                            controller.Commit(state=>{var index=state.Boards.FindIndex(b=>b.Id==board);if(index<0||DesktopGridLayout.Stamp(state.Boards[index])!=DesktopGridLayout.Stamp(source.Original))throw new LayoutEditException("整理期间桌面已变化，原布局保留，请重试。");state.Boards[index]=organized.Board;},$"一键整理已完成（整理 {organized.MovedCount} 项），按 Ctrl+Z 可撤销。");
+                            layoutUndo.Push(source.Original,Board(board));
+                        });
+                        // The controller status never reaches the renderer; the shell toast is the visible notice.
+                        int away=organized.MovedCount==0?0:organized.Board.Boxes.Count(box=>source.Original.Boxes.All(prior=>prior.Id!=box.Id)&&organized.Board.Grid?.Placements.ContainsKey(DesktopGridActions.FolderKey(box))!=true);
+                        if(connected&&!disposed)await Send(new{type="card-notice",title="桌面整理",text=organized.MovedCount==0?"当前桌面没有需要整理的零散项目。":$"一键整理已完成（整理 {organized.MovedCount} 项{(away>0?$"，其中 {away} 个大文件夹放不下当前页":"")}），按 Ctrl+Z 可撤销。"});
+                    }finally{sorting.Release();}break;
+                }
                 case "popup-shown":await ui.InvokeAsync(()=>popups?.Shown(request));break;
                 case "popup-result":await ui.InvokeAsync(()=>popups?.Result(request));break;
                 case "popup-command":await ui.InvokeAsync(()=>popups?.Command(request));break;
@@ -524,7 +546,7 @@ public sealed partial class CompositionDesktopRuntime : IDisposable
                 byte[] h=new byte[4];await pipe.ReadExactlyAsync(h,stop.Token);int length=BinaryPrimitives.ReadInt32LittleEndian(h);if(length is <2 or >MaxPacket)throw new InvalidDataException();byte[] bytes=new byte[length];await pipe.ReadExactlyAsync(bytes,stop.Token);using var document=JsonDocument.Parse(bytes);var request=document.RootElement.Clone();
                 menuWork.RemoveAll(task=>task.IsCompleted);commandWork.RemoveAll(task=>task.IsCompleted);
                 string? operation=Optional(request,"op"),action=Optional(request,"action");
-                if(IsDeferredCardAction(operation,Optional(request,"kind"))||operation is "handoff-info" or "file-info" or "desktop-sort" or "flyout-adjust" or "physical-drop"||operation=="context-menu"&&action!="dismiss"||operation is "clipboard" or "finishOutbound"&&commandWork.Count>0){
+                if(IsDeferredCardAction(operation,Optional(request,"kind"))||operation is "handoff-info" or "file-info" or "desktop-sort" or "desktop-organize" or "flyout-adjust" or "physical-drop"||operation=="context-menu"&&action!="dismiss"||operation is "clipboard" or "finishOutbound"&&commandWork.Count>0){
                     // Keep reading the pipe while Shell queries or a wizard are
                     // awaited. Otherwise Dismiss sits behind the query it must
                     // cancel, and every subsequent right click pays that delay.
@@ -537,7 +559,7 @@ public sealed partial class CompositionDesktopRuntime : IDisposable
                         // command order while icons/panel replies keep flowing.
                         // Ctrl+Z must also follow a preceding file move/delete.
                         var reply=operation is "clipboard" or "physical-drop" or "finishOutbound"?ReplyAfterCommands(request,commandWork.ToArray()):ReplyMenu(request);
-                        menuWork.Add(reply);if(operation is "clipboard" or "desktop-sort" or "physical-drop" or "finishOutbound"||action is "invoke" or "native")commandWork.Add(reply);
+                        menuWork.Add(reply);if(operation is "clipboard" or "desktop-sort" or "desktop-organize" or "physical-drop" or "finishOutbound"||action is "invoke" or "native")commandWork.Add(reply);
                     }
                 }else await Send(await Execute(request));
             }
