@@ -1,6 +1,9 @@
+using System.Collections.Specialized;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -38,6 +41,71 @@ internal sealed class ClipboardCapturePillWindow : CommunityWindow
     private Point dragStartPoint;
     private bool pointerDown;
     private bool dragInitiated;
+    private static int dragInProgress;
+
+    [ComImport, Guid("00000121-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IOleDropSource
+    {
+        [PreserveSig] int QueryContinueDrag(int fEscapePressed, uint grfKeyState);
+        [PreserveSig] int GiveFeedback(uint dwEffect);
+    }
+
+    internal sealed class PillDropSource : IOleDropSource
+    {
+        internal const int SOk = 0;
+        internal const int DragDropSDrop = 0x00040100;
+        internal const int DragDropSCancel = 0x00040101;
+        internal const int DragDropSUseDefaultCursors = 0x00040102;
+        private const uint MkLButton = 0x0001;
+
+        public int QueryContinueDrag(int fEscapePressed, uint grfKeyState)
+        {
+            if (fEscapePressed != 0) return DragDropSCancel;
+            if ((grfKeyState & MkLButton) == 0) return DragDropSDrop;
+            return SOk;
+        }
+
+        public int GiveFeedback(uint dwEffect) => DragDropSUseDefaultCursors;
+    }
+
+    private static void StartBackgroundFileDrag(string[] files)
+    {
+        if (files.Length == 0) return;
+        if (Interlocked.CompareExchange(ref dragInProgress, 1, 0) != 0) return;
+
+        var thread = new Thread(() =>
+        {
+            int hr = -1;
+            try
+            {
+                hr = OleInitialize(IntPtr.Zero);
+                if (hr < 0) return;
+                var list = new StringCollection();
+                foreach (string f in files)
+                {
+                    if (!string.IsNullOrWhiteSpace(f) && (File.Exists(f) || Directory.Exists(f)))
+                        list.Add(f);
+                }
+                if (list.Count == 0) return;
+                var dataObj = new DataObject();
+                dataObj.SetFileDropList(list);
+                var source = new PillDropSource();
+                _ = DoDragDrop((System.Runtime.InteropServices.ComTypes.IDataObject)dataObj, source, 1u, out _);
+            }
+            catch { }
+            finally
+            {
+                if (hr >= 0) OleUninitialize();
+                Volatile.Write(ref dragInProgress, 0);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "MagicPillFileDrag"
+        };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+    }
 
     internal ClipboardCapturePillWindow(string root, Action onOpenClipboard)
     {
@@ -161,13 +229,11 @@ internal sealed class ClipboardCapturePillWindow : CommunityWindow
             dragInitiated = true;
             pointerDown = false;
             lingerTimer.Stop();
-            try
-            {
-                var payload = new DataObject(DataFormats.FileDrop, files);
-                DragDrop.DoDragDrop(this, payload, DragDropEffects.Copy);
-            }
-            catch { }
-            Dismiss();
+            string[] dragPaths = [.. files];
+            Mouse.Capture(null);
+            ReleaseCapture();
+            Dismiss(immediate: true);
+            StartBackgroundFileDrag(dragPaths);
         };
         MouseLeftButtonUp += (_, _) =>
         {
@@ -328,6 +394,7 @@ internal sealed class ClipboardCapturePillWindow : CommunityWindow
         bool animate = MagicMotion.Allowed(root);
         card.Opacity = animate ? 0 : 1;
         Show();
+        PositionTopCenter();
         ApplyCapsuleRegion(prefs.EffectiveDynamicCenterPill);
         MagicMotion.EnterPanel(card, animate, offsetY: -8, startScale: 0.96, ms: MagicMotion.EnterMs);
 
@@ -395,6 +462,7 @@ internal sealed class ClipboardCapturePillWindow : CommunityWindow
         bool animate = MagicMotion.Allowed(root);
         card.Opacity = animate ? 0 : 1;
         Show();
+        PositionTopCenter();
         ApplyCapsuleRegion(prefs.EffectiveDynamicCenterPill);
         MagicMotion.EnterPanel(card, animate, offsetY: -8, startScale: 0.96, ms: MagicMotion.EnterMs);
 
@@ -449,6 +517,15 @@ internal sealed class ClipboardCapturePillWindow : CommunityWindow
                 var dpi = VisualTreeHelper.GetDpi(this);
                 double sx = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1;
                 double sy = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1;
+                try
+                {
+                    if (GetDpiForMonitor(monitor, 0, out uint mdx, out uint mdy) == 0 && mdx > 0 && mdy > 0)
+                    {
+                        sx = mdx / 96.0;
+                        sy = mdy / 96.0;
+                    }
+                }
+                catch { }
                 monitorTop = info.Monitor.Top / sy;
                 work = new Rect(
                     info.Work.Left / sx,
@@ -485,4 +562,9 @@ internal sealed class ClipboardCapturePillWindow : CommunityWindow
     [DllImport("gdi32.dll")] private static extern IntPtr CreateRoundRectRgn(int x1, int y1, int x2, int y2, int cx, int cy);
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr hObject);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+    [DllImport("user32.dll")] private static extern bool ReleaseCapture();
+    [DllImport("ole32.dll")] private static extern int OleInitialize(IntPtr reserved);
+    [DllImport("ole32.dll")] private static extern void OleUninitialize();
+    [DllImport("ole32.dll")] private static extern int DoDragDrop(System.Runtime.InteropServices.ComTypes.IDataObject pDataObj, IOleDropSource pDropSource, uint dwOKEffects, out uint pdwEffect);
+    [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
 }
