@@ -27,7 +27,7 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
     private static readonly (string Name, string Icon)[] Pages =
     [
         ("桌面", "monitor"), ("外观", "palette"), ("动效", "square-activity"), ("通知与提示", "bell"),
-        ("省电", "battery-charging"), ("互联", "link-2"), ("账号", "circle-user-round"), ("关于", "info")
+        ("省电", "battery-charging"), ("互联", "link-2"), ("插件", "blocks"), ("账号", "circle-user-round"), ("关于", "info")
     ];
     private readonly ControlTemplate flatButton = CommunitySettingsPresentation.FlatActionTemplate(typeof(Button));
     private bool dark;
@@ -630,6 +630,8 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
             var power=CommunityPreferences.Power();var g=Group("当前", "battery");Row(g,"电源模式",controller.PowerMode+" · "+(power.Plugged?"已接通电源":"使用电池"));Row(g,"低功耗渲染",power.Saver?"已生效":"未生效");var behavior=Group("自动跟随 Windows", "monitor");Row(behavior,"节电时降低渲染","自动",subtitle:"Windows 节电会限制原生毛玻璃，关闭节电后自动恢复。");var after=Group("节电时", "battery-low");Row(after,"背景材质",dark?"深黑实色":"浅白实色");Row(after,"动画","仅保留操作反馈");RenderMemory();
         }else if(page=="互联"){
             RenderInterconnect();
+        }else if(page=="插件"){
+            RenderPlugins();
         }else if(page=="账号"){
             var group = Group("当前账号", "circle-user-round");
             string user = gallery ? "示例账号" : Environment.UserName;

@@ -24,6 +24,10 @@
     <Content Include="../../assets/brand-icons/NOTICE.md;../../assets/brand-icons/manifest.json" Link="third-party-licenses/brand-%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="../../assets/windows-shell-menu/*.png" LogicalName="NativeShellMenu.%(Filename).png" />
     <EmbeddedResource Include="../../assets/lucide-v3/source-svg/*.svg" LogicalName="MagicCommunity.Lucide.%(Filename).svg" />
+    <EmbeddedResource Include="../../skills/magic-plugin-dev/SKILL.md" LogicalName="MagicCommunity.Skill.SKILL.md" />
+    <EmbeddedResource Include="../../skills/magic-plugin-dev/examples/status.magicplugin" LogicalName="MagicCommunity.Skill.examples/status.magicplugin" />
+    <EmbeddedResource Include="../../skills/magic-plugin-dev/examples/encodeck.magicplugin" LogicalName="MagicCommunity.Skill.examples/encodeck.magicplugin" />
+    <EmbeddedResource Include="../../skills/magic-plugin-dev/scripts/validate-magicplugin.ps1" LogicalName="MagicCommunity.Skill.scripts/validate-magicplugin.ps1" />
     <Compile Include="../../tools/system-runtime/RuntimeIdentity.cs" Link="SystemRuntimeIdentity.cs" />
     <Compile Include="../../tools/distribution/EarlyStartup.Policy.cs" Link="EarlyStartup/Policy.cs" />
     <Compile Include="../../tools/distribution/EarlyStartup.Windows.cs" Link="EarlyStartup/Windows.cs" />
