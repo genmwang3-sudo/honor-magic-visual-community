@@ -10,9 +10,8 @@ namespace MagicCommunity;
 // from the displayed position. Controls retain native keyboard/UIA semantics.
 internal static class NativeSettingsMotion
 {
-    internal const int DurationMs=180;
-    private static DoubleAnimation Transition(double from,double to)=>new(from,to,TimeSpan.FromMilliseconds(DurationMs))
-        { EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut},FillBehavior=FillBehavior.Stop };
+    internal const int DurationMs=MagicMotion.StandardMs;
+    private static DoubleAnimationUsingKeyFrames Transition(double from,double to)=>MagicMotion.Spline(from,to,DurationMs,MagicMotion.Decelerate);
 
     internal static ControlTemplate ToggleTemplate(bool value, Brush off)
     {
@@ -32,12 +31,18 @@ internal static class NativeSettingsMotion
         var button=new ToggleButton{IsChecked=value,Width=40,Height=23,VerticalAlignment=VerticalAlignment.Center,Template=template};
         int revision=0;
         void Sync(bool motion){int current=++revision;button.ApplyTemplate();if(template.FindName("Thumb",button) is not Border knob||template.FindName("OnTrack",button) is not Border active)return;
-            var transform=knob.RenderTransform as TranslateTransform;
-            if(transform is null||transform.IsFrozen){transform=new TranslateTransform(button.IsChecked==true?17:0,0);knob.RenderTransform=transform;}
+            knob.RenderTransformOrigin=new Point(0.5,0.5);
+            var (pressScale,transform)=MagicMotion.EnsureTransforms(knob,new Point(0.5,0.5));
             double x=transform.X,opacity=active.Opacity,target=button.IsChecked==true?17:0;
             transform.BeginAnimation(TranslateTransform.XProperty,null);active.BeginAnimation(UIElement.OpacityProperty,null);transform.X=target;active.Opacity=target>0?1:0;
             if(motion&&button.IsLoaded&&animate()){var movement=Transition(x,target);movement.Completed+=(_,_)=>{if(current!=revision)return;transform.BeginAnimation(TranslateTransform.XProperty,null);active.BeginAnimation(UIElement.OpacityProperty,null);};transform.BeginAnimation(TranslateTransform.XProperty,movement);active.BeginAnimation(UIElement.OpacityProperty,Transition(opacity,active.Opacity));}
+            _ = pressScale;
         }
+        void Stretch(double targetX){if(template.FindName("Thumb",button) is not Border knob)return;var (pressScale,_)=MagicMotion.EnsureTransforms(knob,new Point(0.5,0.5));MagicMotion.AnimateValue(pressScale,pressScale,ScaleTransform.ScaleXProperty,targetX,targetX>1?MagicMotion.PressMs:MagicMotion.ReleaseMs,targetX>1?MagicMotion.Decelerate:MagicMotion.GentleSpring,button.IsLoaded&&animate());}
+        button.PreviewMouseLeftButtonDown+=(_,_)=>{if(button.IsEnabled)Stretch(1.14);};
+        button.PreviewMouseLeftButtonUp+=(_,_)=>Stretch(1);
+        button.MouseLeave+=(_,_)=>Stretch(1);
+        button.LostMouseCapture+=(_,_)=>Stretch(1);
         button.Loaded+=(_,_)=>Sync(false);button.Unloaded+=(_,_)=>Sync(false);
         button.Checked+=(_,_)=>Sync(true);button.Unchecked+=(_,_)=>Sync(true);
         return button;

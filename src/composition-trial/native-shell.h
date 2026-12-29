@@ -282,8 +282,51 @@ struct NativeBar : NativePopup
     void BudgetExtensions();void PaintExtensionItem(ID2D1DeviceContext*,int);std::wstring ExtensionActionAt(int,float,bool context=false);
     void SyncExtensionMotion(NativeToolbarVisual &,JsonObject const &);void ReportExtensions(bool remove=false);
     JsonObject dockGroupsSource{nullptr},dockGroupsView{nullptr};std::wstring dockGroupsOptions;
-    bool paintedTransparentToolbar=false,toolbarCoveredByApplication=false;
-    bool TransparentToolbar()const{return !dock&&!NativeLowPower(app.model)&&Bool(app.model.preferences,L"transparentToolbar")&&!toolbarCoveredByApplication;}
+    bool paintedTransparentToolbar=false,toolbarCoveredByApplication=false,paintedFloatingIslands=false;
+    std::array<SpriteVisual,3> islandVisuals{nullptr,nullptr,nullptr};
+    std::array<D2D1_RECT_F,3> islandRects{};
+    std::array<bool,3> islandPresent{};
+    bool FloatingIslands()const{return !dock&&Bool(app.model.preferences,L"toolbarFloatingIslands");}
+    float IslandRadius()const{return std::max(8.f,(height-2.f)*0.5f);}
+    void ComputeToolbarIslands(){
+        islandPresent={false,false,false};
+        if(!FloatingIslands())return;
+        float padX=std::max(10.f,padding*1.25f);
+        for(size_t i=0;i<rows.size()&&i<entries.size();++i){
+            auto const &r=rows[i];
+            if(r.offscreen||r.control==L"bar-separator"||r.control==L"corner"||r.control==L"drag-ghost")continue;
+            if(Str(entries[i],L"type")==L"Extension"&&!Bool(entries[i],L"extensionGranted"))continue;
+            auto sec=Str(entries[i],L"section");
+            int gi=sec==L"left"?0:sec==L"center"?1:sec==L"right"?2:-1;
+            if(gi<0||r.rect.right<=r.rect.left)continue;
+            if(!islandPresent[gi]){islandPresent[gi]=true;islandRects[gi]={r.rect.left,1.f,r.rect.right,height-1.f};}
+            else{islandRects[gi].left=std::min(islandRects[gi].left,r.rect.left);islandRects[gi].right=std::max(islandRects[gi].right,r.rect.right);}
+        }
+        for(int i=0;i<3;++i)if(islandPresent[i]){
+            islandRects[i].left=std::max(4.f,islandRects[i].left-padX);
+            islandRects[i].right=std::min(width-4.f,islandRects[i].right+padX);
+            islandRects[i].top=1.f;
+            islandRects[i].bottom=std::max(2.f,height-1.f);
+        }
+        int prev=-1;
+        for(int i=0;i<3;++i){
+            if(!islandPresent[i])continue;
+            if(prev>=0&&islandRects[i].left-islandRects[prev].right<6.f){
+                islandRects[prev].right=std::max(islandRects[prev].right,islandRects[i].right);
+                islandPresent[i]=false;
+            }else prev=i;
+        }
+    }
+    std::wstring IslandSignature()const{
+        if(!FloatingIslands())return L"0";
+        std::wstring s=L"1";
+        for(int i=0;i<3;++i){
+            s+=L"|"+std::to_wstring(islandPresent[i]?1:0);
+            if(islandPresent[i])s+=L","+std::to_wstring(static_cast<int>(std::lround(islandRects[i].left*2)))+L","+std::to_wstring(static_cast<int>(std::lround(islandRects[i].right*2)));
+        }
+        return s;
+    }
+    bool TransparentToolbar()const{return !dock&&!FloatingIslands()&&!NativeLowPower(app.model)&&Bool(app.model.preferences,L"transparentToolbar")&&!toolbarCoveredByApplication;}
     bool ToolbarCoveredByApplication()const{
         auto display=MonitorFromRect(&full,MONITOR_DEFAULTTONEAREST);MONITORINFO info{sizeof(info)};
         if(!GetMonitorInfoW(display,&info))return false;
@@ -327,7 +370,7 @@ struct NativeBar : NativePopup
     void SyncDockState(NativeToolbarVisual &,int,float,float3,bool,NativeDockMarkers::Frame &);
     void SyncDockForeground(NativeDockMarkers::Frame const &);
     void SyncMediaTitle(NativeToolbarVisual &,int,float);void SyncMediaSize(NativeToolbarVisual &,int,float,bool);
-    void Release(){StopDockPointer();dockMouseTracking=false;if(desktopCornerLayer.Reset())NativeDesktopCornersChanged(app);StopToolbarSampling();occlusionAnimating=false;if(toolbarRoot){toolbarRoot.StopAnimation(L"Opacity");toolbarRoot.Opacity(1);}ResetDockBodyMotion();barInteraction.Release(toolbarRoot);ResetBarDissolve();if(toolbarRoot)ReleaseNativeGlass(dockBodyLayer?dockBodyLayer:toolbarRoot,materialVisual);NativePopup::Release();if(toolbarLayer)toolbarLayer.Children().RemoveAll();toolbarVisuals.clear();dockForeground={};dockYieldPoses.clear();dockHoverTop.clear();dockHoverAxis=-FLT_MAX;dockHoverWeight=0;dockRegionItems.clear();dockRegionDpi=0;toolbarSvg.documents.clear();toolbarBackgroundKey.clear();dropId.clear();dropRows.clear();dropUntil=0;if(hwnd){KillTimer(hwnd,97);KillTimer(hwnd,99);KillTimer(hwnd,DockPreviewTimer);KillTimer(hwnd,105);edgePointerWatch=false;}hidingToolbar=false;if(toolbarRoot){toolbarRoot.StopAnimation(L"Offset");toolbarRoot.Offset({0,0,0});}}
+    void Release(){StopDockPointer();dockMouseTracking=false;if(desktopCornerLayer.Reset())NativeDesktopCornersChanged(app);StopToolbarSampling();occlusionAnimating=false;if(toolbarRoot){toolbarRoot.StopAnimation(L"Opacity");toolbarRoot.Opacity(1);}ResetDockBodyMotion();barInteraction.Release(toolbarRoot);ResetBarDissolve();if(toolbarRoot){auto parent=dockBodyLayer?dockBodyLayer:toolbarRoot;ReleaseNativeGlass(parent,materialVisual);for(auto &iv:islandVisuals)ReleaseNativeGlass(parent,iv);}NativePopup::Release();if(toolbarLayer)toolbarLayer.Children().RemoveAll();toolbarVisuals.clear();dockForeground={};dockYieldPoses.clear();dockHoverTop.clear();dockHoverAxis=-FLT_MAX;dockHoverWeight=0;dockRegionItems.clear();dockRegionDpi=0;toolbarSvg.documents.clear();toolbarBackgroundKey.clear();dropId.clear();dropRows.clear();dropUntil=0;if(hwnd){KillTimer(hwnd,97);KillTimer(hwnd,99);KillTimer(hwnd,DockPreviewTimer);KillTimer(hwnd,105);edgePointerWatch=false;}hidingToolbar=false;if(toolbarRoot){toolbarRoot.StopAnimation(L"Offset");toolbarRoot.Offset({0,0,0});}}
     std::wstring batteryMeasureText;float batteryMeasureWidth=0;
     std::vector<JsonObject> entries;
     RECT full{}, requestedBar{}, reservedBar{}, notifiedBar{};
@@ -1441,7 +1484,7 @@ inline void NativeBar::Update(JsonObject const &snapshot, JsonObject const &scre
     width = w;
     height = h;
     bool bottomBar = dock || Str(settings, L"position") == L"Bottom";
-    int margin=sizing.margin;
+    int margin=FloatingIslands()?std::max(sizing.margin,static_cast<int>(std::lround(4*scale))):sizing.margin;
     auto side=Str(settings,L"position");
     auto next=NativeBarSizing::Place(area,dock,side,std::max(1,static_cast<int>(std::lround(w*scale))),
         std::max(1,static_cast<int>(std::lround(h*scale))),margin);
@@ -1553,7 +1596,7 @@ inline void NativeBar::Update(JsonObject const &snapshot, JsonObject const &scre
         PositionHiddenEdge();
     if(!dock&&(moved||previousDpi!=dpi))RefreshToolbarInk();
     if (!edge && (moved || previousDpi!=dpi || dockBackdropDirty || paintedTransparentToolbar!=TransparentToolbar() ||
-                  presentationChanged || !surface))
+                  paintedFloatingIslands!=FloatingIslands() || presentationChanged || !surface))
         Draw();
     if(desktopReveal&&!wasOccluded&&!occlusionAnimating)RevealToolbarDesktop();
     if(dock&&dockEnterPending&&!edge){dockEnterPending=false;StartDockEntrance();}
@@ -1693,6 +1736,7 @@ inline void NativeBar::Layout()
             r.rect={start,padding/2,start+original.right-original.left,height-padding/2};rows.push_back(r);entries.push_back(dragEntries[i]);}
         for(int side=0;side<2;side++){PopupRow r;r.id=r.key=side?L"@corner:right":L"@corner:left";r.control=L"corner";r.enabled=true;r.rect={side?width-10:0,0,side?width:10,height};JsonObject e;e.Insert(L"corner",JsonValue::CreateBooleanValue(true));Put(e,L"tooltip",BarText(L"show_desktop"));rows.push_back(r);entries.push_back(e);}
         if(focus>=static_cast<int>(rows.size()))focus=-1;
+        ComputeToolbarIslands();
         return;
     }
     barScroll=std::clamp(barScroll,0.f,std::max(0.f,contentLength-axis));float x=padding-((dock||toolbarSequential)?barScroll:0);bool priorGroup=false;int sectionIndex=0;
@@ -1935,6 +1979,11 @@ inline void NativeBar::PaintPreview70(ID2D1DeviceContext *c)
     if(dock){
         p.Material({0,0,width,height},NativeMaterial::Dock,Glass(),radius,false);
         NativeContour::Dock(c,{0,0,width,height},radius,dark);
+    }else if(FloatingIslands()){
+        bool outline=Bool(app.model.preferences,L"toolbarOutline",true);
+        float ir=IslandRadius();
+        for(int i=0;i<3;++i)if(islandPresent[i])
+            p.Material(islandRects[i],NativeMaterial::Bar,Glass(),ir,outline);
     }else if(!TransparentToolbar()){
         p.Material({0,0,width,height},NativeMaterial::Bar,Glass(),radius,Bool(app.model.preferences,L"toolbarOutline",true));
     }
@@ -1959,13 +2008,25 @@ inline void NativeBar::Draw()
     SyncDesktopCorners();
     // Do not apply a delayed sample from the previous surface or monitor.
     if(!dock&&paintedTransparentToolbar!=TransparentToolbar())RefreshToolbarInk();
-    paintedTransparentToolbar=TransparentToolbar();dark=app.model.synthetic?Bool(data,L"dark",Preview70Theme::systemDark):Preview70Theme::systemDark;ScheduleToolbarContrast();
+    if(!dock)ComputeToolbarIslands();
+    paintedTransparentToolbar=TransparentToolbar();paintedFloatingIslands=FloatingIslands();dark=app.model.synthetic?Bool(data,L"dark",Preview70Theme::systemDark):Preview70Theme::systemDark;ScheduleToolbarContrast();
     if(dock&&dockBackdropDirty){if(materialVisual){materialVisual.Brush(nullptr);materialVisual.Comment(L"");}dockBackdropDirty=false;}
     auto tier=dock?NativeMaterial::Dock:NativeMaterial::Bar;
-    SyncNativeGlass(app.graphics,hwnd,dockBodyLayer?dockBodyLayer:toolbarRoot,materialVisual,{0,0,width,height},dpi/96,CornerRadius(),tier,
-        (dock||!paintedTransparentToolbar)&&!NativeLowPower(app.model),visual,0,dark);
+    auto glassParent=dockBodyLayer?dockBodyLayer:toolbarRoot;
+    if(paintedFloatingIslands){
+        ReleaseNativeGlass(glassParent,materialVisual);
+        float ir=IslandRadius();
+        bool lowPower=NativeLowPower(app.model);
+        for(int i=0;i<3;++i)
+            SyncNativeGlass(app.graphics,hwnd,glassParent,islandVisuals[i],islandRects[i],dpi/96,ir,NativeMaterial::Bar,
+                islandPresent[i]&&!lowPower,visual,0,dark);
+    }else{
+        for(auto &iv:islandVisuals)ReleaseNativeGlass(glassParent,iv);
+        SyncNativeGlass(app.graphics,hwnd,glassParent,materialVisual,{0,0,width,height},dpi/96,CornerRadius(),tier,
+            (dock||!paintedTransparentToolbar)&&!NativeLowPower(app.model),visual,0,dark);
+    }
     {SyncToolbarVisuals();auto key=std::to_wstring(static_cast<int>(app.graphics.translucency))+L":"+
-        std::to_wstring(app.graphics.liquidGeneration)+L":"+std::to_wstring(width)+L":"+std::to_wstring(height)+L":"+std::to_wstring(dpi)+L":"+std::to_wstring(dark)+L":"+std::to_wstring(-1)+L":"+std::to_wstring(!downId.empty())+L":"+std::to_wstring(rows.empty())+L":"+std::to_wstring(Preview70Theme::revision)+L":"+std::to_wstring(Glass())+L":"+std::to_wstring(paintedTransparentToolbar)+L":"+std::to_wstring(Bool(app.model.preferences,L"transparentToolbarMask"))+L":"+std::to_wstring(Bool(app.model.preferences,L"toolbarOutline",true));if(key==toolbarBackgroundKey&&surface){ApplyDockReflow();return;}toolbarBackgroundKey=key;}
+        std::to_wstring(app.graphics.liquidGeneration)+L":"+std::to_wstring(width)+L":"+std::to_wstring(height)+L":"+std::to_wstring(dpi)+L":"+std::to_wstring(dark)+L":"+std::to_wstring(-1)+L":"+std::to_wstring(!downId.empty())+L":"+std::to_wstring(rows.empty())+L":"+std::to_wstring(Preview70Theme::revision)+L":"+std::to_wstring(Glass())+L":"+std::to_wstring(paintedTransparentToolbar)+L":"+std::to_wstring(Bool(app.model.preferences,L"transparentToolbarMask"))+L":"+std::to_wstring(Bool(app.model.preferences,L"toolbarOutline",true))+L":"+IslandSignature();if(key==toolbarBackgroundKey&&surface){ApplyDockReflow();return;}toolbarBackgroundKey=key;}
     RECT rect{};
     GetClientRect(hwnd, &rect);
     int w = dock?static_cast<int>(std::ceil(width*dpi/96)):rect.right, h = dock?static_cast<int>(std::ceil(height*dpi/96)):rect.bottom;
@@ -2568,7 +2629,10 @@ inline LRESULT NativeBar::HandleMessage(HWND window,UINT message,WPARAM w,LPARAM
             if(self->toolbarOccluded)return HTTRANSPARENT;
             if(self->dock&&!self->edge){POINT point{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(window,&point);float x=point.x*96/self->dpi,y=point.y*96/self->dpi;
                 float radius=self->CornerRadius();
-                if(!NativeContour::RoundedContains(self->DockHoverBody(),radius,x,y)&&self->Hit(x,y)<0)return HTTRANSPARENT;return HTCLIENT;}break;
+                if(!NativeContour::RoundedContains(self->DockHoverBody(),radius,x,y)&&self->Hit(x,y)<0)return HTTRANSPARENT;return HTCLIENT;}
+            if(!self->dock&&!self->edge&&self->FloatingIslands()){POINT point{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(window,&point);float x=point.x*96/self->dpi,y=point.y*96/self->dpi;
+                bool inside=false;for(int i=0;i<3;++i)if(self->islandPresent[i]&&x>=self->islandRects[i].left-2&&x<=self->islandRects[i].right+2&&y>=self->islandRects[i].top-2&&y<=self->islandRects[i].bottom+2){inside=true;break;}
+                if(!inside&&self->Hit(x,y)<0)return HTTRANSPARENT;return HTCLIENT;}break;
         case NativeToolbarContrastWork::Message:self->FinishToolbarContrast(w);return 0;
         case WM_APP+21:
             if(w==ABN_POSCHANGED&&!self->positioningBar){self->reservationDirty=true;self->shell.ScheduleGeometry();}

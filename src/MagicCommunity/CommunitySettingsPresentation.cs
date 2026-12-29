@@ -11,9 +11,9 @@ internal static class SettingsType
 {
     internal const double Caption = 12;
     internal const double Body = 14;
-    internal const double Title = 16;
-    internal const double Page = 26;
-    internal const double Metric = 22;
+    internal const double Title = 13.5;
+    internal const double Page = 22;
+    internal const double Metric = 18;
 }
 
 internal static class CommunitySettingsPresentation
@@ -26,14 +26,18 @@ internal static class CommunitySettingsPresentation
         if (!page)
         {
             var glyph = CommunityLucideIcon.Create(icon, ink);
-            glyph.Margin = new(0, 0, 9, 0);
+            glyph.Width = 14;
+            glyph.Height = 14;
+            glyph.Opacity = 0.78;
+            glyph.Margin = new(0, 0, 8, 0);
             content.Children.Add(glyph);
         }
         var label = new TextBlock
         {
             Text = title,
             FontSize = page ? SettingsType.Page : SettingsType.Title,
-            FontWeight = FontWeights.SemiBold,
+            FontWeight = page ? FontWeights.SemiBold : FontWeights.Medium,
+            Opacity = page ? 1 : 0.88,
             Foreground = ink,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -57,6 +61,8 @@ internal static class CommunitySettingsPresentation
         root.SetBinding(Panel.BackgroundProperty, Parent(nameof(Control.Background)));
         var hover = new FrameworkElementFactory(typeof(NativeSmoothBorder), "HoverFilm");
         hover.SetResourceReference(Border.BackgroundProperty, HoverBrush);
+        hover.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
+        hover.SetValue(FrameworkElement.MarginProperty, new Thickness(4, 2, 4, 2));
         hover.SetValue(UIElement.VisibilityProperty, Visibility.Collapsed);
         hover.SetValue(UIElement.IsHitTestVisibleProperty, false);
         if (rowFeedback) root.AppendChild(hover);

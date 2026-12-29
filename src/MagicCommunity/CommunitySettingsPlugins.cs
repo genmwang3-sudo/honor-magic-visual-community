@@ -65,14 +65,8 @@ public sealed partial class CommunitySettingsWindow
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new(0, 0, 10, 0)
         };
-        var exportButton = new Button
-        {
-            Content = "下载 Skill 包",
-            MinWidth = 100,
-            Height = 28,
-            Padding = new(14, 0, 14, 0),
-            IsEnabled = !gallery
-        };
+        var exportButton = GlassButton("下载 Skill 包", primary: true, minWidth: 108);
+        exportButton.IsEnabled = !gallery;
         exportButton.Click += (_, _) =>
         {
             var dialog = new SaveFileDialog
@@ -89,6 +83,7 @@ public sealed partial class CommunitySettingsWindow
                 PluginSkillPackage.ExportZip(dialog.FileName);
                 skillExportStatus = "已保存";
                 statusText.Text = skillExportStatus;
+                MagicMotion.PulseStatus(statusText, MotionAllowed);
                 controller.SetStatus("插件开发 Skill 包已保存：" + dialog.FileName);
                 Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + dialog.FileName + "\"") { UseShellExecute = true })?.Dispose();
             }
@@ -96,6 +91,7 @@ public sealed partial class CommunitySettingsWindow
             {
                 skillExportStatus = "导出失败";
                 statusText.Text = skillExportStatus;
+                MagicMotion.PulseStatus(statusText, MotionAllowed);
                 MessageBox.Show(this, error.Message, "导出 Skill 包失败");
             }
         };
@@ -107,7 +103,8 @@ public sealed partial class CommunitySettingsWindow
             control: skillAction);
 
         var dynamicGroup = Group("动态扩展", "blocks");
-        var openDirButton = new Button { Content = "打开目录", MinWidth = 80, Height = 28, Padding = new(14, 0, 14, 0), IsEnabled = !gallery };
+        var openDirButton = GlassButton("打开目录", minWidth: 80);
+        openDirButton.IsEnabled = !gallery;
         openDirButton.Click += (_, _) =>
         {
             try
@@ -146,7 +143,8 @@ public sealed partial class CommunitySettingsWindow
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new(0, 0, 10, 0)
         };
-        var refreshButton = new Button { Content = "刷新", MinWidth = 64, Height = 28, Padding = new(14, 0, 14, 0), IsEnabled = !gallery };
+        var refreshButton = GlassButton("刷新", minWidth: 64);
+        refreshButton.IsEnabled = !gallery;
         refreshButton.Click += (_, _) => RequestRender();
         var countAction = new StackPanel { Orientation = Orientation.Horizontal };
         countAction.Children.Add(countText);

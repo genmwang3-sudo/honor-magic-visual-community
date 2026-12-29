@@ -44,8 +44,10 @@ internal static class NativeWpfLiquidMaterial
         {
             dc.PushClip(contour);
             // Tint is independent of the foreground and bounded even at extremes.
-            var color=key.Dark?Color.FromRgb(50,52,60):Color.FromRgb(248,250,255);
-            color.A=(byte)(key.Dark?139:151);
+            var color=key.Dark?Color.FromRgb(42,45,54):Color.FromRgb(248,250,255);
+            color.A=key.Level==SurfaceTranslucency.High
+                ?(byte)(key.Dark?116:136)
+                :(byte)(key.Dark?166:184);
             dc.DrawGeometry(Frozen(color),null,contour);
             for(int i=FeatherBands-1;i>=0;--i)
             {

@@ -6,9 +6,8 @@ namespace MagicCommunity;
 [JsonConverter(typeof(LiquidGlassPreferencesJsonConverter))]
 public sealed class LiquidGlassPreferences
 {
-    // r8 keeps tuning values, but old preferences and new writes must stay off.
-    // The renderer and permission dialog also guard stale inputs in liquid-glass-availability.h.
-    internal static bool Available => false;
+    // Re-enabled in custom build with renderer/WPF/permission guards in sync.
+    internal static bool Available => true;
     private bool enabled;
     public bool Enabled { get => enabled; set => enabled = Available && value; }
     public int Refraction { get; set; } = 45;
