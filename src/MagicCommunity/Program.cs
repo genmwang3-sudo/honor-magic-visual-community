@@ -230,7 +230,15 @@ public static class Program
                     OpenDesktopIconSettings=window=>(composition??throw new InvalidOperationException("桌面收纳尚未就绪。")).OpenDesktopIconSettings(window)
                 },()=>{if(ExitSettingsOnly(args,main is not null,bridge is not null||composition is not null)){cancellation.Cancel();app.Shutdown();}});
                 void Settings()=>OpenSettings(null);
-                void OpenSettings(string? page)=>settingsSession.Open(page);
+                void OpenSettings(string? page)
+                {
+                    try { settingsSession.Open(page); }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        controller.Log("settings_open_failed", new { page, error = ex.ToString() });
+                        MessageBox.Show("无法打开设置窗口：" + ex.Message + "\n已记录诊断日志。", "Magic 视界社区版", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    }
+                }
                 controller.ShowWhatsNew=()=>WhatsNewWindow.ShowManual(controller,OpenSettings);
                 controller.OpenSettingsPage=OpenSettings;
                 controller.NotifyPaletteClosed=()=>pureNatural.RequestInteractionTrim();
@@ -263,10 +271,14 @@ public static class Program
                     controller.Boot?.Mark("bridge");
                     if(nativeRendering)composition=CompositionDesktopRuntime.Start(controller,bridge,args.Contains("--logon"));
                     if(!smoke && commandPalette is null){
-                        commandPalette=new CommandPaletteHost(controller);
-                        controller.ReloadCommandPalette=commandPalette.Reload;
-                        controller.ClearClipboardHistory=commandPalette.ClearClipboardUnpinned;
-                        controller.OpenCommandPalette=commandPalette.OpenFromUi;
+                        try{
+                            commandPalette=new CommandPaletteHost(controller);
+                            controller.ReloadCommandPalette=commandPalette.Reload;
+                            controller.ClearClipboardHistory=commandPalette.ClearClipboardUnpinned;
+                            controller.OpenCommandPalette=commandPalette.OpenFromUi;
+                        }catch(Exception ex)when(ex is not OutOfMemoryException){
+                            controller.Log("command_palette_init_failed",new{error=ex.ToString()});
+                        }
                     }
                     if(!smoke && !args.Contains("--settings"))
                         WhatsNewWindow.TryShowOnFirstLaunch(controller,OpenSettings);
