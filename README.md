@@ -77,6 +77,16 @@
 - **群内测试版**以群公告和群文件为准。群内版本与 GitHub 公开预发布分开分发，可能有额外的兼容性或稳定性问题。
 - **反馈问题**可到 [GitHub Issues](https://github.com/littletaro97-arch/honor-magic-visual-community/issues)，建议附应用版本、Windows 版本和复现步骤。
 
+## 社区共建者
+
+感谢每一位为 Magic 视界社区版探索新方向的开发者。独立分支的开发与自定义实践同样值得认可，不以提交 PR 为前提。
+
+| 社区贡献者 | 贡献方向 |
+| :--- | :--- |
+| <a href="https://github.com/genmwang3-sudo"><img src="https://avatars.githubusercontent.com/u/279712972?v=4&s=48" width="32" height="32" alt=""> genmwang3-sudo</a> | 基于社区版独立开发自定义分支，探索界面动效、插件扩展及性能优化。 [查看分支](https://github.com/genmwang3-sudo/honor-magic-visual-community) |
+
+此处为社区共建致谢。独立分支由各自作者维护，相关改动尚未合入本项目主线。
+
 ## 开发说明
 
 Windows 桌面宿主由独立 Win32/.NET 程序实现。仓库中的桌面 Widget 使用 `@seelen-ui/lib` 2.8.4 并复用部分上游样式；相关组件按各自许可使用。自动构建检查与真实 Windows 桌面验收分别记录。
