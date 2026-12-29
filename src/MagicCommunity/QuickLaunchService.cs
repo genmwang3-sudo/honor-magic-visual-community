@@ -48,7 +48,7 @@ internal sealed class QuickLaunchStoreData
     public List<QuickLaunchRule> CustomRules { get; set; } = [];
 }
 
-internal sealed class QuickLaunchService
+internal sealed class QuickLaunchService : IDisposable
 {
     private const int MaxCachedIcons = 96;
     private readonly string storePath;
@@ -56,25 +56,33 @@ internal sealed class QuickLaunchService
     private QuickLaunchStoreData store = new();
     private List<QuickLaunchEntry> apps = [];
     private readonly ConcurrentDictionary<string, ImageSource?> iconCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object iconQueueGate = new();
+    private readonly Dictionary<string, List<Action<ImageSource?>>> iconWaiters = new(StringComparer.OrdinalIgnoreCase);
+    private readonly BlockingCollection<string> iconQueue = new();
+    private Thread? iconWorker;
     private readonly bool includeBuiltins;
-    private bool scanning;
+    private readonly Action<string, object>? log;
+    private bool scanning, disposed;
     private volatile bool initialScanTriggered;
+
+    internal event Action? AppsUpdated;
 
     internal int TotalAppCount
     {
         get { lock (gate) return apps.Count + (includeBuiltins ? 2 : 0); }
     }
 
-    internal QuickLaunchService(string root, bool scanImmediately = true, bool includeBuiltins = true)
+    internal QuickLaunchService(string root, bool scanImmediately = true, bool includeBuiltins = true, Action<string, object>? log = null)
     {
         this.includeBuiltins = includeBuiltins;
+        this.log = log;
         storePath = Path.Combine(root, "data", "quick-launch.json");
         LoadStore();
         if (scanImmediately)
         {
             _ = Task.Run(async () =>
             {
-                await Task.Delay(4000).ConfigureAwait(false);
+                await Task.Delay(1500).ConfigureAwait(false);
                 EnsureLoaded();
             });
         }
@@ -132,20 +140,57 @@ internal sealed class QuickLaunchService
 
     internal void ReloadApps()
     {
+        if (disposed) return;
         lock (gate) { if (scanning) return; scanning = true; }
         Task.Run(() =>
         {
             try
             {
-                var scanned = ScanInstalledApps();
-                lock (gate) { apps = scanned; }
+                // Stage 1: publish .lnk/.url shortcuts immediately and prewarm top-18 icons off the UI thread.
+                var s1 = Stopwatch.StartNew();
+                var result = ScanShortcutApps();
+                var stage1 = result.Values.OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase).ToList();
+                s1.Stop();
+                lock (gate) { apps = stage1; }
+                PrewarmTopIcons(18);
+                AppsUpdated?.Invoke();
+
+                // Stage 2: merge UWP/Store apps asynchronously without blocking initial launcher display.
+                var s2 = Stopwatch.StartNew();
+                bool added = MergeUwpApps(result);
+                s2.Stop();
+                int stage2Count = stage1.Count;
+                if (added)
+                {
+                    var stage2 = result.Values.OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase).ToList();
+                    stage2Count = stage2.Count;
+                    lock (gate) { apps = stage2; }
+                    AppsUpdated?.Invoke();
+                }
+                log?.Invoke("quick_launch_scan_perf", new
+                {
+                    stage1Ms = Math.Round(s1.Elapsed.TotalMilliseconds, 1),
+                    stage1Count = stage1.Count,
+                    stage2Ms = Math.Round(s2.Elapsed.TotalMilliseconds, 1),
+                    stage2Count
+                });
             }
             catch { }
             finally { lock (gate) { scanning = false; } }
         });
     }
 
-    private static List<QuickLaunchEntry> ScanInstalledApps()
+    private void PrewarmTopIcons(int count)
+    {
+        if (disposed) return;
+        foreach (var entry in Search("", count))
+        {
+            if (entry.Kind == "app" && !string.IsNullOrWhiteSpace(entry.Target))
+                RequestIcon(entry.Target, null);
+        }
+    }
+
+    private static Dictionary<string, QuickLaunchEntry> ScanShortcutApps()
     {
         var result = new Dictionary<string, QuickLaunchEntry>(StringComparer.OrdinalIgnoreCase);
         var roots = new[]
@@ -195,8 +240,12 @@ internal sealed class QuickLaunchService
                 if (result.Count >= 600) break;
             }
         }
+        return result;
+    }
 
-        // Reuse the existing WindowsStartCatalog pipeline to merge UWP/Store apps without duplicates.
+    private static bool MergeUwpApps(Dictionary<string, QuickLaunchEntry> result)
+    {
+        bool added = false;
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -218,12 +267,12 @@ internal sealed class QuickLaunchService
                     Pinned: false,
                     UseCount: 0,
                     LastUsedUnix: 0);
+                added = true;
                 if (result.Count >= 700) break;
             }
         }
         catch { }
-
-        return result.Values.OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        return added;
     }
 
     internal List<QuickLaunchEntry> Search(string query, int limit = 24)
@@ -359,28 +408,128 @@ internal sealed class QuickLaunchService
         if (entry.Kind == "app") RecordUse(entry.Id);
     }
 
+    internal ImageSource? TryGetCachedIcon(string target)
+    {
+        if (string.IsNullOrWhiteSpace(target)) return null;
+        return iconCache.TryGetValue(target, out var img) ? img : null;
+    }
+
+    internal void RequestIcon(string target, Action<ImageSource?>? onReady = null)
+    {
+        if (disposed || string.IsNullOrWhiteSpace(target))
+        {
+            onReady?.Invoke(null);
+            return;
+        }
+        if (iconCache.TryGetValue(target, out var cached))
+        {
+            onReady?.Invoke(cached);
+            return;
+        }
+
+        bool enqueue = false;
+        lock (iconQueueGate)
+        {
+            if (disposed) return;
+            EnsureIconWorkerLocked();
+            if (!iconWaiters.TryGetValue(target, out var list))
+            {
+                list = [];
+                iconWaiters[target] = list;
+                enqueue = true;
+            }
+            if (onReady is not null) list.Add(onReady);
+        }
+
+        if (enqueue)
+        {
+            try { iconQueue.Add(target); }
+            catch (InvalidOperationException) { }
+        }
+    }
+
+    private void EnsureIconWorkerLocked()
+    {
+        if (iconWorker is not null) return;
+        iconWorker = new Thread(IconWorkerLoop)
+        {
+            IsBackground = true,
+            Name = "MagicQuickLaunchIcons"
+        };
+        iconWorker.SetApartmentState(ApartmentState.STA);
+        iconWorker.Start();
+    }
+
+    private void IconWorkerLoop()
+    {
+        try
+        {
+            foreach (string path in iconQueue.GetConsumingEnumerable())
+            {
+                if (disposed) break;
+                ImageSource? icon = null;
+                if (!iconCache.TryGetValue(path, out icon))
+                {
+                    icon = ExtractIconSync(path);
+                    if (iconCache.Count >= MaxCachedIcons && !iconCache.ContainsKey(path))
+                        iconCache.Clear();
+                    iconCache[path] = icon;
+                }
+
+                List<Action<ImageSource?>>? callbacks = null;
+                lock (iconQueueGate)
+                {
+                    if (iconWaiters.Remove(path, out var list) && list.Count > 0)
+                        callbacks = list;
+                }
+                if (callbacks is not null)
+                {
+                    foreach (var cb in callbacks)
+                    {
+                        try { cb(icon); } catch { }
+                    }
+                }
+            }
+        }
+        catch { }
+    }
+
     internal ImageSource? GetIcon(string target)
     {
-        if (string.IsNullOrWhiteSpace(target) || !File.Exists(target)) return null;
+        if (string.IsNullOrWhiteSpace(target)) return null;
+        if (iconCache.TryGetValue(target, out var cached)) return cached;
+        var icon = ExtractIconSync(target);
         if (iconCache.Count >= MaxCachedIcons && !iconCache.ContainsKey(target))
             iconCache.Clear();
-        return iconCache.GetOrAdd(target, static path =>
+        iconCache[target] = icon;
+        return icon;
+    }
+
+    private static ImageSource? ExtractIconSync(string target)
+    {
+        if (string.IsNullOrWhiteSpace(target) || !File.Exists(target)) return null;
+        try
         {
+            var info = new ShFileInfo();
+            IntPtr res = SHGetFileInfo(target, 0, ref info, (uint)Marshal.SizeOf<ShFileInfo>(), 0x100);
+            if (res == IntPtr.Zero || info.Icon == IntPtr.Zero) return null;
             try
             {
-                var info = new ShFileInfo();
-                IntPtr res = SHGetFileInfo(path, 0, ref info, (uint)Marshal.SizeOf<ShFileInfo>(), 0x100);
-                if (res == IntPtr.Zero || info.Icon == IntPtr.Zero) return null;
-                try
-                {
-                    var src = Imaging.CreateBitmapSourceFromHIcon(info.Icon, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-                    src.Freeze();
-                    return src;
-                }
-                finally { DestroyIcon(info.Icon); }
+                var src = Imaging.CreateBitmapSourceFromHIcon(info.Icon, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                src.Freeze();
+                return src;
             }
-            catch { return null; }
-        });
+            finally { DestroyIcon(info.Icon); }
+        }
+        catch { return null; }
+    }
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        try { iconQueue.CompleteAdding(); } catch { }
+        lock (iconQueueGate) { iconWaiters.Clear(); }
     }
 
     internal static bool TryEvaluateMath(string input, out double result)

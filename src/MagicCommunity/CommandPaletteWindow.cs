@@ -237,11 +237,12 @@ internal sealed class CommandPaletteWindow : CommunityWindow
         launchSectionBar.Children.Add(launchSectionTitle);
         launchView.Children.Add(launchSectionBar);
 
+        var scrollBarStyle = CommunitySettingsWindow.SettingsScrollBarStyle();
         launchScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         launchScroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
         launchScroll.MaxHeight = 420;
         launchScroll.Padding = new(12, 0, 12, 12);
-        launchScroll.Resources.Add(typeof(ScrollBar), CommunitySettingsWindow.SettingsScrollBarStyle());
+        launchScroll.Resources.Add(typeof(ScrollBar), scrollBarStyle);
 
         var launchHost = new StackPanel();
         launchHost.Children.Add(launchGrid);
@@ -284,6 +285,7 @@ internal sealed class CommandPaletteWindow : CommunityWindow
         tabIndicator.Background = accent;
         tabHost.Children.Add(tabIndicator);
         tabHost.SizeChanged += (_, _) => PositionTabIndicator(false);
+        tabHost.Loaded += (_, _) => PositionTabIndicator(false);
         clipboardView.Children.Add(tabHost);
         clipboardView.Children.Add(new Border { Height = 1, Background = divider });
 
@@ -300,7 +302,7 @@ internal sealed class CommandPaletteWindow : CommunityWindow
         clipListBox.SelectionChanged += (_, _) => UpdateRailState();
         clipListBox.MouseDoubleClick += (_, _) => ActivateSelected(false);
         clipListBox.PreviewKeyDown += OnListKeyDown;
-        clipListBox.Resources.Add(typeof(ScrollBar), CommunitySettingsWindow.SettingsScrollBarStyle());
+        clipListBox.Resources.Add(typeof(ScrollBar), scrollBarStyle);
         Grid.SetColumn(clipListBox, 0);
         clipBody.Children.Add(clipListBox);
 
@@ -352,6 +354,11 @@ internal sealed class CommandPaletteWindow : CommunityWindow
         clipboard.Changed += () =>
         {
             if (IsVisible && mode == CommandPaletteMode.Clipboard)
+                Dispatcher.BeginInvoke(RefreshResults);
+        };
+        launcher.AppsUpdated += () =>
+        {
+            if (IsOpen && mode == CommandPaletteMode.Launch)
                 Dispatcher.BeginInvoke(RefreshResults);
         };
     }
@@ -479,16 +486,14 @@ internal sealed class CommandPaletteWindow : CommunityWindow
             underline.Visibility = Visibility.Collapsed;
         }
         tabIndicator.Background = accent;
-        PositionTabIndicator(animateIndicator);
+        if (mode == CommandPaletteMode.Clipboard && IsVisible)
+            PositionTabIndicator(animateIndicator);
     }
 
     private void PositionTabIndicator(bool animate)
     {
-        if (!tabHost.IsLoaded || tabRow.ActualWidth <= 0)
-        {
-            _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => PositionTabIndicator(false));
+        if (!IsVisible || mode != CommandPaletteMode.Clipboard || !tabHost.IsLoaded || tabRow.ActualWidth <= 0)
             return;
-        }
         Border? activeTab = null;
         foreach (var tab in tabRow.Children.OfType<Border>())
         {
@@ -553,16 +558,29 @@ internal sealed class CommandPaletteWindow : CommunityWindow
         MagicMotion.ExitPanel(shell, true, Finish, offsetY: -3, endScale: 1.0, ms: 75);
     }
 
-    internal void Open(CommandPaletteMode targetMode, IntPtr foregroundWindow)
+    internal void Open(CommandPaletteMode targetMode, IntPtr foregroundWindow, long triggeredAt = 0, double ctorMs = 0)
     {
+        var totalSw = Stopwatch.StartNew();
+        double dispatchDelayMs = triggeredAt > 0
+            ? Math.Round(Stopwatch.GetElapsedTime(triggeredAt).TotalMilliseconds, 1)
+            : 0;
         isDismissing = false;
         ++visibilityGeneration;
         launcher.EnsureLoaded();
         previousForeground = foregroundWindow;
         openedAtTicks = Environment.TickCount64;
         gridExpanded = false;
-        if (!materialApplied || (NativeWpfTheme.Personalization("AppsUseLightTheme", 1) == 0) != dark)
+
+        double materialMs = 0;
+        var hwndPre = new WindowInteropHelper(this).Handle;
+        if (hwndPre != IntPtr.Zero && (!materialApplied || (NativeWpfTheme.Personalization("AppsUseLightTheme", 1) == 0) != dark))
+        {
+            var matSw = Stopwatch.StartNew();
             ApplyMaterial();
+            matSw.Stop();
+            materialMs = Math.Round(matSw.Elapsed.TotalMilliseconds, 1);
+        }
+
         PositionOnCursorMonitor();
         mode = targetMode;
         onModeChanged?.Invoke(mode);
@@ -572,15 +590,45 @@ internal sealed class CommandPaletteWindow : CommunityWindow
         UpdateModeVisuals();
         UpdateTabVisuals(false);
         UpdateRightHeaderBadge();
+
+        var refreshSw = Stopwatch.StartNew();
         RefreshResults();
+        refreshSw.Stop();
+
+        int cachedIcons = 0;
+        if (mode == CommandPaletteMode.Launch)
+        {
+            foreach (var app in currentApps)
+            {
+                if (app.Kind == "app" && launcher.TryGetCachedIcon(app.Target) is not null)
+                    cachedIcons++;
+            }
+        }
 
         bool animate = MotionAllowed();
         shell.Opacity = animate ? 0 : 1;
+        var showSw = Stopwatch.StartNew();
         Show();
         var hwnd = new WindowInteropHelper(this).Handle;
         ForceForeground(hwnd);
         Activate();
         MagicMotion.EnterPanel(shell, animate, offsetY: -6, startScale: 1.0, ms: MagicMotion.EnterMs);
+        showSw.Stop();
+        totalSw.Stop();
+
+        controller.Log("command_palette_open_perf", new
+        {
+            mode = mode.ToString(),
+            dispatchDelayMs,
+            ctorMs,
+            materialMs,
+            refreshMs = Math.Round(refreshSw.Elapsed.TotalMilliseconds, 1),
+            showMs = Math.Round(showSw.Elapsed.TotalMilliseconds, 1),
+            totalMs = Math.Round(totalSw.Elapsed.TotalMilliseconds, 1),
+            tiles = currentApps.Count,
+            cachedIcons
+        });
+
         Dispatcher.BeginInvoke(() =>
         {
             searchBox.Focus();
@@ -851,7 +899,8 @@ internal sealed class CommandPaletteWindow : CommunityWindow
         MagicMotion.AttachPressScale(tile, () => MotionAllowed(), 0.945);
         tile.MouseEnter += (_, _) => SelectGridTile(index);
         tile.MouseLeftButtonUp += (_, _) => { SelectGridTile(index); ActivateSelected(false); };
-        tile.ContextMenu = BuildAppContextMenu(entry);
+        if (entry.Kind == "app")
+            tile.PreviewMouseRightButtonDown += (_, _) => { if (tile.ContextMenu is null) tile.ContextMenu = BuildAppContextMenu(entry); };
         return tile;
     }
 
@@ -877,16 +926,58 @@ internal sealed class CommandPaletteWindow : CommunityWindow
                 Child = CenterIcon(iconName, size * 0.52, Brushes.White)
             };
         }
-        var icon = entry.Kind == "app" ? launcher.GetIcon(entry.Target) : null;
-        if (icon is not null)
+        if (entry.Kind == "app")
         {
-            return new Image
+            var cached = launcher.TryGetCachedIcon(entry.Target);
+            if (cached is not null)
             {
-                Source = icon,
+                return new Image
+                {
+                    Source = cached,
+                    Width = size,
+                    Height = size,
+                    Stretch = Stretch.Uniform
+                };
+            }
+
+            var host = new Grid { Width = size, Height = size };
+            var fallback = new Border
+            {
                 Width = size,
                 Height = size,
-                Stretch = Stretch.Uniform
+                CornerRadius = new(size * 0.26),
+                Background = accentSoft,
+                Child = new TextBlock
+                {
+                    Text = entry.Name.Length > 0 ? entry.Name[..1] : "◆",
+                    Foreground = accent,
+                    FontSize = size * 0.45,
+                    FontWeight = FontWeights.SemiBold,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
             };
+            var asyncImg = new Image
+            {
+                Width = size,
+                Height = size,
+                Stretch = Stretch.Uniform,
+                Visibility = Visibility.Collapsed
+            };
+            host.Children.Add(fallback);
+            host.Children.Add(asyncImg);
+            launcher.RequestIcon(entry.Target, icon =>
+            {
+                if (icon is null) return;
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (!IsOpen || !asyncImg.IsLoaded) return;
+                    asyncImg.Source = icon;
+                    asyncImg.Visibility = Visibility.Visible;
+                    fallback.Visibility = Visibility.Collapsed;
+                });
+            });
+            return host;
         }
         return new Border
         {
@@ -949,7 +1040,8 @@ internal sealed class CommandPaletteWindow : CommunityWindow
             grid.Children.Add(pill);
         }
 
-        if (entry.Kind == "app") grid.ContextMenu = BuildAppContextMenu(entry);
+        if (entry.Kind == "app")
+            grid.PreviewMouseRightButtonDown += (_, _) => { if (grid.ContextMenu is null) grid.ContextMenu = BuildAppContextMenu(entry); };
         return grid;
     }
 
@@ -1159,8 +1251,11 @@ internal sealed class CommandPaletteWindow : CommunityWindow
                 return;
             }
             Dismiss();
-            try { launcher.Launch(entry, runAsAdmin); }
-            catch (Exception error) { controller.Log("quick_launch_failed", new { entry.Id, error = error.Message }); }
+            _ = Task.Run(() =>
+            {
+                try { launcher.Launch(entry, runAsAdmin); }
+                catch (Exception error) { controller.Log("quick_launch_failed", new { entry.Id, error = error.Message }); }
+            });
         }
         else
         {

@@ -183,11 +183,34 @@ internal sealed class CommandPaletteHost : IDisposable
     internal CommandPaletteHost(AppController controller)
     {
         this.controller = controller;
-        launcher = new QuickLaunchService(controller.Root);
+        launcher = new QuickLaunchService(controller.Root, log: controller.Log);
         clipboard = new ClipboardHistoryService(controller.Root);
         hotkeyWindow = new HwndSource(new HwndSourceParameters("Magic command palette hotkeys") { ParentWindow = new IntPtr(-3) });
         hotkeyWindow.AddHook(WndProc);
         Reload();
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(2500).ConfigureAwait(false);
+            if (disposed) return;
+            _ = Application.Current?.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, PrewarmWindow);
+        });
+    }
+
+    private void PrewarmWindow()
+    {
+        if (disposed || window is not null) return;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            window = new CommandPaletteWindow(controller, launcher, clipboard, next => lastMode = next);
+            _ = new WindowInteropHelper(window).EnsureHandle();
+            sw.Stop();
+            controller.Log("command_palette_prewarmed", new { elapsedMs = Math.Round(sw.Elapsed.TotalMilliseconds, 1) });
+        }
+        catch (Exception error)
+        {
+            controller.Log("command_palette_prewarm_failed", new { error = error.Message });
+        }
     }
 
     internal void Reload()
@@ -263,6 +286,7 @@ internal sealed class CommandPaletteHost : IDisposable
             {
                 handled = true;
                 IntPtr fg = GetForegroundWindow();
+                long triggeredAt = System.Diagnostics.Stopwatch.GetTimestamp();
                 controller.Log("command_palette_hotkey_triggered", new
                 {
                     id,
@@ -273,7 +297,7 @@ internal sealed class CommandPaletteHost : IDisposable
                     Application.Current?.Dispatcher.BeginInvoke(DispatcherPriority.Normal, () =>
                     {
                         System.Threading.Interlocked.Exchange(ref pendingToggle, 0);
-                        Toggle(explicitMode, fg);
+                        Toggle(explicitMode, fg, triggeredAt);
                     });
                 }
             }
@@ -281,7 +305,7 @@ internal sealed class CommandPaletteHost : IDisposable
         return IntPtr.Zero;
     }
 
-    private void Toggle(CommandPaletteMode? explicitMode, IntPtr fg)
+    private void Toggle(CommandPaletteMode? explicitMode, IntPtr fg, long triggeredAt = 0)
     {
         if (disposed) return;
         var target = explicitMode ?? ResolveDefaultMode();
@@ -296,14 +320,21 @@ internal sealed class CommandPaletteHost : IDisposable
             window.Dismiss();
             return;
         }
-        ShowPalette(target, fg);
+        ShowPalette(target, fg, triggeredAt);
     }
 
-    private void ShowPalette(CommandPaletteMode mode, IntPtr fg)
+    private void ShowPalette(CommandPaletteMode mode, IntPtr fg, long triggeredAt = 0)
     {
         lastMode = mode;
-        window ??= new CommandPaletteWindow(controller, launcher, clipboard, next => lastMode = next);
-        window.Open(mode, fg);
+        double ctorMs = 0;
+        if (window is null)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            window = new CommandPaletteWindow(controller, launcher, clipboard, next => lastMode = next);
+            sw.Stop();
+            ctorMs = Math.Round(sw.Elapsed.TotalMilliseconds, 1);
+        }
+        window.Open(mode, fg, triggeredAt, ctorMs);
     }
 
     internal static object RunSelfTest(string root)
@@ -428,6 +459,23 @@ internal sealed class CommandPaletteHost : IDisposable
                 Check("clipboard_image_png_roundtrip_repair", roundtripOk);
             }
 
+            // 8. Non-blocking cached icon lookup & background STA icon worker
+            {
+                using var qlIcons = new QuickLaunchService(temp, scanImmediately: false, includeBuiltins: false);
+                Check("quick_launch_try_get_cached_icon_nonblocking", qlIcons.TryGetCachedIcon(@"C:\nonexistent\app.lnk") is null);
+                var iconPath = Environment.ProcessPath;
+                var tcs = new TaskCompletionSource<System.Windows.Media.ImageSource?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (!string.IsNullOrEmpty(iconPath))
+                    qlIcons.RequestIcon(iconPath, icon => tcs.TrySetResult(icon));
+                else
+                    tcs.TrySetResult(null);
+                bool finished = tcs.Task.Wait(TimeSpan.FromSeconds(5));
+                var loadedIcon = finished ? tcs.Task.Result : null;
+                Check("quick_launch_async_icon_worker_resolves",
+                    loadedIcon is not null && loadedIcon.IsFrozen &&
+                    !string.IsNullOrEmpty(iconPath) && qlIcons.TryGetCachedIcon(iconPath) is not null);
+            }
+
             return new { allPass, checks };
         }
         finally
@@ -450,6 +498,7 @@ internal sealed class CommandPaletteHost : IDisposable
         hotkeyWindow = null;
         window?.Close();
         window = null;
+        launcher.Dispose();
         clipboard.Dispose();
     }
 
