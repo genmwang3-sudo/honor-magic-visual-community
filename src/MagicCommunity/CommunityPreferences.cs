@@ -49,6 +49,7 @@ public sealed class CommunityPreferences
     public double CornerSmoothing { get; set; } = NativeContinuousCorners.DefaultSmoothing;
     internal static event Action<string>? CornerSmoothingChanged;
     public bool ToolbarOutline{get;set;}=true;
+    public bool ToolbarFloatingIslands{get;set;}=false;
     public bool ToolbarAdaptiveText{get;set;}=true;
     public bool ToolbarAdaptiveBackground{get;set;}=true;
     public bool TransparentToolbar{get;set;}=false;
@@ -69,6 +70,14 @@ public sealed class CommunityPreferences
     public bool ReduceOnBatterySaver{get;set;}=true;
     public bool ExternalAppMemoryScheduling{get;set;}=false;
     public bool WorkingSetTrim{get;set;}=true;
+    public bool QuickLaunchEnabled{get;set;}=true;
+    public bool ClipboardHistoryEnabled{get;set;}=true;
+    public bool ClipboardAutoPaste{get;set;}=true;
+    public string CommandPaletteHotkey{get;set;}="Alt+Space";
+    public string ClipboardDirectHotkey{get;set;}="Alt+V";
+    public string CommandPaletteDefaultMode{get;set;}="launch";
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public string LastSeenWhatsNewVersion{get;set;}="";
     public bool FolderAnimations{get;set;}=true;
     public bool DockDissolve{get;set;}=false;
     public bool DockRunningSeparator{get;set;}=true;
@@ -87,6 +96,10 @@ public sealed class CommunityPreferences
         NotificationPlacement.Normalize();
         WindowMotion ??= new();
         WindowMotion.Normalize();
+        CommandPaletteHotkey ??= "Alt+Space";
+        ClipboardDirectHotkey ??= "";
+        if (CommandPaletteDefaultMode is not ("launch" or "clipboard" or "last"))
+            CommandPaletteDefaultMode = "launch";
         return this;
     }
     internal const string RelativePath="data/ui-preferences.json";

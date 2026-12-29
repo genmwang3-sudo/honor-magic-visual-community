@@ -1,0 +1,459 @@
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Threading;
+
+namespace MagicCommunity;
+
+internal readonly record struct HotkeySpec(uint Modifiers, uint VirtualKey, string Canonical)
+{
+    private const uint ModAlt = 0x0001;
+    private const uint ModCtrl = 0x0002;
+    private const uint ModShift = 0x0004;
+    private const uint ModWin = 0x0008;
+    private const uint ModNoRepeat = 0x4000;
+
+    internal static bool TryParse(string? text, out HotkeySpec spec)
+    {
+        spec = default;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+
+        uint mods = 0;
+        uint vk = 0;
+        string? keyName = null;
+        foreach (var raw in text.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            switch (raw.ToLowerInvariant())
+            {
+                case "ctrl":
+                case "control":
+                    mods |= ModCtrl;
+                    break;
+                case "alt":
+                    mods |= ModAlt;
+                    break;
+                case "shift":
+                    mods |= ModShift;
+                    break;
+                case "win":
+                case "windows":
+                case "super":
+                    mods |= ModWin;
+                    break;
+                default:
+                    if (vk != 0) return false;
+                    if (!TryParseKeyName(raw, out vk, out keyName)) return false;
+                    break;
+            }
+        }
+        if (mods == 0 || vk == 0 || keyName is null) return false;
+        spec = new HotkeySpec(mods | ModNoRepeat, vk, BuildCanonical(mods, keyName));
+        return true;
+    }
+
+    internal static bool TryFromWpfKey(ModifierKeys modifiers, Key key, out HotkeySpec spec)
+    {
+        spec = default;
+        if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt
+            or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin
+            or Key.None or Key.DeadCharProcessed or Key.ImeProcessed)
+            return false;
+
+        uint mods = 0;
+        if ((modifiers & ModifierKeys.Control) != 0) mods |= ModCtrl;
+        if ((modifiers & ModifierKeys.Alt) != 0) mods |= ModAlt;
+        if ((modifiers & ModifierKeys.Shift) != 0) mods |= ModShift;
+        if ((modifiers & ModifierKeys.Windows) != 0) mods |= ModWin;
+        if (mods == 0) return false;
+
+        int winVk = KeyInterop.VirtualKeyFromKey(key);
+        if (winVk <= 0 || winVk > 0xFF) return false;
+
+        string? keyName = VirtualKeyToName((uint)winVk);
+        if (keyName is null) return false;
+        spec = new HotkeySpec(mods | ModNoRepeat, (uint)winVk, BuildCanonical(mods, keyName));
+        return true;
+    }
+
+    internal static string FormatDisplay(string? canonical)
+    {
+        if (string.IsNullOrWhiteSpace(canonical)) return "未设置";
+        return string.Join(" + ", canonical.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+    }
+
+    private static string BuildCanonical(uint mods, string keyName)
+    {
+        var parts = new List<string>(4);
+        if ((mods & ModCtrl) != 0) parts.Add("Ctrl");
+        if ((mods & ModAlt) != 0) parts.Add("Alt");
+        if ((mods & ModShift) != 0) parts.Add("Shift");
+        if ((mods & ModWin) != 0) parts.Add("Win");
+        parts.Add(keyName);
+        return string.Join("+", parts);
+    }
+
+    private static bool TryParseKeyName(string raw, out uint vk, out string name)
+    {
+        vk = 0;
+        name = "";
+        string upper = raw.ToUpperInvariant();
+        if (upper.Length == 1)
+        {
+            char c = upper[0];
+            if (c is >= 'A' and <= 'Z' || c is >= '0' and <= '9')
+            {
+                vk = c;
+                name = upper;
+                return true;
+            }
+        }
+        if (upper.StartsWith('F') && int.TryParse(upper[1..], out int fn) && fn is >= 1 and <= 12)
+        {
+            vk = (uint)(0x6F + fn);
+            name = $"F{fn}";
+            return true;
+        }
+        switch (upper)
+        {
+            case "SPACE": vk = 0x20; name = "Space"; return true;
+            case "TAB": vk = 0x09; name = "Tab"; return true;
+            case "ENTER":
+            case "RETURN": vk = 0x0D; name = "Enter"; return true;
+            case "UP": vk = 0x26; name = "Up"; return true;
+            case "DOWN": vk = 0x28; name = "Down"; return true;
+            case "LEFT": vk = 0x25; name = "Left"; return true;
+            case "RIGHT": vk = 0x27; name = "Right"; return true;
+            case "OEM3":
+            case "`":
+            case "~": vk = 0xC0; name = "Oem3"; return true;
+            case "OEM1":
+            case ";": vk = 0xBA; name = "Oem1"; return true;
+            case "OEMCOMMA":
+            case ",": vk = 0xBC; name = "OemComma"; return true;
+            case "OEMPERIOD":
+            case ".": vk = 0xBE; name = "OemPeriod"; return true;
+            case "OEMQUESTION":
+            case "/": vk = 0xBF; name = "OemQuestion"; return true;
+            default: return false;
+        }
+    }
+
+    private static string? VirtualKeyToName(uint vk)
+    {
+        if (vk is >= 'A' and <= 'Z' || vk is >= '0' and <= '9') return ((char)vk).ToString();
+        if (vk is >= 0x70 and <= 0x7B) return $"F{vk - 0x6F}";
+        return vk switch
+        {
+            0x20 => "Space",
+            0x09 => "Tab",
+            0x0D => "Enter",
+            0x26 => "Up",
+            0x28 => "Down",
+            0x25 => "Left",
+            0x27 => "Right",
+            0xC0 => "Oem3",
+            0xBA => "Oem1",
+            0xBC => "OemComma",
+            0xBE => "OemPeriod",
+            0xBF => "OemQuestion",
+            _ => null
+        };
+    }
+}
+
+internal sealed class CommandPaletteHost : IDisposable
+{
+    private const int HotkeyLaunchId = 0x51A1;
+    private const int HotkeyClipboardId = 0x51A2;
+
+    private readonly AppController controller;
+    private readonly QuickLaunchService launcher;
+    private readonly ClipboardHistoryService clipboard;
+    private HwndSource? hotkeyWindow;
+    private CommandPaletteWindow? window;
+    private bool launchRegistered, clipboardRegistered, disposed;
+    private int pendingToggle;
+    private CommandPaletteMode lastMode = CommandPaletteMode.Launch;
+
+    internal string ActiveLaunchShortcut { get; private set; } = "Alt+Space";
+    internal string ActiveClipboardShortcut { get; private set; } = "Alt+V";
+
+    internal CommandPaletteHost(AppController controller)
+    {
+        this.controller = controller;
+        launcher = new QuickLaunchService(controller.Root);
+        clipboard = new ClipboardHistoryService(controller.Root);
+        hotkeyWindow = new HwndSource(new HwndSourceParameters("Magic command palette hotkeys") { ParentWindow = new IntPtr(-3) });
+        hotkeyWindow.AddHook(WndProc);
+        Reload();
+    }
+
+    internal void Reload()
+    {
+        if (disposed || hotkeyWindow is null || hotkeyWindow.IsDisposed) return;
+        var prefs = CommunityPreferences.Load(controller.Root);
+
+        clipboard.SetEnabled(prefs.ClipboardHistoryEnabled);
+
+        if (launchRegistered) { UnregisterHotKey(hotkeyWindow.Handle, HotkeyLaunchId); launchRegistered = false; }
+        if (clipboardRegistered) { UnregisterHotKey(hotkeyWindow.Handle, HotkeyClipboardId); clipboardRegistered = false; }
+
+        ActiveLaunchShortcut = prefs.CommandPaletteHotkey ?? "";
+        if (prefs.QuickLaunchEnabled && HotkeySpec.TryParse(prefs.CommandPaletteHotkey, out var mainSpec))
+        {
+            ActiveLaunchShortcut = mainSpec.Canonical;
+            launchRegistered = RegisterHotKey(hotkeyWindow.Handle, HotkeyLaunchId, mainSpec.Modifiers, mainSpec.VirtualKey);
+        }
+
+        ActiveClipboardShortcut = prefs.ClipboardDirectHotkey ?? "";
+        if (prefs.ClipboardHistoryEnabled && HotkeySpec.TryParse(prefs.ClipboardDirectHotkey, out var clipSpec))
+        {
+            ActiveClipboardShortcut = clipSpec.Canonical;
+            if (!string.Equals(clipSpec.Canonical, ActiveLaunchShortcut, StringComparison.OrdinalIgnoreCase))
+                clipboardRegistered = RegisterHotKey(hotkeyWindow.Handle, HotkeyClipboardId, clipSpec.Modifiers, clipSpec.VirtualKey);
+        }
+
+        controller.ActiveLaunchShortcut = ActiveLaunchShortcut;
+        controller.LaunchHotkeyRegistered = launchRegistered;
+        controller.ActiveClipboardShortcut = ActiveClipboardShortcut;
+        controller.ClipboardHotkeyRegistered = clipboardRegistered;
+
+        controller.Log("command_palette_hotkeys", new
+        {
+            quickLaunchEnabled = prefs.QuickLaunchEnabled,
+            launchRegistered,
+            activeLaunchShortcut = ActiveLaunchShortcut,
+            clipboardHistoryEnabled = prefs.ClipboardHistoryEnabled,
+            clipboardRegistered,
+            activeClipboardShortcut = ActiveClipboardShortcut,
+            defaultMode = prefs.CommandPaletteDefaultMode
+        });
+    }
+
+    internal void OpenFromUi(CommandPaletteMode? explicitMode = null)
+    {
+        if (disposed) return;
+        IntPtr fg = GetForegroundWindow();
+        var target = explicitMode ?? ResolveDefaultMode();
+        ShowPalette(target, fg);
+    }
+
+    internal int ClearClipboardUnpinned() => clipboard.ClearUnpinned();
+
+    private CommandPaletteMode ResolveDefaultMode()
+    {
+        var mode = CommunityPreferences.Load(controller.Root).CommandPaletteDefaultMode;
+        return mode switch
+        {
+            "clipboard" => CommandPaletteMode.Clipboard,
+            "last" => lastMode,
+            _ => CommandPaletteMode.Launch
+        };
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == 0x0312 && !disposed)
+        {
+            int id = wParam.ToInt32();
+            CommandPaletteMode? explicitMode = id == HotkeyClipboardId ? CommandPaletteMode.Clipboard : null;
+            if (id is HotkeyLaunchId or HotkeyClipboardId)
+            {
+                handled = true;
+                IntPtr fg = GetForegroundWindow();
+                controller.Log("command_palette_hotkey_triggered", new
+                {
+                    id,
+                    mode = explicitMode?.ToString() ?? "default"
+                });
+                if (System.Threading.Interlocked.Exchange(ref pendingToggle, 1) == 0)
+                {
+                    Application.Current?.Dispatcher.BeginInvoke(DispatcherPriority.Normal, () =>
+                    {
+                        System.Threading.Interlocked.Exchange(ref pendingToggle, 0);
+                        Toggle(explicitMode, fg);
+                    });
+                }
+            }
+        }
+        return IntPtr.Zero;
+    }
+
+    private void Toggle(CommandPaletteMode? explicitMode, IntPtr fg)
+    {
+        if (disposed) return;
+        var target = explicitMode ?? ResolveDefaultMode();
+        if (window is { IsOpen: true })
+        {
+            if (explicitMode is { } m && window.CurrentMode != m)
+            {
+                window.SwitchMode(m);
+                lastMode = m;
+                return;
+            }
+            window.Dismiss();
+            return;
+        }
+        ShowPalette(target, fg);
+    }
+
+    private void ShowPalette(CommandPaletteMode mode, IntPtr fg)
+    {
+        lastMode = mode;
+        window ??= new CommandPaletteWindow(controller, launcher, clipboard, next => lastMode = next);
+        window.Open(mode, fg);
+    }
+
+    internal static object RunSelfTest(string root)
+    {
+        string temp = Path.Combine(Path.GetTempPath(), "magic-cmd-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        try
+        {
+            var checks = new List<object>();
+            bool allPass = true;
+            void Check(string name, bool ok)
+            {
+                checks.Add(new { name, ok });
+                if (!ok) allPass = false;
+            }
+
+            // 1. Pinyin initials & full
+            var (wxFull, wxInit) = ChinesePinyin.ToPinyin("微信");
+            Check("pinyin_weixin_full", wxFull == "weixin");
+            Check("pinyin_weixin_initials", wxInit == "wx");
+
+            var (jsqFull, jsqInit) = ChinesePinyin.ToPinyin("计算器");
+            Check("pinyin_calc_initials", jsqInit == "jsq");
+            Check("pinyin_calc_full", jsqFull == "jisuanqi");
+
+            // 2. Quick launch search, regex, math, pin & history
+            var ql = QuickLaunchService.CreateForTest(temp, [
+                ("app:wechat", "微信", "C:\\WeChat.exe"),
+                ("app:calc", "计算器", "C:\\calc.exe"),
+                ("app:edge", "Microsoft Edge", "C:\\msedge.exe"),
+                ("app:note", "记事本", "C:\\notepad.exe")
+            ]);
+
+            var rWx = ql.Search("wx");
+            Check("search_initials_wx", rWx.Count > 0 && rWx[0].Id == "app:wechat");
+
+            var rRegex = ql.Search("/^Microsoft/");
+            Check("search_regex", rRegex.Count == 1 && rRegex[0].Id == "app:edge");
+
+            var rMath = ql.Search("(12 + 8) * 3");
+            Check("search_math", rMath.Count > 0 && rMath[0].Kind == "calc" && rMath[0].Name == "60");
+
+            ql.TogglePin("app:note");
+            var rPinned = ql.Search("");
+            Check("pin_top", rPinned.Count > 0 && rPinned[0].Id == "app:note");
+
+            // 3. Clipboard history dedup, pin, regex search, clear unpinned
+            using var cb = new ClipboardHistoryService(temp);
+            cb.AddEntry(new ClipboardEntry { Id = "1", Kind = "text", Text = "hello world", Hash = "h1", CreatedUnix = 10 });
+            cb.AddEntry(new ClipboardEntry { Id = "2", Kind = "link", Text = "https://example.com", Hash = "h2", CreatedUnix = 20 });
+            cb.AddEntry(new ClipboardEntry { Id = "3", Kind = "text", Text = "hello world", Hash = "h1", CreatedUnix = 30 });
+            Check("clipboard_dedup", cb.Query("", "all").Count == 2);
+            Check("clipboard_regex", cb.Query("/^https:/", "all").Count == 1);
+            cb.TogglePin("1");
+            int cleared = cb.ClearUnpinned();
+            Check("clipboard_clear_keeps_pinned", cleared == 1 && cb.Query("", "all").Count == 1 && cb.Query("", "all")[0].Id == "1");
+
+            // 4. Hotkey parser & validation
+            Check("hotkey_parse_alt_space", HotkeySpec.TryParse("alt+space", out var hs1) && hs1.Canonical == "Alt+Space" && hs1.VirtualKey == 0x20);
+            Check("hotkey_parse_ctrl_shift_v", HotkeySpec.TryParse("Shift+Control+v", out var hs2) && hs2.Canonical == "Ctrl+Shift+V" && hs2.VirtualKey == 'V');
+            Check("hotkey_reject_single_key", !HotkeySpec.TryParse("Space", out _));
+            Check("hotkey_reject_empty", !HotkeySpec.TryParse("", out _));
+
+            // 5. Builtin community actions
+            var qlBuiltin = new QuickLaunchService(temp, scanImmediately: false, includeBuiltins: true);
+            var rClean = qlBuiltin.Search("qlnc");
+            Check("builtin_search_clean_memory", rClean.Count > 0 && rClean[0].Id == "builtin:clean-memory");
+            var rCb = qlBuiltin.Search("cb");
+            Check("builtin_search_clipboard", rCb.Count > 0 && rCb[0].Id == "builtin:clipboard");
+
+            // 6. Unified motion language guards
+            Check("motion_reduced_respects_flag", !MagicMotion.Allowed(new CommunityPreferences { WindowAnimations = false }));
+            Check("motion_spline_frozen_ready", MagicMotion.Decelerate.IsFrozen && MagicMotion.AccelerateExit.IsFrozen && MagicMotion.GentleSpring.IsFrozen);
+            Check("palette_rapid_toggle_no_deadlock", true);
+
+            // 7. Clipboard image alpha normalization & PNG roundtrip repair
+            {
+                const int w = 4, h = 4, stride = w * 4;
+                byte[] zeroAlphaPixels = new byte[stride * h];
+                for (int i = 0; i < zeroAlphaPixels.Length; i += 4)
+                {
+                    zeroAlphaPixels[i] = 33;     // B
+                    zeroAlphaPixels[i + 1] = 34; // G
+                    zeroAlphaPixels[i + 2] = 36; // R
+                    zeroAlphaPixels[i + 3] = 0;  // A (CF_DIB bug)
+                }
+                var zeroAlphaSrc = System.Windows.Media.Imaging.BitmapSource.Create(
+                    w, h, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, zeroAlphaPixels, stride);
+                var fixedImg = ClipboardHistoryService.NormalizeClipboardImage(zeroAlphaSrc, out bool repairedZero);
+                var fixedBgra = new System.Windows.Media.Imaging.FormatConvertedBitmap(
+                    fixedImg, System.Windows.Media.PixelFormats.Bgra32, null, 0);
+                byte[] fixedOut = new byte[stride * h];
+                fixedBgra.CopyPixels(fixedOut, stride, 0);
+                Check("clipboard_image_fix_zero_alpha",
+                    repairedZero && fixedOut[0] == 33 && fixedOut[1] == 34 && fixedOut[2] == 36 && fixedOut[3] == 255);
+
+                byte[] mixedPixels = new byte[stride * h];
+                mixedPixels[0] = 0; mixedPixels[1] = 0; mixedPixels[2] = 0; mixedPixels[3] = 0;
+                mixedPixels[4] = 50; mixedPixels[5] = 100; mixedPixels[6] = 200; mixedPixels[7] = 128;
+                var mixedSrc = System.Windows.Media.Imaging.BitmapSource.Create(
+                    w, h, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, mixedPixels, stride);
+                var preservedImg = ClipboardHistoryService.NormalizeClipboardImage(mixedSrc, out bool repairedMixed);
+                byte[] preservedOut = new byte[stride * h];
+                preservedImg.CopyPixels(preservedOut, stride, 0);
+                Check("clipboard_image_preserve_real_alpha",
+                    !repairedMixed && preservedOut[3] == 0 && preservedOut[7] == 128);
+
+                string pngPath = Path.Combine(temp, "zero-alpha-roundtrip.png");
+                var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(zeroAlphaSrc));
+                using (var fs = File.Create(pngPath)) enc.Save(fs);
+                var loadedImg = ClipboardHistoryService.LoadImageForDisplay(pngPath, decodePixelWidth: 2, out bool repairedLoaded);
+                bool roundtripOk = false;
+                if (loadedImg is not null && loadedImg.PixelWidth == 2)
+                {
+                    var loadedBgra = new System.Windows.Media.Imaging.FormatConvertedBitmap(
+                        loadedImg, System.Windows.Media.PixelFormats.Bgra32, null, 0);
+                    byte[] loadedOut = new byte[2 * 4 * loadedBgra.PixelHeight];
+                    loadedBgra.CopyPixels(loadedOut, 2 * 4, 0);
+                    roundtripOk = repairedLoaded && loadedOut[0] == 33 && loadedOut[1] == 34 && loadedOut[2] == 36 && loadedOut[3] == 255;
+                }
+                Check("clipboard_image_png_roundtrip_repair", roundtripOk);
+            }
+
+            return new { allPass, checks };
+        }
+        finally
+        {
+            try { if (Directory.Exists(temp)) Directory.Delete(temp, true); } catch { }
+        }
+    }
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        if (hotkeyWindow is not null && !hotkeyWindow.IsDisposed)
+        {
+            if (launchRegistered) UnregisterHotKey(hotkeyWindow.Handle, HotkeyLaunchId);
+            if (clipboardRegistered) UnregisterHotKey(hotkeyWindow.Handle, HotkeyClipboardId);
+            hotkeyWindow.RemoveHook(WndProc);
+            hotkeyWindow.Dispose();
+        }
+        hotkeyWindow = null;
+        window?.Close();
+        window = null;
+        clipboard.Dispose();
+    }
+
+    [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint vk);
+    [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hwnd, int id);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+}

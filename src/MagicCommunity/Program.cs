@@ -140,6 +140,7 @@ public static class Program
             if(args.Contains("--custom-card-test")){StateStore.AtomicWrite(Path.GetFullPath(report??throw new ArgumentException("Missing --report")),JsonSerializer.Serialize(CustomCardTests.Run(root),StateStore.Json),null);return 0;}
             if(args.Contains("--desktop-creation-test")){StateStore.AtomicWrite(Path.GetFullPath(report??throw new ArgumentException("Missing --report")),JsonSerializer.Serialize(DesktopCreationTests.Run(root),StateStore.Json),null);return 0;}
             if(args.Contains("--desktop-organize-test")){StateStore.AtomicWrite(Path.GetFullPath(report??throw new ArgumentException("Missing --report")),JsonSerializer.Serialize(DesktopOrganizerTests.Run(root),StateStore.Json),null);return 0;}
+            if(args.Contains("--command-palette-test")){var testResult=CommandPaletteHost.RunSelfTest(root);StateStore.AtomicWrite(Path.GetFullPath(report??throw new ArgumentException("Missing --report")),JsonSerializer.Serialize(testResult,StateStore.Json),null);return JsonSerializer.SerializeToElement(testResult).GetProperty("allPass").GetBoolean()?0:1;}
             if(args.Contains("--desktop-menu-query-test")){StateStore.AtomicWrite(Path.GetFullPath(report??throw new ArgumentException("Missing --report")),JsonSerializer.Serialize(DesktopMenuHost.TestFileQueries(root).GetAwaiter().GetResult(),StateStore.Json),null);return 0;}
             if(args.Contains("--desktop-menu-warm-test")){StateStore.AtomicWrite(Path.GetFullPath(report??throw new ArgumentException("Missing --report")),JsonSerializer.Serialize(DesktopMenuHost.TestWarmQueries(root,Argument(args,"--target")).GetAwaiter().GetResult(),StateStore.Json),null);return 0;}
             if(args.Contains("--desktop-menu-staged-test")){StateStore.AtomicWrite(Path.GetFullPath(report??throw new ArgumentException("Missing --report")),JsonSerializer.Serialize(DesktopMenuHost.TestStagedQueries(root).GetAwaiter().GetResult(),StateStore.Json),null);return 0;}
@@ -230,6 +231,9 @@ public static class Program
                 },()=>{if(ExitSettingsOnly(args,main is not null,bridge is not null||composition is not null)){cancellation.Cancel();app.Shutdown();}});
                 void Settings()=>OpenSettings(null);
                 void OpenSettings(string? page)=>settingsSession.Open(page);
+                controller.ShowWhatsNew=()=>WhatsNewWindow.ShowManual(controller,OpenSettings);
+                controller.OpenSettingsPage=OpenSettings;
+                controller.NotifyPaletteClosed=()=>pureNatural.RequestInteractionTrim();
                 var installedExit=new InstalledExitSequence(
                     ()=>InstalledDesktopTransition.StartExit(controller),
                     async ()=>{controller.DesktopActive=false;if(composition is not null)await composition.StopForExit();else bridge?.Dispose();},
@@ -241,6 +245,7 @@ public static class Program
                     _ = installedExit.Request();
                 }
                 bool nativeRendering=args.Contains("--composition-desktop")||CompositionDesktopRuntime.Selected(root);
+                CommandPaletteHost? commandPalette=null;
                 void StartDesktop()
                 {
                     if(bridge is not null&&!bridge.HasLostTakeover)return;
@@ -257,6 +262,14 @@ public static class Program
                     },compositionRenderer:nativeRendering,showAbout:()=>OpenSettings("关于"));
                     controller.Boot?.Mark("bridge");
                     if(nativeRendering)composition=CompositionDesktopRuntime.Start(controller,bridge,args.Contains("--logon"));
+                    if(!smoke && commandPalette is null){
+                        commandPalette=new CommandPaletteHost(controller);
+                        controller.ReloadCommandPalette=commandPalette.Reload;
+                        controller.ClearClipboardHistory=commandPalette.ClearClipboardUnpinned;
+                        controller.OpenCommandPalette=commandPalette.OpenFromUi;
+                    }
+                    if(!smoke && !args.Contains("--settings"))
+                        WhatsNewWindow.TryShowOnFirstLaunch(controller,OpenSettings);
                     pureNatural.RequestInteractionTrim();
                     pureNaturalSchedule.RequestDesktopTakeoverClean();
                     main?.Hide();
@@ -329,7 +342,7 @@ public static class Program
                     boot=null; // The controller owns the remaining marks until first takeover.
                     exitCode=app.Run();
                 }
-                finally{composition?.Dispose();bridge?.Dispose();}
+                finally{commandPalette?.Dispose();composition?.Dispose();bridge?.Dispose();}
                 if(InstalledDesktop.IsCurrent(root) && composition?.StartupFailure is {} cause)
                     throw new IOException("顶栏和 Dock 未能启动："+cause.Message,cause);
                 return exitCode;

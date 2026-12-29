@@ -89,7 +89,7 @@ public sealed partial class CommunitySettingsWindow
         {
             var menu = new ContextMenu
             {
-                Background = surface,
+                Background = popupSurface,
                 Foreground = ink,
                 FontFamily = FontFamily,
                 FontSize = SettingsType.Body,
@@ -102,7 +102,7 @@ public sealed partial class CommunitySettingsWindow
                 var item = new MenuItem
                 {
                     Header = name, IsCheckable = true, IsChecked = compare.Equals(value, current()),
-                    Foreground = ink, Background = surface
+                    Foreground = ink, Background = popupSurface
                 };
                 item.Click += (_, _) =>
                 {

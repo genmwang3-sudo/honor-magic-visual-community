@@ -20,8 +20,8 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
     private readonly ScrollViewer contentScroll = new();
     private ControlTemplate? checkedTemplate, uncheckedTemplate;
     private bool? compactNavigation;
-    private readonly Border navigationHover = new NativeSmoothBorder() { CornerRadius = new(NativeWpfTheme.ControlRadius) };
-    private readonly Border navigationSelected = new NativeSmoothBorder() { CornerRadius = new(NativeWpfTheme.ControlRadius) };
+    private readonly Border navigationHover = new NativeSmoothBorder() { CornerRadius = new(8) };
+    private readonly Border navigationSelected = new NativeSmoothBorder() { CornerRadius = new(8) };
     private readonly Grid navigationSelection = new();
     private Button? navigationPointer;
     private static readonly (string Name, string Icon)[] Pages =
@@ -32,7 +32,7 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
     private readonly ControlTemplate flatButton = CommunitySettingsPresentation.FlatActionTemplate(typeof(Button));
     private bool dark;
     private readonly bool gallery;
-    private Brush ink,muted,surface,back,divider;
+    private Brush ink,muted,surface,popupSurface,cardBorder,back,divider;
     private Border? sidebar, accountPortrait;
     private NativePowerSubscription? powerSubscription;
     private string page="桌面";
@@ -48,7 +48,7 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
     internal Func<nint, Task?>? PrepareCloseMotion { get; init; }
     private long motionUntil;
     private System.Windows.Threading.DispatcherTimer? deferredRender;
-    private bool MotionAllowed=>preferences.WindowAnimations&&!CommunityPreferences.Power().Saver&&!SystemParameters.HighContrast&&SystemParameters.ClientAreaAnimation;
+    private bool MotionAllowed=>MagicMotion.Allowed(preferences);
     private void RequestRender(){
         if(Environment.TickCount64>=motionUntil){Render();return;}
         if(deferredRender is null){deferredRender=new(System.Windows.Threading.DispatcherPriority.Background,Dispatcher);deferredRender.Tick+=(_,_)=>{deferredRender.Stop();Render();};}
@@ -64,7 +64,7 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
         IsVisibleChanged+=(_,_)=>UpdateInterconnectVisibility();
         this.controller=controller;gallery=theme.HasValue;preferences=CommunityPreferences.Load(controller.Root);
         var palette=new NativeWpfTheme(theme);
-        back=palette.MaterialBackground(SurfaceTranslucency.Low);
+        back=palette.MaterialBackground(preferences.Translucency);
         ApplyPalette(palette);
         Title="Magic 视界社区版设置";
         AutomationProperties.SetName(this,Title);
@@ -75,7 +75,7 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
         Height=Math.Clamp(SystemParameters.WorkArea.Height - 56, MinHeight, 740);
         UseLayoutRounding=true;Foreground=ink;Background=Brushes.Transparent;WindowStartupLocation=WindowStartupLocation.CenterScreen;
         var root=new DockPanel{Background=back}; Content=root;
-        var side=new Border { Background=RailBrush(), BorderBrush=divider, BorderThickness=new(0,0,1,0), Padding=new(8,14,8,14) };
+        var side=new Border { Background=RailBrush(), BorderBrush=divider, BorderThickness=new(0,0,1,0), Padding=new(10,16,10,16) };
         DockPanel.SetDock(side,Dock.Left);root.Children.Add(side);sidebar=side;
         var navigationHost = new Grid
         {
@@ -93,9 +93,10 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
         navigationSelection.Children.Add(navigationSelected);
         var navigationMarker = new NativeSmoothBorder
         {
-            Width = 4, Height = 22,
+            Width = 2.5, Height = 18,
+            Margin = new(2, 0, 0, 0),
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
-            CornerRadius = new(2)
+            CornerRadius = new(1.25)
         };
         navigationMarker.SetResourceReference(Border.BackgroundProperty, NativeWpfTheme.AccentKey(dark));
         navigationSelection.Children.Add(navigationMarker);
@@ -130,6 +131,9 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
             };
             navigation.Children.Add(button);
         }
+        pane.HorizontalAlignment = HorizontalAlignment.Stretch;
+        pane.MaxWidth = 820;
+        pane.Margin = new(0, 0, 0, 28);
         contentScroll.VerticalScrollBarVisibility=ScrollBarVisibility.Visible;
         contentScroll.HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled;
         contentScroll.Content=pane;
@@ -203,9 +207,9 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
         bool compact = width < 860;
         if (compactNavigation == compact || sidebar is null) return;
         compactNavigation = compact;
-        sidebar.Width = compact ? 56 : 196;
-        double inset = compact ? 20 : 30;
-        contentScroll.Padding = new(inset);
+        sidebar.Width = compact ? 58 : 196;
+        double inset = compact ? 20 : 32;
+        contentScroll.Padding = new(inset, compact ? 20 : 28, inset, compact ? 20 : 28);
         foreach (Button button in navigation.Children)
         {
             button.Padding = compact ? new(0) : new(14,0,10,0);
@@ -223,9 +227,58 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
         return brush;
     }
     private Brush RailBrush() => SystemParameters.HighContrast ? SystemColors.WindowBrush :
-        dark ? ShellTint(120,17,22,29) : ShellTint(70,208,220,234);
+        dark ? ShellTint(24,12,16,24) : ShellTint(56,250,252,255);
 
-    [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(ink),nameof(muted),nameof(surface),nameof(divider))]
+    private static LinearGradientBrush GlassEdgeBrush(bool darkMode)
+    {
+        var brush = new LinearGradientBrush(new GradientStopCollection
+        {
+            new(darkMode ? Color.FromArgb(32, 255, 255, 255) : Color.FromArgb(190, 255, 255, 255), 0),
+            new(darkMode ? Color.FromArgb(14, 255, 255, 255) : Color.FromArgb(24, 20, 23, 28), 1)
+        }, new Point(0, 0), new Point(0, 1));
+        brush.Freeze();
+        return brush;
+    }
+
+    private Button GlassButton(string label, bool primary = false, double minWidth = 72)
+    {
+        var button = new Button
+        {
+            Content = label,
+            MinWidth = minWidth,
+            Height = 30,
+            Padding = new(14, 0, 14, 0),
+            FontSize = SettingsType.Caption + 1,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        MagicMotion.AttachPressScale(button, () => MotionAllowed);
+        if (SystemParameters.HighContrast)
+        {
+            if (primary)
+            {
+                button.Background = SystemColors.HighlightBrush;
+                button.Foreground = SystemColors.HighlightTextBrush;
+            }
+            return button;
+        }
+        if (primary)
+        {
+            button.SetResourceReference(Control.BackgroundProperty, NativeWpfTheme.AccentKey(dark));
+            button.Foreground = Brushes.White;
+            button.BorderThickness = new(0);
+            button.FontWeight = FontWeights.Medium;
+        }
+        else
+        {
+            button.Background = dark ? ShellTint(18, 255, 255, 255) : ShellTint(186, 255, 255, 255);
+            button.BorderBrush = cardBorder;
+            button.BorderThickness = new(1);
+            button.Foreground = ink;
+        }
+        return button;
+    }
+
+    [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(ink),nameof(muted),nameof(surface),nameof(popupSurface),nameof(cardBorder),nameof(divider))]
     private void ApplyPalette(NativeWpfTheme palette)
     {
         palette.Apply(this);
@@ -234,20 +287,24 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
         checkedTemplate = uncheckedTemplate = null;
         if (SystemParameters.HighContrast)
         {
-            ink = muted = divider = SystemColors.WindowTextBrush;
-            surface = SystemColors.WindowBrush;
+            ink = muted = divider = cardBorder = SystemColors.WindowTextBrush;
+            surface = popupSurface = SystemColors.WindowBrush;
         }
         else
         {
-            muted = dark ? ShellTint(255,193,197,205) : ShellTint(255,81,87,98);
-            surface = dark ? ShellTint(255,44,45,49) : Brushes.White;
+            muted = dark ? ShellTint(180,226,232,242) : ShellTint(162,24,30,42);
+            surface = dark ? ShellTint(11,255,255,255) : ShellTint(118,255,255,255);
+            popupSurface = dark ? ShellTint(244,36,38,44) : ShellTint(248,252,253,255);
+            cardBorder = GlassEdgeBrush(dark);
             ink = palette.Ink;
-            divider = palette.Divider;
+            divider = dark ? ShellTint(24,255,255,255) : ShellTint(22,15,23,42);
         }
         navigationHover.Background = SystemParameters.HighContrast ? Brushes.Transparent :
-            dark ? ShellTint(17,255,255,255) : ShellTint(11,16,32,74);
+            dark ? ShellTint(16,255,255,255) : ShellTint(12,15,23,42);
         navigationSelected.Background = SystemParameters.HighContrast ? Brushes.Transparent :
-            dark ? ShellTint(28,255,255,255) : ShellTint(19,16,32,74);
+            dark ? ShellTint(22,255,255,255) : ShellTint(18,15,23,42);
+        navigationSelected.BorderBrush = SystemParameters.HighContrast ? Brushes.Transparent : cardBorder;
+        navigationSelected.BorderThickness = SystemParameters.HighContrast ? new(0) : new(1);
         Resources[CommunitySettingsPresentation.HoverBrush] = navigationHover.Background;
         if (navigationSelection.Children.Count > 1 && navigationSelection.Children[1] is Border marker)
             marker.SetResourceReference(Border.BackgroundProperty, NativeWpfTheme.AccentKey(dark));
@@ -309,16 +366,86 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
     private void Changed(){if(!savingToggle)Dispatcher.BeginInvoke(new Action(RequestRender));}
     private Border Divider() => CommunitySettingsPresentation.Divider(divider);
 
+    private Brush StatusGreen() => dark ? ShellTint(225, 45, 212, 191) : ShellTint(255, 13, 148, 136);
+    private Brush StatusAmber() => dark ? ShellTint(235, 251, 191, 36) : ShellTint(255, 194, 88, 0);
+    private void AddMetricStrip(params (string Label, string Value, Brush? Dot, bool AccentDot)[] items)
+    {
+        var strip = new NativeSmoothBorder
+        {
+            CornerRadius = new(8),
+            Margin = new(0, 14, 0, 2),
+            Background = SystemParameters.HighContrast ? SystemColors.WindowBrush : (dark ? ShellTint(9, 255, 255, 255) : ShellTint(86, 255, 255, 255)),
+            BorderBrush = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : divider,
+            BorderThickness = new(1)
+        };
+        var grid = new Grid();
+        for (int i = 0; i < items.Length; i++)
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var mono = new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei UI");
+        for (int i = 0; i < items.Length; i++)
+        {
+            var item = items[i];
+            var cell = new Border
+            {
+                BorderBrush = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : divider,
+                BorderThickness = i == 0 ? new(0) : new(1, 0, 0, 0),
+                Padding = new(14, 11, 12, 11)
+            };
+            var stack = new StackPanel();
+            var valueRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (item.Dot is not null || item.AccentDot)
+            {
+                var dot = new Border
+                {
+                    Width = 6,
+                    Height = 6,
+                    CornerRadius = new(3),
+                    Margin = new(0, 0, 7, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                if (item.AccentDot)
+                    dot.SetResourceReference(Border.BackgroundProperty, NativeWpfTheme.AccentKey(dark));
+                else
+                    dot.Background = item.Dot;
+                valueRow.Children.Add(dot);
+            }
+            valueRow.Children.Add(new TextBlock
+            {
+                Text = item.Value,
+                FontFamily = mono,
+                FontSize = SettingsType.Metric,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ink,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            stack.Children.Add(valueRow);
+            stack.Children.Add(new TextBlock
+            {
+                Text = item.Label,
+                FontSize = SettingsType.Caption,
+                Foreground = muted,
+                Margin = new(0, 3, 0, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            cell.Child = stack;
+            Grid.SetColumn(cell, i);
+            grid.Children.Add(cell);
+        }
+        strip.Child = grid;
+        pane.Children.Add(strip);
+    }
+
     private StackPanel Group(string label, string icon)
     {
         var heading = CommunitySettingsPresentation.Heading(label, icon, ink, page: false);
-        heading.Margin = new(0, 20, 0, 9);
+        heading.Margin = new(2, 22, 0, 8);
         pane.Children.Add(heading);
         var rows = new StackPanel();
         pane.Children.Add(new NativeSmoothBorder
         {
-            Background = surface, BorderBrush = divider, BorderThickness = new(1),
-            CornerRadius = new(8), Padding = new(16,0,16,0), Child = rows
+            Background = surface, BorderBrush = cardBorder, BorderThickness = new(1),
+            CornerRadius = new(10), Padding = new(16,0,16,0), Child = rows
         });
         return rows;
     }
@@ -327,7 +454,7 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
         if (group.Children.Count > 0) group.Children.Add(Divider());
         // Measure the action first. A single fill child wraps to the remaining
         // width without allocating a star-grid and column definitions per row.
-        var row = new DockPanel { MinHeight = 58 };
+        var row = new DockPanel { MinHeight = 52 };
         if (control is not null || value.Length > 0)
         {
             var right = control ?? Text(value, SettingsType.Body, muted);
@@ -336,12 +463,12 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
             DockPanel.SetDock(right, Dock.Right);
             row.Children.Add(right);
         }
-        var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 12, 20, 12) };
+        var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 11, 20, 11) };
         labels.Children.Add(Text(title, SettingsType.Body));
         if (subtitle.Length > 0)
         {
             var hint = Text(subtitle, SettingsType.Caption, muted);
-            hint.Margin = new(0, 2, 0, 0);
+            hint.Margin = new(0, 3, 0, 0);
             labels.Children.Add(hint);
         }
         row.Children.Add(labels);
@@ -405,6 +532,107 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
 
     private bool keyboardBusy;
     private readonly List<ToggleButton> keyboardSwitches=new();
+    private FrameworkElement HotkeyRecorderControl(
+        string current,
+        bool featureEnabled,
+        bool registered,
+        bool allowClear,
+        string defaultValue,
+        Action<string> save)
+    {
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+        if (featureEnabled && !string.IsNullOrWhiteSpace(current))
+        {
+            var status = new TextBlock
+            {
+                Text = registered ? "已生效" : "已被占用",
+                FontSize = SettingsType.Caption,
+                Foreground = registered
+                    ? (dark ? ShellTint(210, 118, 224, 152) : ShellTint(255, 22, 128, 62))
+                    : (dark ? ShellTint(235, 255, 174, 92) : ShellTint(255, 194, 88, 0)),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new(0, 0, 10, 0)
+            };
+            panel.Children.Add(status);
+        }
+
+        bool recording = false;
+        var recordBtn = GlassButton(HotkeySpec.FormatDisplay(current), minWidth: 136);
+        recordBtn.IsEnabled = !gallery && !controller.Store.ReadOnly;
+        if (featureEnabled && !string.IsNullOrWhiteSpace(current) && !registered)
+            _ = Dispatcher.BeginInvoke(() => MagicMotion.ShakeError(recordBtn, MotionAllowed));
+
+        void Commit(string canonical)
+        {
+            try
+            {
+                savingToggle = true;
+                save(canonical);
+                preferences.SaveAppearance(controller);
+                controller.ReloadCommandPalette?.Invoke();
+            }
+            catch (Exception error)
+            {
+                MessageBox.Show(this, error.Message, "快捷键未保存");
+            }
+            finally { savingToggle = false; RequestRender(); }
+        }
+
+        void ExitRecording()
+        {
+            recording = false;
+            recordBtn.Content = HotkeySpec.FormatDisplay(current);
+            recordBtn.BorderBrush = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : cardBorder;
+        }
+
+        recordBtn.Click += (_, _) =>
+        {
+            if (recording) { ExitRecording(); return; }
+            recording = true;
+            recordBtn.Content = "请按下组合键…";
+            recordBtn.SetResourceReference(Control.BorderBrushProperty, NativeWpfTheme.AccentKey(dark));
+            recordBtn.Focus();
+        };
+        recordBtn.LostKeyboardFocus += (_, _) => { if (recording) ExitRecording(); };
+        recordBtn.PreviewKeyDown += (_, e) =>
+        {
+            if (!recording) return;
+            e.Handled = true;
+            var actual = e.Key == System.Windows.Input.Key.System ? e.SystemKey : e.Key;
+            if (actual == System.Windows.Input.Key.Escape)
+            {
+                ExitRecording();
+                return;
+            }
+            if (HotkeySpec.TryFromWpfKey(System.Windows.Input.Keyboard.Modifiers, actual, out var spec))
+            {
+                recording = false;
+                Commit(spec.Canonical);
+            }
+        };
+        panel.Children.Add(recordBtn);
+
+        if (allowClear)
+        {
+            var clearBtn = GlassButton("清除", minWidth: 54);
+            clearBtn.Margin = new(6, 0, 0, 0);
+            clearBtn.IsEnabled = !gallery && !controller.Store.ReadOnly && !string.IsNullOrEmpty(current);
+            clearBtn.Click += (_, _) => Commit("");
+            panel.Children.Add(clearBtn);
+        }
+        else if (!string.Equals(current, defaultValue, StringComparison.OrdinalIgnoreCase))
+        {
+            var resetBtn = GlassButton("恢复默认", minWidth: 72);
+            resetBtn.Margin = new(6, 0, 0, 0);
+            resetBtn.IsEnabled = !gallery && !controller.Store.ReadOnly;
+            resetBtn.Click += (_, _) => Commit(defaultValue);
+            panel.Children.Add(resetBtn);
+        }
+
+        return panel;
+    }
+
     private ToggleButton KeyboardToggle(bool enabled,Func<ShortcutPreferences,bool,ShortcutPreferences> choose)
     {
         var button=Toggle(enabled,null);
@@ -436,7 +664,7 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
         content.Children.Add(Text(label, SettingsType.Body));
         var button = new Button
         {
-            Content = content, Template = flatButton, MinHeight = 58, Margin = new(-16,0,-16,0),
+            Content = content, Template = flatButton, MinHeight = 50, Margin = new(-16,0,-16,0),
             Padding = new(16, 8, 16, 8),
             HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center,
             Background = Brushes.Transparent, Foreground = ink, BorderThickness = new(0)
@@ -452,9 +680,16 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
     }
     internal void Navigate(string destination)
     {
-        if (!Pages.Any(candidate => candidate.Name == destination)) throw new ArgumentOutOfRangeException(nameof(destination));
-        if (page != destination) contentScroll.ScrollToTop();
-        page=destination;UpdateInterconnectVisibility();Render();
+        int nextIndex = Array.FindIndex(Pages, candidate => candidate.Name == destination);
+        if (nextIndex < 0) throw new ArgumentOutOfRangeException(nameof(destination));
+        int prevIndex = Array.FindIndex(Pages, candidate => candidate.Name == page);
+        bool changed = page != destination;
+        if (changed) contentScroll.ScrollToTop();
+        page = destination;
+        UpdateInterconnectVisibility();
+        Render();
+        if (changed)
+            MagicMotion.SwitchContent(pane, MotionAllowed, nextIndex >= prevIndex ? 8 : -8, MagicMotion.StandardMs);
     }
     private void UpdateNavigationFeedback(bool animate)
     {
@@ -503,17 +738,8 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
                 film.BeginAnimation(OpacityProperty, NavigationTransition(from, opacity, 140));
         }
     }
-    private static DoubleAnimationUsingKeyFrames NavigationTransition(double from, double to, int milliseconds)
-    {
-        var animation = new DoubleAnimationUsingKeyFrames
-        {
-            Duration = TimeSpan.FromMilliseconds(milliseconds),
-            FillBehavior = FillBehavior.Stop
-        };
-        animation.KeyFrames.Add(new LinearDoubleKeyFrame(from, KeyTime.FromPercent(0)));
-        animation.KeyFrames.Add(new SplineDoubleKeyFrame(to, KeyTime.FromPercent(1), new KeySpline(.22, .61, .36, 1)));
-        return animation;
-    }
+    private static DoubleAnimationUsingKeyFrames NavigationTransition(double from, double to, int milliseconds) =>
+        MagicMotion.Spline(from, to, milliseconds, MagicMotion.Decelerate);
     private static void Open(string target)=>Process.Start(new ProcessStartInfo(target){UseShellExecute=true});
     private void UpdateAccountPortrait(BitmapSource? picture)
     {
@@ -541,9 +767,18 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
         var heading = CommunitySettingsPresentation.Heading(page, Pages.First(candidate => candidate.Name == page).Icon, ink, page: true);
         pane.Children.Add(heading);
         if(page=="桌面"){
+            var board=controller.State.Boards.FirstOrDefault(b=>controller.Screens.Any(s=>s.Id==b.Id));
+            string matLabel = preferences.LiquidGlass.Enabled && LiquidGlassPreferences.Available ? "液态玻璃" :
+                preferences.Translucency switch { SurfaceTranslucency.High => "高通透", SurfaceTranslucency.Medium => "中通透", _ => "低通透" };
+            bool paletteReady = preferences.QuickLaunchEnabled && controller.LaunchHotkeyRegistered;
+            AddMetricStrip(
+                ("网格", board?.Grid is {} g0 ? $"{g0.Rows} × {g0.Columns}" : "未接管", null, false),
+                ("容量", board?.Grid is {} g1 ? $"{g1.Placements.Values.Sum(r=>(long)r.W*r.H)} / {(long)g1.Columns*g1.Rows}" : "—", null, false),
+                ("命令浮窗", HotkeySpec.FormatDisplay(preferences.CommandPaletteHotkey), paletteReady ? StatusGreen() : (preferences.QuickLaunchEnabled ? StatusAmber() : null), false),
+                ("材质", matLabel, null, preferences.LiquidGlass.Enabled && LiquidGlassPreferences.Available));
             RenderStartup();
             RenderMonitorLayoutControls();
-            var board=controller.State.Boards.FirstOrDefault(b=>controller.Screens.Any(s=>s.Id==b.Id));var g=Group("布局", "layout-grid");Row(g,"网格",board?.Grid is {} grid?$"{grid.Rows} 行 × {grid.Columns} 列":"尚未接管桌面");Row(g,"容量",board?.Grid is {} grid2?$"{grid2.Placements.Values.Sum(r=>(long)r.W*r.H)} / {(long)grid2.Columns*grid2.Rows}":"—");
+            var g=Group("布局", "layout-grid");Row(g,"网格",board?.Grid is {} grid?$"{grid.Rows} 行 × {grid.Columns} 列":"尚未接管桌面");Row(g,"容量",board?.Grid is {} grid2?$"{grid2.Placements.Values.Sum(r=>(long)r.W*r.H)} / {(long)grid2.Columns*grid2.Rows}":"—");
             LinkAsync(g,"桌面图标设置",async()=>{
                 var open=OpenDesktopIconSettings??throw new InvalidOperationException("桌面收纳尚未就绪。");
                 await open(new WindowInteropHelper(this).Handle);
@@ -569,17 +804,78 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
             else
                 Row(keyboard,"Win+D 隔离全屏窗口",subtitle:"当前 Windows 版本尚不支持，仍使用原有显示桌面方式。");
             RenderAdministratorAccess(keyboard);
+            var paletteGroup = Group("快速启动与剪贴板", "search");
+            var testOpenBtn = GlassButton("测试呼出", minWidth: 80);
+            testOpenBtn.Margin = new(0, 0, 10, 0);
+            testOpenBtn.IsEnabled = !gallery;
+            testOpenBtn.Click += (_, _) => controller.OpenCommandPalette?.Invoke(null);
+            var masterRowAction = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            masterRowAction.Children.Add(testOpenBtn);
+            masterRowAction.Children.Add(Toggle(preferences.QuickLaunchEnabled, v => { preferences.QuickLaunchEnabled = v; controller.ReloadCommandPalette?.Invoke(); RequestRender(); }));
+            Row(paletteGroup, "命令浮窗", subtitle: "合并快速启动与剪贴板历史，点击右侧按钮可直接测试呼出", control: masterRowAction);
+
+            Row(paletteGroup, "呼出快捷键", subtitle: "支持拼音、正则、四则计算与剪贴板模式切换",
+                control: HotkeyRecorderControl(
+                    preferences.CommandPaletteHotkey,
+                    preferences.QuickLaunchEnabled,
+                    controller.LaunchHotkeyRegistered,
+                    allowClear: false,
+                    defaultValue: "Alt+Space",
+                    save: value => preferences.CommandPaletteHotkey = value));
+
+            Row(paletteGroup, "默认打开模式", subtitle: "按呼出快捷键时默认进入的视图",
+                control: SettingsChoice("settings-palette-default-mode", "默认打开模式",
+                    [("launch", "快速启动"), ("clipboard", "剪贴板"), ("last", "记住上次")],
+                    () => preferences.CommandPaletteDefaultMode,
+                    value => preferences.CommandPaletteDefaultMode = value));
+
+            Row(paletteGroup, "剪贴板直达快捷键", subtitle: "可选。留空则通过主浮窗按 Tab 或输入 cb 切到剪贴板",
+                control: HotkeyRecorderControl(
+                    preferences.ClipboardDirectHotkey,
+                    preferences.ClipboardHistoryEnabled,
+                    controller.ClipboardHotkeyRegistered,
+                    allowClear: true,
+                    defaultValue: "",
+                    save: value => preferences.ClipboardDirectHotkey = value));
+
+            Row(paletteGroup, "后台记录剪贴板历史", subtitle: "监听文本、链接、图片与文件，自动跳过密码管理器敏感内容",
+                control: Toggle(preferences.ClipboardHistoryEnabled, v => { preferences.ClipboardHistoryEnabled = v; controller.ReloadCommandPalette?.Invoke(); RequestRender(); }));
+            Row(paletteGroup, "选中剪贴板条目后自动粘贴",
+                control: Toggle(preferences.ClipboardAutoPaste, v => preferences.ClipboardAutoPaste = v));
+            var clearClipBtn = GlassButton("清理", minWidth: 64);
+            clearClipBtn.IsEnabled = !gallery;
+            clearClipBtn.Click += (_, _) =>
+            {
+                int removed = controller.ClearClipboardHistory?.Invoke() ?? 0;
+                controller.SetStatus($"已清理 {removed} 条剪贴板历史（已保留收藏项）。");
+            };
+            Row(paletteGroup, "清理剪贴板历史", subtitle: "仅清理未收藏的记录", control: clearClipBtn);
         }else if(page=="外观"){
-            var theme=Group("显示", "sun");Row(theme,"深色模式",subtitle:"与 Windows 及控制中心的显示与亮度同步",control:Toggle(NativeWpfTheme.Personalization("AppsUseLightTheme",1)==0,v=>NativeAppearanceSettings.SetDark(v)));
+            string levelLabel = preferences.Translucency switch { SurfaceTranslucency.High => "高", SurfaceTranslucency.Medium => "中", _ => "低" };
+            string glassSummary = preferences.LiquidGlass.Enabled && LiquidGlassPreferences.Available
+                ? $"折射 {preferences.LiquidGlass.Refraction}% · 模糊 {preferences.LiquidGlass.Blur:0.#}"
+                : "已关闭";
+            string barSummary = preferences.ToolbarFloatingIslands ? "悬浮玻璃岛" : preferences.TransparentToolbar ? "透明顶栏" : "标准顶栏";
+            AddMetricStrip(
+                ("通透程度", levelLabel, null, false),
+                ("液态玻璃", glassSummary, null, preferences.LiquidGlass.Enabled && LiquidGlassPreferences.Available),
+                ("顶栏", barSummary, null, false));
+            var theme=Group("材质与显示", "sun");Row(theme,"深色模式",subtitle:"与 Windows 及控制中心的显示与亮度同步",control:Toggle(NativeWpfTheme.Personalization("AppsUseLightTheme",1)==0,v=>NativeAppearanceSettings.SetDark(v)));
             Row(theme, "通透程度", subtitle: "顶栏、Dock、菜单与面板的底色\n节电时自动使用低档",
                 control: TranslucencyControl());
             theme.Children.Add(Divider());
             theme.Children.Add(LiquidGlassControl());
             Row(theme, "圆角平滑程度", subtitle: "圆角大小不变，0 为标准圆弧",
                 control: CornerSmoothingControl());
+            var topbar=Group("顶栏", "sliders-horizontal");
             NativeSettingsMotion.Reveal? mask=null;
             NativeSettingsMotion.Reveal? hideDelay = null;
-            Row(theme, "顶栏自动隐藏", subtitle: "最大化应用时收起。鼠标触碰屏幕顶部时，顶栏覆盖在应用上方。",
+            NativeSettingsMotion.Reveal? transparentSection = null;
+            Row(topbar,"悬浮玻璃岛顶栏",subtitle:"将顶部栏拆分为左/中/右三个悬浮圆角玻璃岛，空白处穿透点击",control:Toggle(preferences.ToolbarFloatingIslands,v=>{
+                preferences.ToolbarFloatingIslands=v;
+                transparentSection?.SetVisible(!v,MotionAllowed);
+            }));
+            Row(topbar, "顶栏自动隐藏", subtitle: "最大化应用时收起。鼠标触碰屏幕顶部时，顶栏覆盖在应用上方。",
                 control: Toggle(preferences.ToolbarAutoHideOnMaximize, value =>
                 {
                     preferences.ToolbarAutoHideOnMaximize = value;
@@ -592,20 +888,26 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
                 control: ToolbarHideDelayControl());
             hideRows.Children.Add(hideContent);
             hideDelay = new(hideRows, preferences.ToolbarAutoHideOnMaximize);
-            theme.Children.Add(hideDelay.Host);
-            Row(theme, "拖动窗口时隐藏顶栏", subtitle: "为 Windows 分屏布局让出顶部空间。关闭后拖动窗口时保留顶栏。",
+            topbar.Children.Add(hideDelay.Host);
+            Row(topbar, "拖动窗口时隐藏顶栏", subtitle: "为 Windows 分屏布局让出顶部空间。关闭后拖动窗口时保留顶栏。",
                 control: Toggle(!preferences.KeepToolbarOnWindowDrag, hide => preferences.KeepToolbarOnWindowDrag = !hide));
-            Row(theme,"透明顶栏",subtitle:"无全屏应用时移除底色",control:Toggle(preferences.TransparentToolbar,v=>{preferences.TransparentToolbar=v;mask?.SetVisible(v,MotionAllowed);}));
+            var transRows = new StackPanel();
+            transRows.Children.Add(Divider());
+            var transContent = new StackPanel();
+            Row(transContent,"透明顶栏",subtitle:"无全屏应用时移除底色（悬浮玻璃岛模式下不生效）",control:Toggle(preferences.TransparentToolbar,v=>{preferences.TransparentToolbar=v;mask?.SetVisible(v,MotionAllowed);}));
             var maskRows = new StackPanel();
             maskRows.Children.Add(Divider());
             var maskContent = new StackPanel();
             Row(maskContent, "过渡遮罩", subtitle: "顶部轻度着色并向下渐隐，随系统深浅色切换",
                 control: Toggle(preferences.TransparentToolbarMask, v => preferences.TransparentToolbarMask = v));
             maskRows.Children.Add(maskContent);
-            mask=new(maskRows,preferences.TransparentToolbar);theme.Children.Add(mask.Host);
-            Row(theme,"顶栏背景自动取色",subtitle:"从顶栏附近的画面取色。Windows 省电模式下使用默认底色。",control:Toggle(preferences.ToolbarAdaptiveBackground,v=>preferences.ToolbarAdaptiveBackground=v));
-            Row(theme,"顶栏文字颜色自适应",subtitle:"按顶栏背景明暗切换黑白文字；关闭后跟随系统深浅色",control:Toggle(preferences.ToolbarAdaptiveText,v=>preferences.ToolbarAdaptiveText=v));
-            Row(theme,"顶栏外框",subtitle:"显示顶部 bar 的轮廓边界",control:Toggle(preferences.ToolbarOutline,v=>preferences.ToolbarOutline=v));
+            mask=new(maskRows,preferences.TransparentToolbar);transContent.Children.Add(mask.Host);
+            transRows.Children.Add(transContent);
+            transparentSection = new(transRows, !preferences.ToolbarFloatingIslands);
+            topbar.Children.Add(transparentSection.Host);
+            Row(topbar,"顶栏背景自动取色",subtitle:"从顶栏附近的画面取色。Windows 省电模式下使用默认底色。",control:Toggle(preferences.ToolbarAdaptiveBackground,v=>preferences.ToolbarAdaptiveBackground=v));
+            Row(topbar,"顶栏文字颜色自适应",subtitle:"按顶栏背景明暗切换黑白文字；关闭后跟随系统深浅色",control:Toggle(preferences.ToolbarAdaptiveText,v=>preferences.ToolbarAdaptiveText=v));
+            Row(topbar,"顶栏外框",subtitle:"显示顶部 bar 的轮廓边界",control:Toggle(preferences.ToolbarOutline,v=>preferences.ToolbarOutline=v));
             Row(Group("Dock 应用分组", "panel-bottom"),"显示固定与运行应用分隔线",subtitle:"两组始终分开排列，手动添加的分隔符不受影响",control:Toggle(preferences.DockRunningSeparator,v=>preferences.DockRunningSeparator=v));
             var corners=Group("桌面圆角", "square");
             Row(corners,"启用桌面圆角",subtitle:"在每块屏幕的四角增加黑色过渡，不影响点击；关闭后立即移除",control:Toggle(preferences.DesktopCorners,v=>preferences.DesktopCorners=v));
@@ -627,7 +929,14 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
         }else if(page=="通知与提示"){
             RenderNotificationPlacement();
         }else if(page=="省电"){
-            var power=CommunityPreferences.Power();var g=Group("当前", "battery");Row(g,"电源模式",controller.PowerMode+" · "+(power.Plugged?"已接通电源":"使用电池"));Row(g,"低功耗渲染",power.Saver?"已生效":"未生效");var behavior=Group("自动跟随 Windows", "monitor");Row(behavior,"节电时降低渲染","自动",subtitle:"Windows 节电会限制原生毛玻璃，关闭节电后自动恢复。");var after=Group("节电时", "battery-low");Row(after,"背景材质",dark?"深黑实色":"浅白实色");Row(after,"动画","仅保留操作反馈");RenderMemory();
+            var power=CommunityPreferences.Power();
+            if(!gallery&&!memoryProbing&&(memoryProbedAt==0||Environment.TickCount64-memoryProbedAt>=MemoryProbeIntervalMs))ProbeMemoryService();
+            bool svcOk=gallery||memoryStatus=="已连接（LocalSystem）";
+            AddMetricStrip(
+                ("内存服务", svcOk ? "已连接" : (memoryStatus == "正在检测…" ? "检测中" : "未运行"), svcOk ? StatusGreen() : (memoryStatus == "正在检测…" ? null : StatusAmber()), false),
+                ("供电", power.Plugged ? "已接通电源" : "使用电池", null, false),
+                ("低功耗渲染", power.Saver ? "已生效" : "未生效", power.Saver ? StatusAmber() : null, false));
+            var g=Group("当前", "battery");Row(g,"电源模式",controller.PowerMode+" · "+(power.Plugged?"已接通电源":"使用电池"));Row(g,"低功耗渲染",power.Saver?"已生效":"未生效");var behavior=Group("自动跟随 Windows", "monitor");Row(behavior,"节电时降低渲染","自动",subtitle:"Windows 节电会限制原生毛玻璃，关闭节电后自动恢复。");var after=Group("节电时", "battery-low");Row(after,"背景材质",dark?"深黑实色":"浅白实色");Row(after,"动画","仅保留操作反馈");RenderMemory();
         }else if(page=="互联"){
             RenderInterconnect();
         }else if(page=="插件"){
@@ -659,7 +968,7 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
             group.Children.Add(profile);
             if (gallery || HonorPcManager.ServicesVisible) Link(group, "账号中心", HonorPcManager.OpenAccount);
         }else{
-            var g=Group("了解 magic 视界", "info");Link(g,"magic 视界官方版本",()=>Open("https://www.honor.com/cn/tech/magic-vision/"));Link(g,"magic 视界社区版介绍",()=>Open(new Uri(Path.Combine(AppContext.BaseDirectory,"community-intro.html")).AbsoluteUri+"?version="+Uri.EscapeDataString(AppController.Version)));Row(Group("版本", "tag"),"当前版本",AppController.Version);var links=Group("支持", "message-square-text");Link(links,"检查更新",()=>CommunityUpdateWindow.Open(controller.Root));Link(links,"建议和反馈",()=>{var feedback=new FeedbackWindow(controller,this);feedback.Show();});Link(links,"第三方组件说明",()=>Open(Path.Combine(AppContext.BaseDirectory,"community-licenses.html")));
+            var g=Group("了解 magic 视界", "info");Link(g,"查看本版新功能",()=>controller.ShowWhatsNew?.Invoke());Link(g,"magic 视界官方版本",()=>Open("https://www.honor.com/cn/tech/magic-vision/"));Link(g,"magic 视界社区版介绍",()=>Open(new Uri(Path.Combine(AppContext.BaseDirectory,"community-intro.html")).AbsoluteUri+"?version="+Uri.EscapeDataString(AppController.Version)));Row(Group("版本", "tag"),"当前版本",AppController.Version);var links=Group("支持", "message-square-text");Link(links,"检查更新",()=>CommunityUpdateWindow.Open(controller.Root));Link(links,"建议和反馈",()=>{var feedback=new FeedbackWindow(controller,this);feedback.Show();});Link(links,"第三方组件说明",()=>Open(Path.Combine(AppContext.BaseDirectory,"community-licenses.html")));
             Link(links,"联系我们",()=>CommunityContactWindow.Open(controller.Root));
         }
     }
@@ -673,7 +982,7 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
             Row(memory,"后台服务",gallery?"已连接（LocalSystem）":memoryStatus);
         }else{
             var statusText=new TextBlock{Text=memoryStatus,Foreground=muted,FontSize=SettingsType.Caption,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,0,10,0)};
-            var install=new Button{Content="安装并启动",MinWidth=88,Height=28,Padding=new(12,0,12,0)};
+            var install=GlassButton("安装并启动",primary:true,minWidth:96);
             install.Click+=async(_,_)=>{
                 install.IsEnabled=false;install.Content="授权中…";
                 var outcome=await Task.Run(()=>{bool ok=MemoryServiceClient.InstallAndStartWithUac(out string msg);return (ok,msg);});
@@ -685,7 +994,8 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
             Row(memory,"后台服务",subtitle:"系统工作集清理需 LocalSystem 后台服务支持；点击右侧按钮授权管理员权限即可一键安装并启动。",control:svcAction);
         }
         var result=new TextBlock{Text=memoryCleanResult,Foreground=muted,FontSize=SettingsType.Caption,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,0,10,0)};
-        var clean=new Button{Content=memoryCleaning?"清理中…":"清理",MinWidth=64,Height=28,Padding=new(14,0,14,0),IsEnabled=!gallery&&!memoryCleaning};
+        var clean=GlassButton(memoryCleaning?"清理中…":"清理",minWidth:64);
+        clean.IsEnabled=!gallery&&!memoryCleaning;
         clean.Click+=async(_,_)=>{
             if(memoryCleaning)return;
             if(!MemoryServiceClient.Installed()){memoryCleanResult="后台服务未启动，请先点击上方「安装并启动」";result.Text=memoryCleanResult;return;}
@@ -693,7 +1003,7 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
             controller.Log("pure_natural_clean_requested",new{trigger="manual"});
             try{var outcome=await Task.Run(()=>PureNaturalScheduler.CleanNow((name,value)=>controller.Log(name,value)));memoryCleanResult=outcome?.Summary??"清理未完成，请稍后重试";}
             catch(Exception e)when(e is not OutOfMemoryException){controller.Log("pure_natural_clean_failed",new{error=e.Message});memoryCleanResult="清理失败";}
-            memoryCleaning=false;result.Text=memoryCleanResult;clean.Content="清理";clean.IsEnabled=true;
+            memoryCleaning=false;result.Text=memoryCleanResult;MagicMotion.PulseStatus(result,MotionAllowed);clean.Content="清理";clean.IsEnabled=true;
         };
         var action=new StackPanel{Orientation=Orientation.Horizontal};action.Children.Add(result);action.Children.Add(clean);
         Row(memory,"立即清理内存",control:action);
@@ -719,11 +1029,12 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
     private static readonly int[] CleanIntervals=[600_000,900_000,1_800_000,3_600_000];
     private Button IntervalChoice(int currentMs,bool enabled)
     {
-        var button=new Button{Content=$"{currentMs/60_000} 分钟 ▾",MinWidth=64,Height=28,Padding=new(14,0,14,0),VerticalAlignment=VerticalAlignment.Center,IsEnabled=enabled};
+        var button=GlassButton($"{currentMs/60_000} 分钟 ▾",minWidth:84);
+        button.IsEnabled=enabled;
         AutomationProperties.SetName(button,"清理间隔");
         button.Click+=(_,_)=>{
-            var menu=new ContextMenu{Background=surface,Foreground=ink,PlacementTarget=button,Placement=PlacementMode.Bottom};
-            foreach(int ms in CleanIntervals){var item=new MenuItem{Header=$"{ms/60_000} 分钟",Foreground=ink,Background=surface,IsCheckable=true,IsChecked=ms==currentMs};item.Click+=(_,_)=>SaveCleanInterval(ms,button);menu.Items.Add(item);}
+            var menu=new ContextMenu{Background=popupSurface,Foreground=ink,PlacementTarget=button,Placement=PlacementMode.Bottom};
+            foreach(int ms in CleanIntervals){var item=new MenuItem{Header=$"{ms/60_000} 分钟",Foreground=ink,Background=popupSurface,IsCheckable=true,IsChecked=ms==currentMs};item.Click+=(_,_)=>SaveCleanInterval(ms,button);menu.Items.Add(item);}
             menu.IsOpen=true;
         };
         return button;

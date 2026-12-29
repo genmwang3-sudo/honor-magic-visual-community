@@ -52,6 +52,16 @@ public sealed partial class AppController
     }
     internal string EffectiveStartMenuMode {get;set;}=NativeWindowsStart.Community;
     internal Func<string,Task>? ApplyStartMenuMode {get;set;}
+    internal Action? ReloadCommandPalette {get;set;}
+    internal Func<int>? ClearClipboardHistory {get;set;}
+    internal string ActiveLaunchShortcut {get;set;}="Alt+Space";
+    internal string ActiveClipboardShortcut {get;set;}="Alt+V";
+    internal bool LaunchHotkeyRegistered {get;set;}
+    internal bool ClipboardHotkeyRegistered {get;set;}
+    internal Action<CommandPaletteMode?>? OpenCommandPalette {get;set;}
+    internal Action<string?>? OpenSettingsPage {get;set;}
+    internal Action? NotifyPaletteClosed {get;set;}
+    internal Action? ShowWhatsNew {get;set;}
     public event Action? Changed;
     internal event Action<string>? MonitorLayoutNotice;
     internal void PublishMonitorLayoutNotice(DesktopMonitorLayout.Result result)

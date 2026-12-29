@@ -1,3 +1,3 @@
 #pragma once
-// r8: match LiquidGlassPreferences.Available even when given cached r7 input.
-inline constexpr bool MagicLiquidGlassAvailable = false;
+// Match LiquidGlassPreferences.Available in custom build.
+inline constexpr bool MagicLiquidGlassAvailable = true;
