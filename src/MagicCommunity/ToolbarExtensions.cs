@@ -309,10 +309,11 @@ internal sealed class ToolbarExtensions : IAsyncDisposable
         }
     }
     public async ValueTask DisposeAsync(){
-        if(Interlocked.Exchange(ref closed,1)!=0)return;watcher?.Dispose();stop.Cancel();changes.Writer.TryComplete();Slot[] active;lock(gate){active=slots.Values.ToArray();slots.Clear();}foreach(var slot in active)slot.Stop.Cancel();
+        if(Interlocked.Exchange(ref closed,1)!=0)return;
+        var monitor=Interlocked.Exchange(ref bundledMonitor,null);
+        if(monitor is not null){try{if(!monitor.HasExited)monitor.Kill();}catch{}finally{monitor.Dispose();}}
+        watcher?.Dispose();stop.Cancel();changes.Writer.TryComplete();Slot[] active;lock(gate){active=slots.Values.ToArray();slots.Clear();}foreach(var slot in active)slot.Stop.Cancel();
         try{await worker;Task[] old;lock(gate)old=retiring.ToArray();await Task.WhenAll(active.Select(Release).Concat(old));}finally{
-            var monitor=Interlocked.Exchange(ref bundledMonitor,null);
-            if(monitor is not null){try{if(!monitor.HasExited)monitor.Kill();}catch{}finally{monitor.Dispose();}}
             connecting.Dispose();stop.Dispose();
         }
     }

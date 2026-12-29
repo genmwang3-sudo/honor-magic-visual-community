@@ -3,6 +3,37 @@ $ErrorActionPreference='Stop'
 $chooseDestination=$Mode -eq 'ChooseDestination'
 if($chooseDestination){$Mode='ValidateDestination'}
 . (Join-Path $PSScriptRoot 'Win32Install.Core.ps1')
+function Stop-MagicCustomRuntime([string]$Target,[switch]$CurrentSessionOnly) {
+    Initialize-MagicInstallNative
+    if(-not $CurrentSessionOnly){
+        $svc=Get-Service -Name 'MagicCommunityMemoryService' -ErrorAction SilentlyContinue
+        if($svc -and $svc.Status -ne 'Stopped'){
+            Stop-Service -Name 'MagicCommunityMemoryService' -Force -ErrorAction SilentlyContinue
+            sc.exe stop MagicCommunityMemoryService 2>$null | Out-Null
+            $deadline=[Diagnostics.Stopwatch]::StartNew()
+            while($deadline.ElapsedMilliseconds -lt 5000){
+                $svc=Get-Service -Name 'MagicCommunityMemoryService' -ErrorAction SilentlyContinue
+                if(-not $svc -or $svc.Status -eq 'Stopped'){break}
+                Start-Sleep -Milliseconds 200
+            }
+        }
+    }
+    $monitorPath=Join-Path $Target 'MagicMonitorPlugin.exe'
+    $currentSession=[Diagnostics.Process]::GetCurrentProcess().SessionId
+    foreach($proc in @(Get-Process -Name 'MagicMonitorPlugin' -ErrorAction SilentlyContinue)){
+        if($CurrentSessionOnly -and $proc.SessionId -ne $currentSession){continue}
+        try{
+            $id=[MagicCommunity.Setup.InstallNative]::ReadProcess($proc.Id)
+            if($id -and $id.Path -ieq $monitorPath){
+                Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+                $wait=[Diagnostics.Stopwatch]::StartNew()
+                while($wait.ElapsedMilliseconds -lt 3000 -and (Get-Process -Id $proc.Id -ErrorAction SilentlyContinue)){
+                    Start-Sleep -Milliseconds 150
+                }
+            }
+        }catch{}
+    }
+}
 try {
     Assert-MagicInstallTarget $ExpectedInstallRoot
     $target=Get-MagicWin32Root
@@ -15,6 +46,7 @@ try {
         Assert-MagicInstalledStopped
         . (Join-Path $PSScriptRoot 'Win32Install.EarlyStartup.ps1')
         Invoke-MagicEarlyStartupMaintenance $target Stop
+        Stop-MagicCustomRuntime $target
         Assert-MagicInstalledFilesFree -Uninstall
         if($Mode -eq 'RetireStartTaps'){$null=@(Retire-MagicStartTaps $target)}
         exit 0
@@ -31,6 +63,7 @@ try {
     if($Mode -eq 'PrepareUser'){
         $script:MagicReceiverLocalStop=$false
         Request-MagicInstalledUserExit
+        Stop-MagicCustomRuntime $target -CurrentSessionOnly
         $shortcutMask=Get-MagicShortcutMask @(Get-MagicOwnedShortcuts (Get-MagicShortcutFolders))
         # Keep the low three shortcut bits and report legacy receiver recovery.
         if($script:MagicReceiverLocalStop){exit (72 + $shortcutMask)}
@@ -58,6 +91,7 @@ try {
         . (Join-Path $PSScriptRoot 'Win32Install.EarlyStartup.ps1')
         if($targetExists){Restore-MagicEarlyStartupLeaseDirectory $target}
         Invoke-MagicEarlyStartupMaintenance $target Stop
+        Stop-MagicCustomRuntime $target
         Assert-MagicInstalledFilesFree -PayloadManifest $PayloadManifest
         if($Mode -eq 'PrepareDestination' -and -not $targetExists){
             $descriptor=(New-MagicInstallAcl).GetSecurityDescriptorBinaryForm()
