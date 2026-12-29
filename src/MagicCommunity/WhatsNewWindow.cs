@@ -34,26 +34,40 @@ internal sealed class WhatsNewWindow : CommunityWindow
         timer.Tick += (_, _) =>
         {
             timer.Stop();
-            var latest = CommunityPreferences.Load(controller.Root);
-            if (string.Equals(latest.LastSeenWhatsNewVersion, CurrentReleaseId, StringComparison.Ordinal))
-                return;
-            ShowManual(controller, openSettings);
+            try
+            {
+                var latest = CommunityPreferences.Load(controller.Root);
+                if (string.Equals(latest.LastSeenWhatsNewVersion, CurrentReleaseId, StringComparison.Ordinal))
+                    return;
+                ShowManual(controller, openSettings);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                controller.Log("whats_new_show_failed", new { error = ex.ToString() });
+            }
         };
         timer.Start();
     }
 
     internal static void ShowManual(AppController controller, Action<string?> openSettings)
     {
-        if (active is { IsLoaded: true })
+        try
         {
-            if (active.WindowState == WindowState.Minimized) active.WindowState = WindowState.Normal;
-            active.Activate();
-            return;
+            if (active is { IsLoaded: true })
+            {
+                if (active.WindowState == WindowState.Minimized) active.WindowState = WindowState.Normal;
+                active.Activate();
+                return;
+            }
+            var window = new WhatsNewWindow(controller, openSettings);
+            active = window;
+            window.Show();
+            window.Activate();
         }
-        var window = new WhatsNewWindow(controller, openSettings);
-        active = window;
-        window.Show();
-        window.Activate();
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            controller.Log("whats_new_show_failed", new { error = ex.ToString() });
+        }
     }
 
     private WhatsNewWindow(AppController controller, Action<string?> openSettings)

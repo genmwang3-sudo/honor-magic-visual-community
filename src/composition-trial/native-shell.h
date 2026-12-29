@@ -303,7 +303,8 @@ struct NativeBar : NativePopup
     int paintedIslandMask=-1;
     std::vector<SpriteVisual> islandVisuals;
     std::vector<D2D1_RECT_F> islandRects;
-    bool FloatingIslands()const{return !dock&&Bool(app.model.preferences,L"toolbarFloatingIslands");}
+    bool FloatingIslandsPreferred()const{return !dock&&Bool(app.model.preferences,L"toolbarFloatingIslands");}
+    bool FloatingIslands()const{return FloatingIslandsPreferred()&&!toolbarCoveredByApplication;}
     bool BarGlass()const{
         if(Glass())return true;
         if(FloatingIslands()&&app.graphics.translucency!=NativeTranslucency::Low&&!NativeLowPower(app.model))
@@ -384,8 +385,9 @@ struct NativeBar : NativePopup
         return s;
     }
     bool TransparentToolbar()const{return !dock&&!FloatingIslands()&&!NativeLowPower(app.model)&&Bool(app.model.preferences,L"transparentToolbar")&&!toolbarCoveredByApplication;}
-    bool ToolbarCoveredByApplication()const{
-        auto display=MonitorFromRect(&full,MONITOR_DEFAULTTONEAREST);MONITORINFO info{sizeof(info)};
+    bool ToolbarCoveredByApplication(RECT const *areaHint=nullptr)const{
+        RECT ref=areaHint?*areaHint:full;
+        auto display=MonitorFromRect(&ref,MONITOR_DEFAULTTONEAREST);MONITORINFO info{sizeof(info)};
         if(!GetMonitorInfoW(display,&info))return false;
         auto covers=[&](HWND window){
             if(!IsWindow(window)||!IsWindowVisible(window)||IsIconic(window)||GetAncestor(window,GA_ROOT)!=window)return false;
@@ -1611,6 +1613,8 @@ inline void NativeBar::Update(JsonObject const &snapshot, JsonObject const &scre
     if(hwnd&&GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&actual)&&EqualRect(&physical,&actual.rcMonitor))systemScale=GetDpiForWindow(hwnd)/96.f;
     systemDpi=96*systemScale;
     RECT area=physical;
+    bool wasCovered=toolbarCoveredByApplication,wasOccluded=toolbarOccluded;
+    if(!dock)toolbarCoveredByApplication=(Bool(app.model.preferences,L"transparentToolbar")||FloatingIslandsPreferred())&&ToolbarCoveredByApplication(&physical);
     auto initialSizing=ShellObject(snapshot,L"initialBarSizing");
     if(dock&&Bool(screen,L"toolbar")){
         auto toolbar=ShellObject(snapshot,L"toolbarSettings");
@@ -1637,7 +1641,8 @@ inline void NativeBar::Update(JsonObject const &snapshot, JsonObject const &scre
     const float axisPixels=std::max(1.f,static_cast<float>(Vertical()?bottom-top:right-left));
     dockFitted=dock&&Bool(app.model.preferences,L"dockShowAllIcons")&&NativeBarSizing::FitDock(sizing,settings,axisPixels,length);
     float scale=sizing.scale;dpi=96*scale;
-    float available=(dockFitted?axisPixels:std::max(1.f,axisPixels-2*sizing.margin))/scale;
+    int margin=FloatingIslands()?(NativeDynamicPillAttached(app.model.preferences)?0:std::max(sizing.margin,static_cast<int>(std::lround(4*scale)))):sizing.margin;
+    float available=(dockFitted?axisPixels:std::max(1.f,axisPixels-2*(dock?sizing.margin:margin)))/scale;
     if(dockFitted)barScroll=0;
     float w=dock?std::min(length,available):available;
     if(dock&&(dockFitted||Str(settings,L"mode")==L"FullWidth"))w=available;
@@ -1645,7 +1650,6 @@ inline void NativeBar::Update(JsonObject const &snapshot, JsonObject const &scre
     width = w;
     height = h;
     bool bottomBar = dock || Str(settings, L"position") == L"Bottom";
-    int margin=FloatingIslands()?(NativeDynamicPillAttached(app.model.preferences)?0:std::max(sizing.margin,static_cast<int>(std::lround(4*scale)))):sizing.margin;
     auto side=Str(settings,L"position");
     auto next=NativeBarSizing::Place(area,dock,side,std::max(1,static_cast<int>(std::lround(w*scale))),
         std::max(1,static_cast<int>(std::lround(h*scale))),margin);
@@ -1699,9 +1703,7 @@ inline void NativeBar::Update(JsonObject const &snapshot, JsonObject const &scre
         for(auto const &entry:entries)if(entry.HasKey(L"windows"))for(auto const &v:entry.GetNamedArray(L"windows")){auto window=v.GetObject();auto id=static_cast<long long>(Num(window,L"hwnd"));live.insert(id);if((Str(window,L"attention")==L"Flashing"||Str(window,L"attention")==L"Highlighted")&&id!=focused){flashing|=Str(window,L"attention")==L"Flashing";attentionWindows.insert(id);}}
         std::erase_if(attentionWindows,[&](long long id){return !live.contains(id)||id==focused;});if(mode!=L"UntilActivated")attentionWindows.clear();attentionReveal=mode==L"WhileFlashing"?flashing:mode==L"UntilActivated"&&!attentionWindows.empty();if(attentionReveal)Reveal();
     }
-    bool wasCovered=toolbarCoveredByApplication,wasOccluded=toolbarOccluded;
-    if(!dock)toolbarCoveredByApplication=Bool(app.model.preferences,L"transparentToolbar")&&ToolbarCoveredByApplication();
-    bool desktopReveal=!dock&&surface&&wasCovered&&!toolbarCoveredByApplication&&Bool(app.model.preferences,L"transparentToolbar");
+    bool desktopReveal=!dock&&surface&&wasCovered&&!toolbarCoveredByApplication&&(Bool(app.model.preferences,L"transparentToolbar")||FloatingIslandsPreferred());
     bool fullscreen=ForegroundFullscreen();
     signalReady();
     if(gridSuppressed||sessionLocked)return;
@@ -2262,7 +2264,7 @@ inline void NativeBar::Draw()
         return;
     SyncDesktopCorners();
     // Do not apply a delayed sample from the previous surface or monitor.
-    if(!dock&&paintedTransparentToolbar!=TransparentToolbar())RefreshToolbarInk();
+    if(!dock&&(paintedTransparentToolbar!=TransparentToolbar()||paintedFloatingIslands!=FloatingIslands()))RefreshToolbarInk();
     if(!dock)ComputeToolbarIslands();
     paintedTransparentToolbar=TransparentToolbar();paintedFloatingIslands=FloatingIslands();paintedIslandMask=IslandPrefMask();dark=app.model.synthetic?Bool(data,L"dark",Preview70Theme::systemDark):Preview70Theme::systemDark;ScheduleToolbarContrast();
     if(dock&&dockBackdropDirty){if(materialVisual){materialVisual.Brush(nullptr);materialVisual.Comment(L"");}dockBackdropDirty=false;}
