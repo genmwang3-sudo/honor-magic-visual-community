@@ -7,6 +7,7 @@
 - 本目录是 WPF / .NET 10 用户态主程序：桌面网格、文件操作、布局、反馈、卡片管理、设置、更新。
 - 需要特权或底层系统能力时，通过既有客户端走原生后台（`Magic.System.Native/1` 命名管道）：`NativeSystemClient`、`MemoryServiceClient`。
 - 不在本层 P/Invoke 私有 NT API（`NtSetSystemInformation`、`NtCreateProcessStateChange` 等只属于 `src/system-native` 与 `src/memory-service`）。
+- 互联与 B 站卡片的 C# 适配在本目录（`InterconnectTopDrop.cs`、`InterconnectLanMonitor.cs`、`NativeBilibili*` 等）；服务本体在 `integrations/` 对应目录，不要把服务逻辑复制进主程序。
 - 深模块原则：新引擎类对外只暴露 `Start` / `RequestXxx` / `Dispose` 级别入口，阈值、定时器、重试、日志留在模块内部（范本 `PureNaturalEngine.cs`，设计见 `docs/pure-natural-engine.md`）。
 
 ## 2. 文件与命名
@@ -26,7 +27,7 @@
 
 - 用户状态（布局 / 偏好）只经 `StateStore`：原子写、只读保护、损坏显式恢复；不要直接 `File.WriteAllText` 写状态文件。
 - 未知 / 超限 / 损坏输入一律 fail-open 或结构化拒绝；不许异常外泄，也不许静默修复。
-- 版本号：`AppController.cs` 的 `const string Version` 是唯一来源，格式校验逻辑见 `tools/build-preview.ps1`。
+- 版本号：`MagicCommunity.csproj` 的 `<Version>` 是唯一来源（`AppController.Version` 经 `CommunityVersion.cs` 读取，脚本侧统一用 `tools/dev/get-community-version.ps1`）。
 
 ## 5. 依赖
 

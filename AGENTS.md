@@ -12,6 +12,8 @@
 
 规则冲突时，更具体的文件优先；但本文件第 5、6 节是全仓库红线，不可被任何子文件覆盖。`src/system-native/AGENTS.md` 所指「根 AGENTS.md」即本文件。
 
+插件协议开发（`.magicplugin` 静态插件、动态提供方、卡片引用）另见 `skills/magic-plugin-dev/SKILL.md`，它是外部 Agent 的正式协议规范与校验入口。
+
 ## 1. 项目定位与架构
 
 - Windows 11 x64 桌面社区项目：统一桌面网格、虚拟大文件夹、文件操作与通用拖放、顶栏弹窗、声明式卡片。与荣耀（HONOR）无隶属关系，商标与素材边界见 `NOTICE.md`。
@@ -24,7 +26,7 @@
 | 原生后台 | `src/system-native`、`src/memory-service`、`src/tray-capture` 等 C/C++ | 底层 Windows 能力与特权动作 | 复制 Seelen 实现（详见各目录 AGENTS.md） |
 | Web 前端 | `widgets/desktop`（ES 模块 + esbuild） | 卡片渲染、菜单、交互 | 接触任何系统 API；一切经宿主通道 |
 
-层间协议：主程序与原生后台走 `Magic.System.Native/1` 命名管道；顶栏扩展走 `Magic.ToolbarExtension/1`（契约唯一来源为 `integrations/toolbar-extension-v1/`）。
+层间协议：主程序与原生后台走 `Magic.System.Native/1` 命名管道；顶栏扩展走 `Magic.ToolbarExtension/1`（契约唯一来源为 `integrations/toolbar-extension-v1/`）；跨设备互联（顶部投送、配对、投屏、键鼠共享）在 `integrations/interconnect-topdrop/` 独立成体系，运行于安装目录 `companions/interconnect` 的内置 Node 宿主。
 
 - 三大产品优先级，所有设计取舍先过这三条：**低占用、低延迟、低续航**。
 
@@ -41,7 +43,12 @@
 | 原生渲染试验 / 新原生界面原型 | `src/composition-trial/` | 进正式发布需接通 build-preview 的 composition 通道 |
 | 原生组件共享头文件 | `src/shared/` | 只放头文件 |
 | 独立原生小工具（守护 / 授权 / 窗口动作） | `src/desktop-guard`、`src/taskbar-guard`、`src/notification-permission`、`src/window-action-helper`、`src/native-package-entry` | 单一职责，一目录一工具 |
-| 内核驱动改动 | `src/process-guard-driver/` | 未编译未签名；改动须同步 `docs/process-guard-driver.md` |
+| 原生顶栏硬件监控插件 | `src/MagicMonitorPlugin/` | 单文件 MSVC C++20、零 .NET 依赖，实现 `Magic.ToolbarExtension/1` |
+| Win 键开始菜单样式 / 窗口动效钩子 | `src/windows-start-style/`、`src/window-motion-r1/` | 注入类组件，改动必须配隔离检查 |
+| 早期启动服务 | `src/early-startup-service/` | 与 `src/native-package-entry` 的互联/资源管理配合 |
+| 跨设备互联（PC↔Android 顶部投送） | `integrations/interconnect-topdrop/` | host / phone / receiver / tests 四部分，端口与安全边界见其 README |
+| B 站关注动态卡片 | `integrations/bilibili-dynamic/` | Python 服务（DPAPI 存 Cookie）+ 原生卡片适配 |
+| 插件开发 Skill | `skills/magic-plugin-dev/` | 协议规范、示例与校验脚本 |
 | 桌面 Web 模块、卡片渲染 | `widgets/desktop/` | 见 `widgets/AGENTS.md` |
 | 跨 widget 共享样式 / 脚本 | `widgets/shared/` | |
 | 顶栏扩展协议 / SDK | `integrations/toolbar-extension-v1/` | 单一事实源，禁止分叉副本 |
@@ -70,7 +77,7 @@
 | 日志事件名 | snake_case | `pure_natural_trim` |
 | Git 提交信息 | `type(scope): 中文描述` | `fix(installer): 转义安装脚本花括号` |
 
-版本号唯一来源：`src/MagicCommunity/AppController.cs` 的 `const string Version`，格式 `^\d+\.\d+\.\d+(-preview\.\d+)?$`。构建脚本与 widget 注入都从这里读取；改版本只改这一处。
+版本号唯一来源：`src/MagicCommunity/MagicCommunity.csproj` 的 `<Version>` 属性（`AppController.Version` 经 `CommunityVersion.cs` 只读暴露；格式校验在 csproj Target 与 `tools/dev/community-version.mjs`）。构建脚本（`tools/dev/get-community-version.ps1`）与 widget 注入都从这里读取；改版本只改 csproj 这一处。
 
 ## 4. 本地工具优先，不重复造轮子
 
@@ -79,12 +86,15 @@
 1. .NET 工具链：只用 `tools/dotnet/dotnet.exe`（由 `tools/bootstrap_dotnet.py` 安装的锁定版本，锁定记录见 `tools/dotnet.lock.json`）。NuGet 源已清空（`src/MagicCommunity/NuGet.Config`），包只来自 `tools/nuget-packages/` 本地缓存——**默认不新增外部包**，优先 BCL / WPF / 既有封装。
 2. 构建入口：`tools/build-preview.ps1`。不要手拼 `dotnet publish`；任何一步失败时脚本保证「未更新入口」。
 3. 哈希计算：复用 `tools/file-hash.ps1` 的 `Get-MagicSHA256`。
-4. Widget 打包：`widgets/desktop/build.mjs`（esbuild-wasm 来自 `experiments/p0/seelen-widget/node_modules`，勿另装构建器）。
+4. Widget 打包：`widgets/desktop/build.mjs`（esbuild-wasm 来自 `experiments/p0/seelen-widget/node_modules`，勿另装构建器）；卡片目录由 `build-card-catalog.mjs` 结合基线锁生成，发行基线更新用 `tools/dev/update-card-catalog-baseline.mjs`。
 5. 检查：`tools/dev/check-worktree.ps1`（每次改动必跑）；原生改动加跑 `tools/dev/check-native-system.ps1`。新检查脚本放 `tools/dev/`，命名 `check-*.ps1`。
 6. 诊断：进程组采样、环境收集先复用 `tools/p0/*.py`。
 7. HONOR 图标管线：`tools/dev/generate-honor-icons.py`（只读 `assets/honor-icons/`），不要手写图标映射头文件。
 8. 主程序内部：状态文件写入用 `StateStore` 原子写；IPC 用既有客户端（`NativeSystemClient`、`MemoryServiceClient`）；不另造 JSON / IPC / 日志框架。
 9. 新第三方内容：先在 `THIRD-PARTY-NOTICES.md` 与对应目录登记许可，再引入。
+10. 插件校验：交付 `.magicplugin` 前必跑 `skills/magic-plugin-dev/scripts/validate-magicplugin.ps1`（退出码 0 且输出 `VALIDATE_OK`）。
+11. 图标资产：Lucide / 品牌图标用 `tools/dev/import-lucide-assets.py`、`import-brand-assets.py`、`materialize-lucide-pack.py` 导入与再生成，不要手工往 `assets/` 散放文件。
+12. 互联与配套服务验收：`tools/dev/build-v079r5-acceptance.ps1`、`integrations/interconnect-topdrop/tools/check-managed-host.ps1`、`tools/check-android-source.ps1`、`tools/fetch-deps.ps1`、`tools/dev/build-bilibili-card-service.ps1`。
 
 ## 5. 性能要求
 
@@ -103,7 +113,8 @@
 - **身份核验**：跨进程交互必须核对 PID + 进程创建时间（必要时加会话 ID、可执行镜像路径）；管道 SDDL 参照 memory-service 既有定义。
 - **输入边界**：外部输入（文件 / IPC / JSON / 插件）必须有大小上限、字段白名单与控制字符检查（范本：`ToolbarProtocol.Validate`）。
 - **用户数据不可损坏**：状态文件一律原子写（`StateStore`）；损坏、未来 schema、写失败一律只读保护 + 显式恢复，禁止静默改写；对应 SelfTests 必须保持通过。
-- **内核驱动**：未签名不编译分发、不加载；不绕过 Secure Boot 等系统强制策略。
+- **注入与驱动类组件**（`src/windows-start-style`、`src/window-motion-r1`；内核驱动源码已从主线移除）：改动必须走隔离检查，不加载未签名产物，不绕过 Secure Boot 等系统强制策略。
+- **跨设备互联**：默认不监听，必须用户在设置里显式开启；预传上限 8 MiB、整批 ≤ 10 GiB 且 ≤ 16 个文件；未提交数据只进手机私有缓存，SHA-256 校验通过才发布；配对凭据走 DPAPI / 证书，不写入布局与日志。
 - **诊断与测试只操作自有 fixture**：不点击其他应用、不隐藏真实任务栏、不接管用户桌面；破坏性动作必须显式 `--allow-*` 开关。
 - **素材与商标**：新增 HONOR / 第三方素材必须更新 manifest 哈希与 `NOTICE.md`；修改版再分发不得以荣耀商标作为来源标识。
 
@@ -117,6 +128,6 @@
 
 ## 8. 文档与维护
 
-- 新子系统设计写入 `docs/<主题>.md`：结论先行，必须含「已验证 / 未验证」小节（范本：`docs/pure-natural-engine.md`）。
-- 对外行为变化同步更新 `README.md` / `使用说明.md`；发现版本漂移以 `AppController.cs` 为准并顺手修正。
+- 新子系统设计写入 `docs/<主题>.md` 或所在集成目录的 README：结论先行，必须含「已验证 / 未验收」小节（范本：`integrations/interconnect-topdrop/README.md`）；发行说明放 `docs/releases/`。
+- 对外行为变化同步更新 `README.md`（根目录旧 `使用说明.md` 与启动 cmd 已移除，安装文档在 `tools/distribution/`）；发现版本漂移以 `MagicCommunity.csproj` 为准并顺手修正。
 - 本文件第 5、6 节及各子目录 AGENTS.md 的红线修改需人明确确认，Agent 不得自行放宽。

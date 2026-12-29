@@ -11,7 +11,7 @@
 | `tools/dev/<名称>/` + `*.csproj` | C# 检查小程序（如 `native-system-check`） |
 | `tools/distribution/` | 安装器（Inno Setup `.iss`、`Setup.ps1`、`Win32Install.ps1`） |
 | `tools/maintenance/`、`tools/releases/`、`tools/p0/` | 归档回收、发行清单、P0 诊断 |
-| `tools/review/` | 占位说明头（`*.h` 不是可执行检查，勿当作依赖） |
+| `tools/review/` | 原生 UI 检查头（inline C++ 检查函数，编译进检查程序执行；改动原生 UI 时同步扩展对应 `native-*-checks.h`） |
 
 ## 2. 脚本规范
 
@@ -24,7 +24,7 @@
 ## 3. 工具链与缓存
 
 - .NET 用 `tools/dotnet/`（`bootstrap_dotnet.py` 安装），版本锁定记录 `tools/dotnet.lock.json`；包缓存 `tools/nuget-packages/`、npm 缓存 `tools/npm-cache/`，均 gitignored。不要改用全局环境或在线源。
-- 版本输入取 `src/MagicCommunity/AppController.cs` 的 `Version` 常量（正则读取，见 `build-preview.ps1`）。
+- 版本输入取 `src/MagicCommunity/MagicCommunity.csproj` 的 `<Version>`（统一经 `tools/dev/get-community-version.ps1` / `community-version.mjs` 读取，会拒绝歧义版本属性）。
 - 哈希统一用 `tools/file-hash.ps1` 的 `Get-MagicSHA256`。
 - Widget 构建依赖 `experiments/p0/seelen-widget/node_modules`，这是仓库内唯一允许正式代码引用 `experiments/` 的位置（构建链例外，见根 AGENTS.md 第 2 节）。
 

@@ -18,7 +18,8 @@
 
 ## 3. 声明式卡片
 
-- 卡片类型注册进 `widgets/desktop/card-catalog.json`：`type`（`system.*` 或反向域名）、`title`、`sizes`（columns / rows）、`dataSources`。
+- 卡片类型注册进源文件 `widgets/desktop/card-catalog.json`：`type`（`system.*` 或反向域名）、`title`、`sizes`（columns / rows）、`responsive`（自适应行列范围）、`dataSources`；源文件不超过 64 KiB。
+- `dist/card-catalog.json` 是生成物：由 `build-card-catalog.mjs` 结合基线锁（`catalog-baseline.lock.json` + `catalog-baselines/`）差分生成，勿手改；发行基线用 `tools/dev/update-card-catalog-baseline.mjs` 更新。
 - 新卡片 = catalog 登记 + `system-cards.mjs` / `system-card-data.mjs` 的渲染与数据模块 + 示例（`examples/desktop-cards/<id>/card.json`，`schemaVersion: 1`）。
 - 本地示例卡片 id 用 `com.magiccommunity.*` 反向域名。
 
