@@ -159,8 +159,9 @@ function Invoke-ExplorerOperation($Package,$Path,$Remove){
 
 function Invoke-InstalledExplorer {
     if([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -cne 'X64'){throw 'Unsupported architecture'}
+    if([Environment]::OSVersion.Version.Build -lt 22000){return 'Absent'}
     if(!$ExplorerAction -or $ExplorerInventoryHash -cnotmatch '^[0-9A-F]{64}$' -or
-       ![Environment]::Is64BitProcess -or [Environment]::OSVersion.Version.Build -lt 22000){throw 'Unsupported'}
+       ![Environment]::Is64BitProcess){throw 'Unsupported'}
     $key='HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{80B5D4B1-E952-4B68-B38A-368DC145B09F}_is1'
     $registered=[Microsoft.Win32.Registry]::GetValue($key,'InstallLocation','')
     if(!$registered -or $registered.TrimEnd('\') -ine $ExplorerRoot){throw 'Invalid installation'}

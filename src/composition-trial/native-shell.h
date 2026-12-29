@@ -26,6 +26,20 @@ inline JsonObject ShellObject(JsonObject const &data, wchar_t const *key)
 }
 struct NativeBarSettingsEntry{wchar_t const *label,*verb,*icon;};
 inline constexpr NativeBarSettingsEntry NativeBarSettingsEntries[]={{L"Windows 设置",L"windows-settings",L"BsWindows"},{L"magic视界设置",L"settings",L"RiSettings4Fill"}};
+inline bool NativeExclusiveFullscreenActive(){
+    QUERY_USER_NOTIFICATION_STATE state{};
+    return SUCCEEDED(SHQueryUserNotificationState(&state))&&
+        (state==QUNS_RUNNING_D3D_FULL_SCREEN||state==QUNS_PRESENTATION_MODE);
+}
+inline bool NativeDynamicPillEnabled(JsonObject const &prefs){
+    return Bool(prefs,L"toolbarFloatingIslands")&&Bool(prefs,L"dynamicCenterPill");
+}
+inline int NativeDynamicPillPriority(std::wstring const &levelKind,std::wstring const &widget,bool hasCapture){
+    if(levelKind==L"volume"||levelKind==L"brightness")return 4;
+    if(widget==L"@magic/keyboard-selector")return 3;
+    if(widget==L"@magic/notifications"||hasCapture)return 2;
+    return 1;
+}
 inline bool NativeNotificationMuted(JsonObject const &snapshot,std::wstring const &widget,double value){return value<0&&widget==L"@magic/notifications"&&Bool(snapshot,L"magicNotificationQuiet");}
 inline bool NativeHintEnabled(JsonObject const &snapshot,std::wstring_view kind,std::wstring const &widget,bool browser=false)
 {
@@ -283,47 +297,79 @@ struct NativeBar : NativePopup
     void SyncExtensionMotion(NativeToolbarVisual &,JsonObject const &);void ReportExtensions(bool remove=false);
     JsonObject dockGroupsSource{nullptr},dockGroupsView{nullptr};std::wstring dockGroupsOptions;
     bool paintedTransparentToolbar=false,toolbarCoveredByApplication=false,paintedFloatingIslands=false;
-    std::array<SpriteVisual,3> islandVisuals{nullptr,nullptr,nullptr};
-    std::array<D2D1_RECT_F,3> islandRects{};
-    std::array<bool,3> islandPresent{};
+    int paintedIslandMask=-1;
+    std::vector<SpriteVisual> islandVisuals;
+    std::vector<D2D1_RECT_F> islandRects;
     bool FloatingIslands()const{return !dock&&Bool(app.model.preferences,L"toolbarFloatingIslands");}
+    int IslandPrefMask()const{
+        if(!FloatingIslands())return 0;
+        int mask=NativeDynamicPillEnabled(app.model.preferences)?16:0;
+        return mask|1
+            |(Bool(app.model.preferences,L"toolbarMusicPill",true)?2:0)
+            |(Bool(app.model.preferences,L"toolbarNotificationPill",true)?4:0)
+            |(Bool(app.model.preferences,L"toolbarExtensionPills",true)?8:0);
+    }
+    bool IsDetachedToolbarPill(JsonObject const &item)const{
+        if(!FloatingIslands())return false;
+        if(Str(item,L"id")==L"@dynamic-pill"||Str(item,L"id")==L"@dynamic-pill-badge")return true;
+        auto mod=Str(item,L"nativeModule");
+        if(mod==L"magic.music")return Bool(app.model.preferences,L"toolbarMusicPill",true);
+        if(mod==L"magic.notifications")return Bool(app.model.preferences,L"toolbarNotificationPill",true);
+        if(Str(item,L"type")==L"Extension")return Bool(item,L"extensionGranted")&&Bool(app.model.preferences,L"toolbarExtensionPills",true);
+        return false;
+    }
+    float PillPaddingX()const{return std::max(8.f,padding*1.1f);}
+    float ToolbarItemGap(JsonObject const &leftItem,JsonObject const &rightItem)const{
+        float g=iconSize*.25f;
+        if(!FloatingIslands())return g;
+        if(IsDetachedToolbarPill(leftItem)||IsDetachedToolbarPill(rightItem))
+            return PillPaddingX()*2.f+8.f;
+        return g;
+    }
     float IslandRadius()const{return std::max(8.f,(height-2.f)*0.5f);}
     void ComputeToolbarIslands(){
-        islandPresent={false,false,false};
+        islandRects.clear();
         if(!FloatingIslands())return;
-        float padX=std::max(10.f,padding*1.25f);
+        float padX=PillPaddingX();
+        auto pushPill=[&](float l,float r){
+            if(r<=l)return;
+            islandRects.push_back({std::max(4.f,l-padX),1.f,std::min(width-4.f,r+padX),std::max(2.f,height-1.f)});
+        };
+        bool runActive=false;std::wstring runSection;float runLeft=0.f,runRight=0.f;
+        auto flushRun=[&]{if(runActive){pushPill(runLeft,runRight);runActive=false;}};
         for(size_t i=0;i<rows.size()&&i<entries.size();++i){
             auto const &r=rows[i];
-            if(r.offscreen||r.control==L"bar-separator"||r.control==L"corner"||r.control==L"drag-ghost")continue;
+            if(r.offscreen||r.control==L"bar-separator"||r.control==L"corner"||r.control==L"drag-ghost"||Bool(entries[i],L"compoundParent")||r.rect.right<=r.rect.left)continue;
             if(Str(entries[i],L"type")==L"Extension"&&!Bool(entries[i],L"extensionGranted"))continue;
             auto sec=Str(entries[i],L"section");
-            int gi=sec==L"left"?0:sec==L"center"?1:sec==L"right"?2:-1;
-            if(gi<0||r.rect.right<=r.rect.left)continue;
-            if(!islandPresent[gi]){islandPresent[gi]=true;islandRects[gi]={r.rect.left,1.f,r.rect.right,height-1.f};}
-            else{islandRects[gi].left=std::min(islandRects[gi].left,r.rect.left);islandRects[gi].right=std::max(islandRects[gi].right,r.rect.right);}
+            if(sec!=L"left"&&sec!=L"center"&&sec!=L"right")continue;
+            if(IsDetachedToolbarPill(entries[i])){
+                flushRun();
+                pushPill(r.rect.left,r.rect.right);
+            }else if(runActive&&runSection==sec){
+                runLeft=std::min(runLeft,r.rect.left);
+                runRight=std::max(runRight,r.rect.right);
+            }else{
+                flushRun();
+                runActive=true;runSection=sec;runLeft=r.rect.left;runRight=r.rect.right;
+            }
         }
-        for(int i=0;i<3;++i)if(islandPresent[i]){
-            islandRects[i].left=std::max(4.f,islandRects[i].left-padX);
-            islandRects[i].right=std::min(width-4.f,islandRects[i].right+padX);
-            islandRects[i].top=1.f;
-            islandRects[i].bottom=std::max(2.f,height-1.f);
+        flushRun();
+        std::sort(islandRects.begin(),islandRects.end(),[](D2D1_RECT_F const &a,D2D1_RECT_F const &b){return a.left<b.left;});
+        std::vector<D2D1_RECT_F> merged;
+        for(auto const &rect:islandRects){
+            if(!merged.empty()&&rect.left-merged.back().right<2.f)
+                merged.back().right=std::max(merged.back().right,rect.right);
+            else if(merged.size()<12)
+                merged.push_back(rect);
         }
-        int prev=-1;
-        for(int i=0;i<3;++i){
-            if(!islandPresent[i])continue;
-            if(prev>=0&&islandRects[i].left-islandRects[prev].right<6.f){
-                islandRects[prev].right=std::max(islandRects[prev].right,islandRects[i].right);
-                islandPresent[i]=false;
-            }else prev=i;
-        }
+        islandRects=std::move(merged);
     }
     std::wstring IslandSignature()const{
         if(!FloatingIslands())return L"0";
-        std::wstring s=L"1";
-        for(int i=0;i<3;++i){
-            s+=L"|"+std::to_wstring(islandPresent[i]?1:0);
-            if(islandPresent[i])s+=L","+std::to_wstring(static_cast<int>(std::lround(islandRects[i].left*2)))+L","+std::to_wstring(static_cast<int>(std::lround(islandRects[i].right*2)));
-        }
+        std::wstring s=L"1|"+std::to_wstring(islandRects.size());
+        for(auto const &r:islandRects)
+            s+=L"|"+std::to_wstring(static_cast<int>(std::lround(r.left*2)))+L","+std::to_wstring(static_cast<int>(std::lround(r.right*2)));
         return s;
     }
     bool TransparentToolbar()const{return !dock&&!FloatingIslands()&&!NativeLowPower(app.model)&&Bool(app.model.preferences,L"transparentToolbar")&&!toolbarCoveredByApplication;}
@@ -370,7 +416,7 @@ struct NativeBar : NativePopup
     void SyncDockState(NativeToolbarVisual &,int,float,float3,bool,NativeDockMarkers::Frame &);
     void SyncDockForeground(NativeDockMarkers::Frame const &);
     void SyncMediaTitle(NativeToolbarVisual &,int,float);void SyncMediaSize(NativeToolbarVisual &,int,float,bool);
-    void Release(){StopDockPointer();dockMouseTracking=false;if(desktopCornerLayer.Reset())NativeDesktopCornersChanged(app);StopToolbarSampling();occlusionAnimating=false;if(toolbarRoot){toolbarRoot.StopAnimation(L"Opacity");toolbarRoot.Opacity(1);}ResetDockBodyMotion();barInteraction.Release(toolbarRoot);ResetBarDissolve();if(toolbarRoot){auto parent=dockBodyLayer?dockBodyLayer:toolbarRoot;ReleaseNativeGlass(parent,materialVisual);for(auto &iv:islandVisuals)ReleaseNativeGlass(parent,iv);}NativePopup::Release();if(toolbarLayer)toolbarLayer.Children().RemoveAll();toolbarVisuals.clear();dockForeground={};dockYieldPoses.clear();dockHoverTop.clear();dockHoverAxis=-FLT_MAX;dockHoverWeight=0;dockRegionItems.clear();dockRegionDpi=0;toolbarSvg.documents.clear();toolbarBackgroundKey.clear();dropId.clear();dropRows.clear();dropUntil=0;if(hwnd){KillTimer(hwnd,97);KillTimer(hwnd,99);KillTimer(hwnd,DockPreviewTimer);KillTimer(hwnd,105);edgePointerWatch=false;}hidingToolbar=false;if(toolbarRoot){toolbarRoot.StopAnimation(L"Offset");toolbarRoot.Offset({0,0,0});}}
+    void Release(){StopDockPointer();dockMouseTracking=false;if(desktopCornerLayer.Reset())NativeDesktopCornersChanged(app);StopToolbarSampling();occlusionAnimating=false;if(toolbarRoot){toolbarRoot.StopAnimation(L"Opacity");toolbarRoot.Opacity(1);}ResetDockBodyMotion();barInteraction.Release(toolbarRoot);ResetBarDissolve();if(toolbarRoot){auto parent=dockBodyLayer?dockBodyLayer:toolbarRoot;ReleaseNativeGlass(parent,materialVisual);for(auto &iv:islandVisuals)ReleaseNativeGlass(parent,iv);islandVisuals.clear();}NativePopup::Release();if(toolbarLayer)toolbarLayer.Children().RemoveAll();toolbarVisuals.clear();dockForeground={};dockYieldPoses.clear();dockHoverTop.clear();dockHoverAxis=-FLT_MAX;dockHoverWeight=0;dockRegionItems.clear();dockRegionDpi=0;toolbarSvg.documents.clear();toolbarBackgroundKey.clear();dropId.clear();dropRows.clear();dropUntil=0;if(hwnd){KillTimer(hwnd,97);KillTimer(hwnd,99);KillTimer(hwnd,DockPreviewTimer);KillTimer(hwnd,105);edgePointerWatch=false;}hidingToolbar=false;if(toolbarRoot){toolbarRoot.StopAnimation(L"Offset");toolbarRoot.Offset({0,0,0});}}
     std::wstring batteryMeasureText;float batteryMeasureWidth=0;
     std::vector<JsonObject> entries;
     RECT full{}, requestedBar{}, reservedBar{}, notifiedBar{};
@@ -1049,7 +1095,8 @@ struct NativeShell
         RefreshPreview();RequestIcons();
         if(toast&&toast->visible){
             auto shown=toast->Data();
-            if(!NativeHintEnabled(data,Str(shown,L"levelKind"),Str(shown,L"sourceWidget"),Bool(shown,L"browserNotification")))
+            if(!NativeHintEnabled(data,Str(shown,L"levelKind"),Str(shown,L"sourceWidget"),Bool(shown,L"browserNotification"))||
+               (Str(shown,L"sourceWidget")==L"@magic/notifications"&&Bool(app.model.preferences,L"notificationQuietPillOnly")))
                 toast->Hide(false);
         }
         auto playerValue = data.TryLookup(L"player"), notificationValue = data.TryLookup(L"notification");
@@ -1060,6 +1107,7 @@ struct NativeShell
                                 : JsonObject{};
         auto inputNotice = ShellObject(data,L"inputNotice");
         std::vector<std::wstring> notificationKeys;for(auto const &id:data.GetNamedArray(L"notificationKeys",JsonArray{}))if(id.ValueType()==JsonValueType::String&&notificationKeys.size()<256)notificationKeys.push_back(std::wstring(id.GetString()));
+        std::erase_if(dismissedNotifications,[&](auto const &k){return std::find(notificationKeys.begin(),notificationKeys.end(),k)==notificationKeys.end();});
         bool newNotification=notificationSeen.Consume(Str(notification,L"key"),notificationKeys,Bool(data,L"notificationAccess",true));
         if (hintsInitialized && Bool(flyouts, L"enabled", true))
         {
@@ -1103,21 +1151,36 @@ struct NativeShell
     {
         Toast(snapshot,title,-1,detail.empty()?title:detail,widget,L"",L"",L"",false,nullptr,peripheral);
     }
+    bool externalPillActive=false;
+    std::set<std::wstring> dismissedNotifications;
+    void RefreshDynamicPills(){
+        if(NativeExclusiveFullscreenActive())return;
+        for(auto const &[id,b]:bars)if(!b->dock&&!b->fullscreenSuppressed&&!b->edge&&!b->ForegroundFullscreen()){b->Layout();b->Draw();}
+    }
     void Toast(JsonObject const &snapshot,std::wstring const &label,double value,std::wstring text=L"",std::wstring widget=L"",std::wstring displayId=L"",std::wstring notificationId=L"",std::wstring appId=L"",bool browser=false,JsonObject const &savedSnip=nullptr,JsonObject const &peripheral=nullptr)
     {
         std::wstring levelKind=value<0?L"info":label==L"亮度"?L"brightness":L"volume";
         if(!NativeHintEnabled(snapshot,levelKind,widget,browser))return;
+        if(widget==L"@magic/notifications"&&value<0&&Bool(app.model.preferences,L"notificationQuietPillOnly"))return;
+        if(NativeExclusiveFullscreenActive())return;
         if(bars.empty())return;NativeBar *bar=nullptr;auto focused=Str(ShellObject(snapshot,L"focused"),L"monitor");
         for(auto const &[id,candidate]:bars)if(!candidate->dock&&(!bar||candidate->monitor==focused))bar=candidate.get();
         if(!bar)bar=bars.begin()->second.get();if(!bar->hwnd)return;if(!toast)toast=std::make_unique<NativePopup>(app);
+        bool dynamicPill=NativeDynamicPillEnabled(app.model.preferences);
+        int incomingPriority=NativeDynamicPillPriority(levelKind,widget,savedSnip!=nullptr);
+        if(dynamicPill&&toast&&toast->visible&&!toast->dismissing){
+            bool sameLevel=value>=0&&Str(toast->Data(),L"levelKind")==levelKind&&Str(toast->Data(),L"displayId")==displayId;
+            int currentPriority=static_cast<int>(Num(toast->Data(),L"pillPriority",1));
+            if(!sameLevel&&incomingPriority<currentPriority)return;
+        }
         bool muted=levelKind==L"volume"&&Bool(snapshot,L"volumeMuted");
         auto notice=ShellObject(snapshot,L"notification");std::wstring notificationIconKey,notificationTime;
         if(!notificationId.empty()&&Str(notice,L"key")==notificationId&&Str(notice,L"appId")==appId){notificationIconKey=Str(notice,L"iconKey");notificationTime=Str(notice,L"time");}
         auto placement=ShellObject(app.model.preferences,L"notificationPlacement");
-        std::wstring placementStamp=placement.Stringify().c_str();auto interaction=NativeHintPlacement::Interaction();
-        bool samePosition=NativeHintPlacement::Reuse(toast->flyoutDragging,Bool(placement,L"autoSwitch",true),Str(toast->Data(),L"hintPlacementStamp")==placementStamp,MonitorFromWindow(toast->hwnd,MONITOR_DEFAULTTONULL),interaction);
+        std::wstring placementStamp=dynamicPill?L"dynamic-center-pill":std::wstring(placement.Stringify().c_str());auto interaction=NativeHintPlacement::Interaction();
+        bool samePosition=NativeHintPlacement::Reuse(toast->flyoutDragging,dynamicPill||Bool(placement,L"autoSwitch",true),Str(toast->Data(),L"hintPlacementStamp")==placementStamp,MonitorFromWindow(toast->hwnd,MONITOR_DEFAULTTONULL),interaction);
         if(toast->visible&&!toast->dismissing&&samePosition&&value>=0&&Str(toast->Data(),L"levelKind")==levelKind&&Str(toast->Data(),L"displayId")==displayId){
-            KillTimer(toast->hwnd,84);if(!toast->flyoutDragging)SetTimer(toast->hwnd,84,4200,nullptr);
+            KillTimer(toast->hwnd,84);if(!toast->flyoutDragging)SetTimer(toast->hwnd,84,dynamicPill?2000:4200,nullptr);
             double shown=Num(toast->Data(),L"value");
             bool editing=toast->flyoutDragging||toast->flyoutInFlight||toast->flyoutPending;
             bool oldEcho=GetTickCount64()<toast->flyoutEchoUntil&&std::abs(value-shown)>.0051;
@@ -1131,11 +1194,54 @@ struct NativeShell
         JsonObject packet,payload,position,data,account;Put(packet,L"kind",std::wstring(L"@magic/flyouts"));Put(packet,L"token",std::wstring(L"passive"));
         std::vector<NativeHintPlacement::Monitor> screens;EnumDisplayMonitors(nullptr,nullptr,NativeHintPlacement::Enumerate,reinterpret_cast<LPARAM>(&screens));if(screens.empty())return;
         auto selected=NativeHintPlacement::Select(screens,placement,interaction);
-        for(auto const &[key,candidate]:bars)if(candidate->hwnd&&MonitorFromWindow(candidate->hwnd,MONITOR_DEFAULTTONEAREST)==screens[selected].handle){screens[selected].dpi=GetDpiForWindow(candidate->hwnd);break;}
-        payload=NativeHintPlacement::Position(placement,screens[selected]);packet.Insert(L"payload",payload);
+        NativeBar *topBar=nullptr;
+        for(auto const &[key,candidate]:bars)if(candidate->hwnd&&MonitorFromWindow(candidate->hwnd,MONITOR_DEFAULTTONEAREST)==screens[selected].handle){
+            screens[selected].dpi=GetDpiForWindow(candidate->hwnd);
+            if(!candidate->dock){topBar=candidate.get();break;}
+        }
+        if(topBar&&(topBar->fullscreenSuppressed||topBar->ForegroundFullscreen()))return;
+        double dynamicPillH=40.;
+        if(dynamicPill){
+            float scale=screens[selected].dpi/96.f;
+            bool topBarVisible=topBar&&topBar->hwnd&&topBar->visible&&!topBar->edge&&!topBar->toolbarOccluded&&!topBar->hidingToolbar;
+            dynamicPillH=topBarVisible?std::clamp<double>(topBar->height,36.,48.):40.;
+            bool hasCenterItems=false;
+            if(topBarVisible){
+                for(size_t i=0;i<topBar->rows.size()&&i<topBar->entries.size();++i){
+                    auto const &r=topBar->rows[i];
+                    if(r.offscreen||r.control==L"bar-separator"||r.control==L"corner"||r.control==L"drag-ghost"||r.control==L"dynamic-pill"||r.control==L"dynamic-pill-badge")continue;
+                    if(Str(topBar->entries[i],L"type")==L"Extension"&&!Bool(topBar->entries[i],L"extensionGranted"))continue;
+                    if(Str(topBar->entries[i],L"section")==L"center"&&r.rect.right>r.rect.left){hasCenterItems=true;break;}
+                }
+            }
+            int ax=(screens[selected].full.left+screens[selected].full.right)/2;
+            int ay=0;
+            if(topBarVisible&&topBar->FloatingIslands()&&!hasCenterItems)
+                ay=topBar->full.top;
+            else if(topBarVisible)
+                ay=topBar->full.bottom+static_cast<int>(std::lround(4.f*scale));
+            else
+                ay=screens[selected].full.top+static_cast<int>(std::lround(4.f*scale));
+            JsonObject point;Put(point,L"x",static_cast<double>(ax));Put(point,L"y",static_cast<double>(ay));
+            payload.Insert(L"desiredPosition",point);
+            Put(payload,L"alignX",std::wstring(L"Center"));Put(payload,L"alignY",std::wstring(L"Start"));
+            Put(payload,L"hintOffsetX",0.0);Put(payload,L"hintOffsetY",0.0);
+        }else{
+            payload=NativeHintPlacement::Position(placement,screens[selected]);
+        }
+        packet.Insert(L"payload",payload);
         Put(data,L"title",NativeLevelTitle(label,value,muted));
+        if(dynamicPill){
+            data.Insert(L"dynamicPill",JsonValue::CreateBooleanValue(true));
+            Put(data,L"pillPriority",static_cast<double>(incomingPriority));
+            Put(data,L"pillHeight",dynamicPillH);
+        }
         if(levelKind==L"volume")data.Insert(L"muted",JsonValue::CreateBooleanValue(muted));
         if(text.size()>32768)text.resize(32768);Put(data,L"text",text);Put(data,L"value",value);Put(data,L"levelKind",std::wstring(levelKind));Put(data,L"levelLabel",label);Put(data,L"displayId",displayId);
+        if(widget==L"@magic/notifications"&&!notificationId.empty()){
+            auto otp=NativeExtractOtpCode(label,text);
+            if(!otp.empty())Put(data,L"otpCode",otp);
+        }
         Put(data,L"hintPlacementStamp",placementStamp);
         if(peripheral)for(auto key:{L"peripheral",L"reading",L"unit"})Put(data,key,Str(peripheral,key));
         data.Insert(L"openSource",JsonValue::CreateBooleanValue(!notificationId.empty()));
@@ -1148,8 +1254,12 @@ struct NativeShell
         Put(data,L"notificationIconKey",notificationIconKey);Put(data,L"notificationTime",notificationTime);
         data.Insert(L"browserNotification",JsonValue::CreateBooleanValue(browser));
         Put(data,L"sourceWidget",widget);data.Insert(L"canOpen",JsonValue::CreateBooleanValue(!widget.empty()));data.Insert(L"dark",JsonValue::CreateBooleanValue(Bool(snapshot,L"dark",Preview70Theme::systemDark)));
-        Put(data,L"duration",label==L"已复制图片"?1400:std::clamp(Num(ShellObject(snapshot,L"flyouts"),L"timeToShow",4)*1000,1000.,10000.));data.Insert(L"rows",JsonArray{});
-        Put(data,L"levelKind",std::wstring(levelKind));packet.Insert(L"data",data);packet.Insert(L"account",account);toast->passiveClick={};Icon sourceIcon;if(auto found=icons.find(notificationIconKey);found!=icons.end())sourceIcon=found->second;toast->Show(packet,sourceIcon);RequestIcons();
+        double pillDuration=dynamicPill
+            ?(value>=0?2000.:(!savedSnip&&notificationId.empty()?1800.:std::clamp(Num(ShellObject(snapshot,L"flyouts"),L"timeToShow",3.5)*1000,1500.,8000.)))
+            :(label==L"已复制图片"?1400.:std::clamp(Num(ShellObject(snapshot,L"flyouts"),L"timeToShow",4)*1000,1000.,10000.));
+        Put(data,L"duration",pillDuration);data.Insert(L"rows",JsonArray{});
+        Put(data,L"levelKind",std::wstring(levelKind));packet.Insert(L"data",data);packet.Insert(L"account",account);toast->passiveClick={};toast->passiveDismiss={};Icon sourceIcon;if(auto found=icons.find(notificationIconKey);found!=icons.end())sourceIcon=found->second;toast->Show(packet,sourceIcon);RequestIcons();
+        if(dynamicPill){toast->contextDismiss=[this]{RefreshDynamicPills();};RefreshDynamicPills();}
         auto owner=toast->life;
         if(value>=0)toast->flyoutAdjust=[this,owner,mode=levelKind,displayId](double n,bool feedback,NativePopup::FlyoutAcknowledgement done){
             auto self=owner?owner->owner:nullptr;if(!self||!self->visible){done(false,-1,{});return;}
@@ -1174,7 +1284,23 @@ struct NativeShell
             AllowSetForegroundWindow(static_cast<DWORD>(Num(bar->data,L"hostPid")));app.Request(r);
         };
         if(!widget.empty())toast->passiveClick=[act]{act(false);};
-        if(!notificationId.empty())toast->passiveCaptureCopy=[act]{act(true);};
+        if(!notificationId.empty()){
+            toast->passiveCaptureCopy=[act]{act(true);};
+            toast->passiveDismiss=[this,notificationId]{
+                dismissedNotifications.insert(notificationId);
+                RefreshDynamicPills();
+                if(bars.empty())return;
+                JsonObject command,r;
+                Put(command,L"id",std::wstring(L""));
+                Put(command,L"verb",std::wstring(L"notification-dismiss"));
+                Put(command,L"notificationId",notificationId);
+                auto b=bars.begin()->second.get();
+                Put(r,L"op",std::wstring(L"shell-command"));
+                Put(r,L"window",static_cast<double>(reinterpret_cast<UINT_PTR>(b->hwnd)));
+                r.Insert(L"command",command);
+                app.Request(r);
+            };
+        }
     }
     void ClearIcons()
     {
@@ -1596,7 +1722,7 @@ inline void NativeBar::Update(JsonObject const &snapshot, JsonObject const &scre
         PositionHiddenEdge();
     if(!dock&&(moved||previousDpi!=dpi))RefreshToolbarInk();
     if (!edge && (moved || previousDpi!=dpi || dockBackdropDirty || paintedTransparentToolbar!=TransparentToolbar() ||
-                  paintedFloatingIslands!=FloatingIslands() || presentationChanged || !surface))
+                  (paintedFloatingIslands!=FloatingIslands()||paintedIslandMask!=IslandPrefMask()) || presentationChanged || !surface))
         Draw();
     if(desktopReveal&&!wasOccluded&&!occlusionAnimating)RevealToolbarDesktop();
     if(dock&&dockEnterPending&&!edge){dockEnterPending=false;StartDockEntrance();}
@@ -1726,10 +1852,80 @@ inline void NativeBar::Layout()
                 float w=ItemWidth(item);PopupRow r;r.id=r.key=Str(item,L"id");r.label=Bool(item,L"clock")?ToolbarClock(data):Str(item,L"label");r.rect={start,padding/2,start+w,height-padding/2};r.enabled=Str(item,L"type")!=L"Extension"||Bool(item,L"extensionGranted");r.offscreen=r.rect.right<=0||r.rect.left>=width;
                 Put(item,L"section",std::wstring(section));rows.push_back(r);entries.push_back(item);start+=w;
                 if(!compound.empty()&&compound!=next)start+=padding/2;
-                if(i+1<values.size()&&(compound.empty()||compound!=next))start+=g;
+                if(i+1<values.size()&&(compound.empty()||compound!=next))start+=ToolbarItemGap(item,values[i+1]);
             }
             if(gi==1){if(!values.empty())start+=g;boundary(1);}
             cursor=start+g;
+        }
+        bool toastOwnsCenter=shell.externalPillActive||(shell.toast&&shell.toast->visible&&!shell.toast->dismissing&&shell.toast->DynamicPill());
+        if(!barDrag&&!toastOwnsCenter&&NativeDynamicPillEnabled(app.model.preferences)&&groups[1].empty()){
+            float leftEdge=2*padding+groupWidths[0],rightEdge=width-2*padding-groupWidths[2];
+            auto mediaObj=app.model.mediaData;
+            bool mediaPlaying=mediaObj&&Bool(mediaObj,L"available")&&Bool(mediaObj,L"hasSession")&&Num(mediaObj,L"status")==4;
+            std::wstring mediaLine=mediaPlaying?Str(mediaObj,L"lyricsText"):L"";
+            if(mediaPlaying&&mediaLine.empty())mediaLine=Str(mediaObj,L"title");
+            size_t unreadCount=0;
+            for(auto const &nk:data.GetNamedArray(L"notificationKeys",JsonArray{}))
+                if(nk.ValueType()==JsonValueType::String&&!shell.dismissedNotifications.contains(std::wstring(nk.GetString())))
+                    ++unreadCount;
+            std::wstring pillState=L"idle",pillLabel;
+            float pillW=84.f;
+            if(mediaPlaying&&!mediaLine.empty()){
+                pillState=L"media";pillLabel=mediaLine;
+                pillW=std::clamp(std::ceil(30.f+MeasureToolbarText(pillLabel,iconSize*.8f)+28.f),116.f,224.f);
+            }else if(unreadCount>0){
+                pillState=L"notify";pillLabel=std::to_wstring(unreadCount)+L" 条通知";
+                pillW=std::clamp(std::ceil(24.f+MeasureToolbarText(pillLabel,iconSize*.8f)+18.f),96.f,160.f);
+            }
+            bool showSplitBadge=(pillState==L"media"&&unreadCount>0);
+            float pillLeft=(width-pillW)*0.5f,pillRight=pillLeft+pillW;
+            if(showSplitBadge){
+                std::wstring badgeText=unreadCount>99?L"99+":std::to_wstring(unreadCount);
+                float badgeW=std::clamp(std::ceil(22.f+MeasureToolbarText(badgeText,iconSize*.78f)+10.f),40.f,64.f);
+                float splitGap=FloatingIslands()?(PillPaddingX()*2.f+6.f):6.f;
+                float totalW=pillW+splitGap+badgeW;
+                float combinedLeft=(width-totalW)*0.5f,combinedRight=combinedLeft+totalW;
+                if(!toolbarSequential&&combinedLeft>leftEdge+24.f&&combinedRight<rightEdge-24.f){
+                    PopupRow r;r.id=r.key=L"@dynamic-pill";r.control=L"dynamic-pill";
+                    r.label=pillLabel.empty()?L"通知中心":pillLabel;
+                    r.rect={combinedLeft,padding/2.f,combinedLeft+pillW,height-padding/2.f};r.enabled=true;r.offscreen=false;
+                    JsonObject e;Put(e,L"id",std::wstring(L"@dynamic-pill"));Put(e,L"section",std::wstring(L"center"));
+                    Put(e,L"pillState",pillState);Put(e,L"label",pillLabel);
+                    Put(e,L"tooltip",pillLabel+L" · 点击打开音乐控制");
+                    e.Insert(L"playing",JsonValue::CreateBooleanValue(true));
+                    e.Insert(L"hasNotifications",JsonValue::CreateBooleanValue(true));
+                    rows.push_back(r);entries.push_back(e);
+
+                    PopupRow b;b.id=b.key=L"@dynamic-pill-badge";b.control=L"dynamic-pill-badge";
+                    b.label=badgeText;
+                    b.rect={combinedLeft+pillW+splitGap,padding/2.f,combinedRight,height-padding/2.f};b.enabled=true;b.offscreen=false;
+                    JsonObject be;Put(be,L"id",std::wstring(L"@dynamic-pill-badge"));Put(be,L"section",std::wstring(L"center"));
+                    Put(be,L"pillState",std::wstring(L"notify-badge"));Put(be,L"label",badgeText);
+                    Put(be,L"tooltip",std::to_wstring(unreadCount)+L" 条未读通知 · 点击打开通知中心");
+                    be.Insert(L"hasNotifications",JsonValue::CreateBooleanValue(true));
+                    rows.push_back(b);entries.push_back(be);
+                }else if(!toolbarSequential&&pillLeft>leftEdge+24.f&&pillRight<rightEdge-24.f){
+                    PopupRow r;r.id=r.key=L"@dynamic-pill";r.control=L"dynamic-pill";
+                    r.label=pillLabel.empty()?L"通知中心":pillLabel;
+                    r.rect={pillLeft,padding/2.f,pillRight,height-padding/2.f};r.enabled=true;r.offscreen=false;
+                    JsonObject e;Put(e,L"id",std::wstring(L"@dynamic-pill"));Put(e,L"section",std::wstring(L"center"));
+                    Put(e,L"pillState",pillState);Put(e,L"label",pillLabel);
+                    Put(e,L"tooltip",pillLabel+L" · 点击打开音乐控制");
+                    e.Insert(L"playing",JsonValue::CreateBooleanValue(true));
+                    e.Insert(L"hasNotifications",JsonValue::CreateBooleanValue(true));
+                    rows.push_back(r);entries.push_back(e);
+                }
+            }else if(!toolbarSequential&&pillLeft>leftEdge+24.f&&pillRight<rightEdge-24.f){
+                PopupRow r;r.id=r.key=L"@dynamic-pill";r.control=L"dynamic-pill";
+                r.label=pillLabel.empty()?L"通知中心":pillLabel;
+                r.rect={pillLeft,padding/2.f,pillRight,height-padding/2.f};r.enabled=true;r.offscreen=false;
+                JsonObject e;Put(e,L"id",std::wstring(L"@dynamic-pill"));Put(e,L"section",std::wstring(L"center"));
+                Put(e,L"pillState",pillState);Put(e,L"label",pillLabel);
+                Put(e,L"tooltip",pillState==L"media"?(pillLabel+L" · 点击打开音乐控制"):L"中间动态药丸 · 点击打开通知中心");
+                e.Insert(L"playing",JsonValue::CreateBooleanValue(pillState==L"media"));
+                e.Insert(L"hasNotifications",JsonValue::CreateBooleanValue(unreadCount>0));
+                rows.push_back(r);entries.push_back(e);
+            }
         }
         if(barDrag)for(size_t i=0;i<dragEntries.size();++i){PopupRow r;r.id=r.key=Str(dragEntries[i],L"id");r.label=Str(dragEntries[i],L"label");r.control=L"drag-ghost";
             auto original=dragRects[i];float start=dragPointer-dragGrab+original.left;
@@ -1811,7 +2007,7 @@ inline void NativeBar::OrderSlots(std::vector<std::wstring> &order,std::vector<D
     for(size_t j=0;j<rows.size();++j){
         auto const &r=rows[j];
         if((!CompoundOwner(entries[j]).empty()&&!Bool(entries[j],L"compoundParent"))||r.control==L"drag-ghost"||
-           r.control==L"corner")continue;
+           r.control==L"corner"||r.control==L"dynamic-pill"||r.control==L"dynamic-pill-badge")continue;
         auto id=Str(entries[j],dock?L"key":L"module");
         if(id.empty())id=r.id;
         auto position=std::find(order.begin(),order.end(),id);
@@ -1849,7 +2045,7 @@ inline bool NativeBar::MoveToolbarDrag(float x,float y)
     bool started=!barDrag,changed=false;float oldScroll=barScroll;
     if(!barDrag){
         auto found=std::find_if(rows.begin(),rows.end(),[&](auto const &r){return r.id==downId;});if(found==rows.end())return false;
-        int i=static_cast<int>(found-rows.begin());if(found->id==NativeDockGroups::Separator||found->control==L"corner"||Str(entries[i],L"type")==L"Recovery"||Str(entries[i],L"key")==L"@magic/recovery-separator")return false;
+        int i=static_cast<int>(found-rows.begin());if(found->id==NativeDockGroups::Separator||found->control==L"corner"||found->control==L"dynamic-pill"||found->control==L"dynamic-pill-badge"||Str(entries[i],L"type")==L"Recovery"||Str(entries[i],L"key")==L"@magic/recovery-separator")return false;
         // Individual tray applications are reordered only inside the tray popup.
         // Never turn dragging one into a whole-module reorder or a later click.
         if(!dock&&Str(entries[i],L"type")==L"Tray"){pointerCancelled=true;downId.clear();down=-1;KillTimer(hwnd,98);return false;}
@@ -1982,8 +2178,8 @@ inline void NativeBar::PaintPreview70(ID2D1DeviceContext *c)
     }else if(FloatingIslands()){
         bool outline=Bool(app.model.preferences,L"toolbarOutline",true);
         float ir=IslandRadius();
-        for(int i=0;i<3;++i)if(islandPresent[i])
-            p.Material(islandRects[i],NativeMaterial::Bar,Glass(),ir,outline);
+        for(auto const &irRect:islandRects)
+            p.Material(irRect,NativeMaterial::Bar,Glass(),ir,outline);
     }else if(!TransparentToolbar()){
         p.Material({0,0,width,height},NativeMaterial::Bar,Glass(),radius,Bool(app.model.preferences,L"toolbarOutline",true));
     }
@@ -2009,7 +2205,7 @@ inline void NativeBar::Draw()
     // Do not apply a delayed sample from the previous surface or monitor.
     if(!dock&&paintedTransparentToolbar!=TransparentToolbar())RefreshToolbarInk();
     if(!dock)ComputeToolbarIslands();
-    paintedTransparentToolbar=TransparentToolbar();paintedFloatingIslands=FloatingIslands();dark=app.model.synthetic?Bool(data,L"dark",Preview70Theme::systemDark):Preview70Theme::systemDark;ScheduleToolbarContrast();
+    paintedTransparentToolbar=TransparentToolbar();paintedFloatingIslands=FloatingIslands();paintedIslandMask=IslandPrefMask();dark=app.model.synthetic?Bool(data,L"dark",Preview70Theme::systemDark):Preview70Theme::systemDark;ScheduleToolbarContrast();
     if(dock&&dockBackdropDirty){if(materialVisual){materialVisual.Brush(nullptr);materialVisual.Comment(L"");}dockBackdropDirty=false;}
     auto tier=dock?NativeMaterial::Dock:NativeMaterial::Bar;
     auto glassParent=dockBodyLayer?dockBodyLayer:toolbarRoot;
@@ -2017,11 +2213,14 @@ inline void NativeBar::Draw()
         ReleaseNativeGlass(glassParent,materialVisual);
         float ir=IslandRadius();
         bool lowPower=NativeLowPower(app.model);
-        for(int i=0;i<3;++i)
+        while(islandVisuals.size()>islandRects.size()){ReleaseNativeGlass(glassParent,islandVisuals.back());islandVisuals.pop_back();}
+        while(islandVisuals.size()<islandRects.size())islandVisuals.push_back(nullptr);
+        for(size_t i=0;i<islandRects.size();++i)
             SyncNativeGlass(app.graphics,hwnd,glassParent,islandVisuals[i],islandRects[i],dpi/96,ir,NativeMaterial::Bar,
-                islandPresent[i]&&!lowPower,visual,0,dark);
+                !lowPower,visual,0,dark);
     }else{
         for(auto &iv:islandVisuals)ReleaseNativeGlass(glassParent,iv);
+        islandVisuals.clear();
         SyncNativeGlass(app.graphics,hwnd,glassParent,materialVisual,{0,0,width,height},dpi/96,CornerRadius(),tier,
             (dock||!paintedTransparentToolbar)&&!NativeLowPower(app.model),visual,0,dark);
     }
@@ -2254,6 +2453,18 @@ inline void NativeBar::Activate(int index)
             return;
         }
     }
+    if(!dock&&index>=0&&index<static_cast<int>(rows.size())&&(rows[index].control==L"dynamic-pill"||rows[index].control==L"dynamic-pill-badge")){
+        JsonObject command,req;
+        Put(command,L"id",std::wstring(L""));
+        bool openMedia=rows[index].control==L"dynamic-pill"&&Str(entries[index],L"pillState")==L"media";
+        Put(command,L"widget",std::wstring(openMedia?L"@magic/media-popup":L"@magic/notifications"));
+        Put(req,L"op",std::wstring(L"shell-command"));
+        Put(req,L"window",static_cast<double>(reinterpret_cast<UINT_PTR>(hwnd)));
+        req.Insert(L"command",command);
+        AllowSetForegroundWindow(static_cast<DWORD>(Num(data,L"hostPid")));
+        app.Request(req);
+        return;
+    }
     if(!dock&&index>=0&&index<static_cast<int>(entries.size())&&Bool(entries[index],L"passive"))return;
     if(dock)shell.HidePreview(this);
     Send(index);
@@ -2270,7 +2481,7 @@ inline void NativeBar::Menu(int index,bool refresh,std::optional<POINT> client)
 {
     if(index>=0&&index<static_cast<int>(entries.size())&&(Str(entries[index],L"type")==L"Recovery"||Str(entries[index],L"key")==L"@magic/recovery-separator"))return;
     bool valid=index>=0&&index<static_cast<int>(entries.size());
-    if(valid&&!dock&&(rows[index].control==L"corner"||rows[index].control==L"bar-separator"))valid=false;
+    if(valid&&!dock&&(rows[index].control==L"corner"||rows[index].control==L"bar-separator"||rows[index].control==L"dynamic-pill"||rows[index].control==L"dynamic-pill-badge"))valid=false;
     if(valid&&!dock&&Str(entries[index],L"type")==L"Tray"){
         Send(index,L"context");return;
     }
@@ -2631,7 +2842,7 @@ inline LRESULT NativeBar::HandleMessage(HWND window,UINT message,WPARAM w,LPARAM
                 float radius=self->CornerRadius();
                 if(!NativeContour::RoundedContains(self->DockHoverBody(),radius,x,y)&&self->Hit(x,y)<0)return HTTRANSPARENT;return HTCLIENT;}
             if(!self->dock&&!self->edge&&self->FloatingIslands()){POINT point{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(window,&point);float x=point.x*96/self->dpi,y=point.y*96/self->dpi;
-                bool inside=false;for(int i=0;i<3;++i)if(self->islandPresent[i]&&x>=self->islandRects[i].left-2&&x<=self->islandRects[i].right+2&&y>=self->islandRects[i].top-2&&y<=self->islandRects[i].bottom+2){inside=true;break;}
+                bool inside=false;for(auto const &irRect:self->islandRects)if(x>=irRect.left-2&&x<=irRect.right+2&&y>=irRect.top-2&&y<=irRect.bottom+2){inside=true;break;}
                 if(!inside&&self->Hit(x,y)<0)return HTTRANSPARENT;return HTCLIENT;}break;
         case NativeToolbarContrastWork::Message:self->FinishToolbarContrast(w);return 0;
         case WM_APP+21:

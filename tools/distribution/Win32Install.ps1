@@ -18,20 +18,22 @@ function Stop-MagicCustomRuntime([string]$Target,[switch]$CurrentSessionOnly) {
             }
         }
     }
-    $monitorPath=Join-Path $Target 'MagicMonitorPlugin.exe'
     $currentSession=[Diagnostics.Process]::GetCurrentProcess().SessionId
-    foreach($proc in @(Get-Process -Name 'MagicMonitorPlugin' -ErrorAction SilentlyContinue)){
-        if($CurrentSessionOnly -and $proc.SessionId -ne $currentSession){continue}
-        try{
-            $id=[MagicCommunity.Setup.InstallNative]::ReadProcess($proc.Id)
-            if($id -and $id.Path -ieq $monitorPath){
-                Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-                $wait=[Diagnostics.Stopwatch]::StartNew()
-                while($wait.ElapsedMilliseconds -lt 3000 -and (Get-Process -Id $proc.Id -ErrorAction SilentlyContinue)){
-                    Start-Sleep -Milliseconds 150
+    foreach($name in @('MagicMonitorPlugin','MagicAiQuotaPlugin')){
+        $pluginPath=Join-Path $Target ($name+'.exe')
+        foreach($proc in @(Get-Process -Name $name -ErrorAction SilentlyContinue)){
+            if($CurrentSessionOnly -and $proc.SessionId -ne $currentSession){continue}
+            try{
+                $id=[MagicCommunity.Setup.InstallNative]::ReadProcess($proc.Id)
+                if($id -and $id.Path -ieq $pluginPath){
+                    Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+                    $wait=[Diagnostics.Stopwatch]::StartNew()
+                    while($wait.ElapsedMilliseconds -lt 3000 -and (Get-Process -Id $proc.Id -ErrorAction SilentlyContinue)){
+                        Start-Sleep -Milliseconds 150
+                    }
                 }
-            }
-        }catch{}
+            }catch{}
+        }
     }
 }
 try {

@@ -15,11 +15,12 @@ internal static class CommunityUpdateTests
         using(var cancelled=new CancellationTokenSource()){cancelled.Cancel();try{source.Check(cancelled.Token).GetAwaiter().GetResult();throw new Exception("cancel ignored");}catch(OperationCanceledException){Expect(true,"source cancellation");}}
         CheckGitHub(Expect);
         CheckDualSource(Expect);
+        CheckGitee(Expect);
         CheckInterconnect(Expect);
         CommunityContactWindow.CheckContact(output,Expect);
         var release=new CommunityRelease("test-only.1","新增：检查更新窗口\n优化：通知折叠与连续滑动\n修复：所有内容均为离屏测试数据",new("https://github.com/fixture/project/releases/tag/test"));
         CommunityUpdateWindow.ValidateRelease(release);Expect(true,"valid HTTPS GitHub release");
-        foreach(string url in new[]{"http://github.com/a/b","https://github.com.evil.test/a","file:///C:/test.exe","https://user@github.com/a/b"}){
+        foreach(string url in new[]{"http://github.com/a/b","https://github.com.evil.test/a","https://gitee.com.evil.test/a","file:///C:/test.exe","https://user@github.com/a/b"}){
             try{CommunityUpdateWindow.ValidateRelease(release with{Page=new(url)});throw new Exception("unsafe URL accepted");}catch(InvalidDataException){Expect(true,"reject "+url);}
         }
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
@@ -40,6 +41,38 @@ internal static class CommunityUpdateTests
     private sealed class Handler(Func<HttpRequestMessage,CancellationToken,Task<HttpResponseMessage>> send):HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancellation)=>send(request,cancellation);
+    }
+    private static void CheckGitee(Action<bool,string> expect)
+    {
+        var giteeOk=new CommunityRelease("v0.8.2-r3-custom.2","更新说明",new("https://gitee.com/gnakm/honor-magic-visual-community/releases/tag/v0.8.2-r3-custom.2"),new("https://gitee.com/gnakm/honor-magic-visual-community/releases/download/v0.8.2-r3-custom.2/setup.exe"));
+        CommunityUpdateWindow.ValidateRelease(giteeOk);expect(true,"valid HTTPS Gitee release");
+
+        string giteeBody=JsonSerializer.Serialize(new[]{new{
+            tag_name="v0.8.2-r3-custom.2",prerelease=true,body="Gitee 新版说明",
+            assets=new[]{new{name="MagicCommunity-Setup-0.8.2.5-x64-unsigned.exe",browser_download_url="https://gitee.com/gnakm/honor-magic-visual-community/releases/download/v0.8.2-r3-custom.2/MagicCommunity-Setup-0.8.2.5-x64-unsigned.exe"}}
+        }});
+        using(var http=new HttpClient(new Handler((request,_)=>{
+            expect(request.RequestUri==GiteeCommunityUpdateSource.GiteeApiUrl,"Gitee source hits Gitee Releases API first");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(giteeBody)});
+        }))){
+            var result=new GiteeCommunityUpdateSource(http,"0.8.2-r3-custom.1").Check(CancellationToken.None).GetAwaiter().GetResult();
+            expect(result.State==CommunityUpdateState.Available&&result.Release?.Download is not null&&result.Release.Download.Host=="gitee.com","Gitee extracts installer download URL");
+        }
+
+        int calls=0;
+        string ghBody=JsonSerializer.Serialize(new[]{new{
+            tag_name="v0.8.2-r3-custom.2",prerelease=true,draft=false,body="GitHub Fork 备用",
+            assets=new[]{new{name="MagicCommunity-Setup-0.8.2.5-x64-unsigned.exe",browser_download_url="https://github.com/genmwang3-sudo/honor-magic-visual-community/releases/download/v0.8.2-r3-custom.2/MagicCommunity-Setup-0.8.2.5-x64-unsigned.exe"}}
+        }});
+        using(var http=new HttpClient(new Handler((request,_)=>{
+            calls++;
+            if(calls==1)return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable){Content=new StringContent("")});
+            expect(request.RequestUri!.Host=="api.github.com"&&request.RequestUri.AbsolutePath.Contains(GiteeCommunityUpdateSource.FallbackGitHubRepository),"Gitee failure falls back to GitHub fork");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(ghBody)});
+        }))){
+            var result=new GiteeCommunityUpdateSource(http,"0.8.2-r3-custom.1").Check(CancellationToken.None).GetAwaiter().GetResult();
+            expect(calls==2&&result.State==CommunityUpdateState.Available&&result.Release?.Download?.Host=="github.com","Gitee fallback detects available GitHub fork release");
+        }
     }
     private static void CheckDualSource(Action<bool,string> expect)
     {

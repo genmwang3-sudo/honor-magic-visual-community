@@ -49,8 +49,11 @@ internal sealed class CommandPaletteWindow : CommunityWindow
     private readonly Border clipRail = new();
     private readonly Button railPasteBtn = new();
     private readonly Button railCopyBtn = new();
+    private readonly Button railOcrBtn = new();
     private readonly Button railPinBtn = new();
     private readonly Button railDeleteBtn = new();
+    private CancellationTokenSource? ocrCancellation;
+    private bool ocrBusy;
 
     private Brush ink, muted, accent, accentSoft, itemHover, divider, popupSurface, danger, cardEdge, clipChipBg;
     private bool dark;
@@ -324,10 +327,15 @@ internal sealed class CommandPaletteWindow : CommunityWindow
         StyleRailButton(railCopyBtn, "copy", "仅复制", null);
         railCopyBtn.Margin = new(0, 0, 0, 8);
         railCopyBtn.Click += (_, _) => CopySelectedOnly();
+        StyleRailButton(railOcrBtn, "scan-line", "识别图片文字 (OCR)", null);
+        railOcrBtn.Margin = new(0, 0, 0, 8);
+        railOcrBtn.Visibility = Visibility.Collapsed;
+        railOcrBtn.Click += (_, _) => _ = OcrSelectedImageAsync();
         StyleRailButton(railPinBtn, "pin", "收藏 (Ctrl+P)", null);
         railPinBtn.Click += (_, _) => TogglePinSelected();
         railTop.Children.Add(railPasteBtn);
         railTop.Children.Add(railCopyBtn);
+        railTop.Children.Add(railOcrBtn);
         railTop.Children.Add(railPinBtn);
         railDock.Children.Add(railTop);
         clipRail.Child = railDock;
@@ -525,6 +533,7 @@ internal sealed class CommandPaletteWindow : CommunityWindow
 
     internal void Dismiss(bool immediate = false)
     {
+        ocrCancellation?.Cancel();
         if (!IsVisible || isDismissing)
         {
             if (!IsVisible)
@@ -1206,6 +1215,66 @@ internal sealed class CommandPaletteWindow : CommunityWindow
         railCopyBtn.IsEnabled = has;
         railPinBtn.IsEnabled = has;
         railDeleteBtn.IsEnabled = has;
+        bool isImage = has && currentClips[clipListBox.SelectedIndex] is { Kind: "image" } img && File.Exists(img.ImagePath);
+        railOcrBtn.Visibility = isImage ? Visibility.Visible : Visibility.Collapsed;
+        railOcrBtn.IsEnabled = isImage && !ocrBusy;
+    }
+
+    private async Task OcrSelectedImageAsync()
+    {
+        if (ocrBusy || mode != CommandPaletteMode.Clipboard) return;
+        int idx = clipListBox.SelectedIndex;
+        if (idx < 0 || idx >= currentClips.Count) return;
+        var entry = currentClips[idx];
+        if (entry.Kind != "image" || string.IsNullOrWhiteSpace(entry.ImagePath) || !File.Exists(entry.ImagePath))
+            return;
+
+        ocrBusy = true;
+        UpdateRailState();
+        ocrCancellation?.Cancel();
+        ocrCancellation?.Dispose();
+        var cts = new CancellationTokenSource();
+        ocrCancellation = cts;
+        try
+        {
+            controller.SetStatus("正在识别图片文字…");
+            BitmapImage? image = await Task.Run(() =>
+            {
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.UriSource = new Uri(entry.ImagePath, UriKind.Absolute);
+                bmp.EndInit();
+                bmp.Freeze();
+                return bmp;
+            }, cts.Token).ConfigureAwait(true);
+
+            var page = await NativeSnipOcr.Recognize(image, cts.Token).ConfigureAwait(true);
+            string text = page.Text.Trim();
+            if (text.Length == 0)
+            {
+                controller.SetStatus("未识别到文字内容。");
+                return;
+            }
+            Clipboard.SetText(text);
+            controller.SetStatus($"已识别并复制 {text.Length} 字");
+        }
+        catch (OperationCanceledException) { }
+        catch (NativeSnipOcr.Problem problem)
+        {
+            controller.SetStatus(problem.Message);
+        }
+        catch (Exception error)
+        {
+            controller.SetStatus("文字识别失败：" + error.Message);
+        }
+        finally
+        {
+            if (ReferenceEquals(ocrCancellation, cts)) ocrCancellation = null;
+            cts.Dispose();
+            ocrBusy = false;
+            UpdateRailState();
+        }
     }
 
     private void ActivateSelected(bool runAsAdmin)

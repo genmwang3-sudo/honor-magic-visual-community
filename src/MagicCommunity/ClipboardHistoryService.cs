@@ -48,6 +48,8 @@ internal sealed class ClipboardHistoryService : IDisposable
     private uint lastSequence;
 
     internal event Action? Changed;
+    internal event Action<ClipboardEntry>? ImageCaptured;
+    internal event Action<ClipboardEntry>? EntryCaptured;
 
     internal ClipboardHistoryService(string root)
     {
@@ -175,7 +177,7 @@ internal sealed class ClipboardHistoryService : IDisposable
                     if (!singleImageWithBitmap)
                     {
                         string summary = files.Count == 1 ? Path.GetFileName(files[0]) : $"{Path.GetFileName(files[0])} 等 {files.Count} 个文件";
-                        AddEntry(new ClipboardEntry
+                        var fileEntry = new ClipboardEntry
                         {
                             Id = Guid.NewGuid().ToString("N"),
                             Kind = "files",
@@ -184,7 +186,9 @@ internal sealed class ClipboardHistoryService : IDisposable
                             Hash = HashString("files:" + string.Join("|", files)),
                             CreatedUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                             SourceApp = sourceApp
-                        });
+                        };
+                        AddEntry(fileEntry);
+                        EntryCaptured?.Invoke(fileEntry);
                         return;
                     }
                 }
@@ -202,7 +206,7 @@ internal sealed class ClipboardHistoryService : IDisposable
                         Directory.CreateDirectory(imageDir);
                         string path = Path.Combine(imageDir, hash + ".png");
                         if (!File.Exists(path)) File.WriteAllBytes(path, bytes);
-                        AddEntry(new ClipboardEntry
+                        var imgEntry = new ClipboardEntry
                         {
                             Id = Guid.NewGuid().ToString("N"),
                             Kind = "image",
@@ -213,7 +217,10 @@ internal sealed class ClipboardHistoryService : IDisposable
                             SourceApp = sourceApp,
                             ImageWidth = img.PixelWidth,
                             ImageHeight = img.PixelHeight
-                        });
+                        };
+                        AddEntry(imgEntry);
+                        ImageCaptured?.Invoke(imgEntry);
+                        EntryCaptured?.Invoke(imgEntry);
                         return;
                     }
                 }
@@ -224,7 +231,7 @@ internal sealed class ClipboardHistoryService : IDisposable
                 if (text.Length > MaxTextLength) text = text[..MaxTextLength];
                 string trimmed = text.Trim();
                 string kind = Uri.TryCreate(trimmed, UriKind.Absolute, out var u) && u.Scheme is "http" or "https" ? "link" : "text";
-                AddEntry(new ClipboardEntry
+                var textEntry = new ClipboardEntry
                 {
                     Id = Guid.NewGuid().ToString("N"),
                     Kind = kind,
@@ -232,7 +239,9 @@ internal sealed class ClipboardHistoryService : IDisposable
                     Hash = HashString("txt:" + text),
                     CreatedUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                     SourceApp = sourceApp
-                });
+                };
+                AddEntry(textEntry);
+                EntryCaptured?.Invoke(textEntry);
             }
         }
         catch (COMException)

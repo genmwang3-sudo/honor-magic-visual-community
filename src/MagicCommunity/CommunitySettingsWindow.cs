@@ -871,10 +871,26 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
             NativeSettingsMotion.Reveal? mask=null;
             NativeSettingsMotion.Reveal? hideDelay = null;
             NativeSettingsMotion.Reveal? transparentSection = null;
-            Row(topbar,"悬浮玻璃岛顶栏",subtitle:"将顶部栏拆分为左/中/右三个悬浮圆角玻璃岛，空白处穿透点击",control:Toggle(preferences.ToolbarFloatingIslands,v=>{
+            NativeSettingsMotion.Reveal? dynamicPillSection = null;
+            ToggleButton? dynamicPillToggle = null;
+            Row(topbar,"悬浮玻璃岛顶栏",subtitle:"左右主岛搭配独立功能药丸，空白处穿透点击",control:Toggle(preferences.ToolbarFloatingIslands,v=>{
                 preferences.ToolbarFloatingIslands=v;
+                if(!v){
+                    preferences.DynamicCenterPill=false;
+                    if(dynamicPillToggle is not null)dynamicPillToggle.IsChecked=false;
+                }
                 transparentSection?.SetVisible(!v,MotionAllowed);
+                dynamicPillSection?.SetVisible(v,MotionAllowed);
             }));
+            var pillRows = new StackPanel();
+            pillRows.Children.Add(Divider());
+            var pillContent = new StackPanel();
+            dynamicPillToggle = Toggle(preferences.EffectiveDynamicCenterPill, v => preferences.DynamicCenterPill = v);
+            Row(pillContent,"中间动态药丸",subtitle:"顶部居中动态显示音量、亮度、输入法、通知与复制内容，遵循「通知与提示」开关",
+                control:dynamicPillToggle);
+            pillRows.Children.Add(pillContent);
+            dynamicPillSection = new(pillRows, preferences.ToolbarFloatingIslands);
+            topbar.Children.Add(dynamicPillSection.Host);
             Row(topbar, "顶栏自动隐藏", subtitle: "最大化应用时收起。鼠标触碰屏幕顶部时，顶栏覆盖在应用上方。",
                 control: Toggle(preferences.ToolbarAutoHideOnMaximize, value =>
                 {

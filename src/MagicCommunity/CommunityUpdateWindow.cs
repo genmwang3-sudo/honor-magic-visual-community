@@ -35,7 +35,7 @@ internal sealed class CommunityUpdateWindow:CommunityWindow
     }
     internal CommunityUpdateWindow(ICommunityUpdateSource? source=null,bool? dark=null):this(source,dark,null){}
     private CommunityUpdateWindow(ICommunityUpdateSource? source,bool? dark,string? preferenceRoot){
-        this.source=source??new GitHubCommunityUpdateSource();this.preferenceRoot=preferenceRoot;previewTheme=dark;theme=new(dark);theme.Apply(this);
+        this.source=source??new GiteeCommunityUpdateSource();this.preferenceRoot=preferenceRoot;previewTheme=dark;theme=new(dark);theme.Apply(this);
         NativeWindowMaterial.WatchPreference(this,preferenceRoot,ApplyMaterial);
         Title="检查更新";Width=480;Height=520;MinWidth=380;MinHeight=420;ResizeMode=ResizeMode.CanResize;WindowStartupLocation=WindowStartupLocation.CenterScreen;
         Background=Brushes.Transparent;
@@ -43,7 +43,7 @@ internal sealed class CommunityUpdateWindow:CommunityWindow
         var root=new DockPanel{Margin=new(24,12,24,24)};chrome.Child=root;chrome.CornerRadius=new(NativeWpfTheme.FloatingRadius);Content=chrome;
         var footer=new StackPanel{HorizontalAlignment=HorizontalAlignment.Center,Margin=new(0,14,0,0)};DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);
         button.Content="检查更新";button.Width=210;button.Height=40;button.Foreground=Brushes.White;button.SetResourceReference(Control.BackgroundProperty,NativeWpfTheme.AccentKey(theme.Dark));button.BorderThickness=new(0);button.Click+=async(_,_)=>{if(result?.State==CommunityUpdateState.Available)OpenRelease();else await Check();};footer.Children.Add(button);
-        releaseLink.Content="GitHub 发布页 ↗";releaseLink.Height=28;releaseLink.Margin=new(0,6,0,0);releaseLink.Background=Brushes.Transparent;releaseLink.BorderThickness=new(0);releaseLink.Foreground=theme.Ink;releaseLink.Click+=(_,_)=>OpenPage(GitHubCommunityUpdateSource.ReleasesPage);footer.Children.Add(releaseLink);
+        releaseLink.Content="Gitee 发布页 ↗";releaseLink.Height=28;releaseLink.Margin=new(0,6,0,0);releaseLink.Background=Brushes.Transparent;releaseLink.BorderThickness=new(0);releaseLink.Foreground=theme.Ink;releaseLink.Click+=(_,_)=>OpenPage(GiteeCommunityUpdateSource.ReleasesPage);footer.Children.Add(releaseLink);
         var body=new Grid();body.RowDefinitions.Add(new(){Height=GridLength.Auto});body.RowDefinitions.Add(new(){Height=new(1,GridUnitType.Star)});root.Children.Add(body);
         var heading=new StackPanel{MaxWidth=400,Margin=new(0,35,0,0),HorizontalAlignment=HorizontalAlignment.Center};body.Children.Add(heading);
         var image=new BitmapImage();image.BeginInit();image.CacheOption=BitmapCacheOption.OnLoad;image.UriSource=new("pack://application:,,,/MagicCommunity;component/UpdateIcon.png");image.DecodePixelWidth=180;image.EndInit();image.Freeze();heading.Children.Add(new Image{Source=image,Width=90,Height=90,Stretch=Stretch.Uniform,Margin=new(0,0,0,24)});
@@ -58,8 +58,9 @@ internal sealed class CommunityUpdateWindow:CommunityWindow
     private IntPtr MaterialMessage(IntPtr h,int m,IntPtr w,IntPtr l,ref bool handled){if(m is 0x1a or 0x218 or 0x31a or 0x320)ApplyMaterial();return IntPtr.Zero;}
     private void ApplyMaterial(){theme=new(previewTheme);chrome.Background=NativeWindowMaterial.Background(this,theme,NativeWindowMaterial.Preference(preferenceRoot));status.Foreground=releaseLink.Foreground=theme.Ink;detail.Foreground=theme.Muted;version.Foreground=theme.Muted;releasePanel.Background=theme.WindowCard;if(result is {} current)Paint(current);}
     internal static void ValidateRelease(CommunityRelease release){
-        static bool Github(Uri uri)=>uri.IsAbsoluteUri&&uri.Scheme==Uri.UriSchemeHttps&&uri.Host.Equals("github.com",StringComparison.OrdinalIgnoreCase)&&string.IsNullOrEmpty(uri.UserInfo);
-        if(string.IsNullOrWhiteSpace(release.Version)||release.Version.Length>80||release.Notes.Length>65536||!Github(release.Page)||release.Download is {} download&&!Github(download))throw new InvalidDataException("更新信息或 GitHub 链接无效。");
+        static bool TrustedHost(Uri uri)=>uri.IsAbsoluteUri&&uri.Scheme==Uri.UriSchemeHttps&&string.IsNullOrEmpty(uri.UserInfo)&&
+            (uri.Host.Equals("gitee.com",StringComparison.OrdinalIgnoreCase)||uri.Host.Equals("github.com",StringComparison.OrdinalIgnoreCase));
+        if(string.IsNullOrWhiteSpace(release.Version)||release.Version.Length>80||release.Notes.Length>65536||!TrustedHost(release.Page)||release.Download is {} download&&!TrustedHost(download))throw new InvalidDataException("更新信息或发布页链接无效。");
     }
     private async Task Check(){
         if(checking)return;checking=true;Paint(new(CommunityUpdateState.Checking));

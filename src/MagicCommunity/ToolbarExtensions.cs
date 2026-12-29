@@ -48,7 +48,7 @@ internal sealed class ToolbarExtensions : IAsyncDisposable
     private readonly Dictionary<string,string> statuses=new(StringComparer.Ordinal);
     private readonly List<Task> retiring=[];
     private bool toolbarPresent,preferencesReadOnly;
-    private FileSystemWatcher? watcher;private Task worker=Task.CompletedTask;private int closed;private Process? bundledMonitor;
+    private FileSystemWatcher? watcher;private Task worker=Task.CompletedTask;private int closed;private Process? bundledMonitor,bundledAiQuota;
     internal ToolbarExtensions(string dataDirectory,Action changed,Action<string,object> log,Action<string,string,string?> writePreferences,string? discoveryRoot=null){
         root=Path.GetFullPath(discoveryRoot??DefaultDiscoveryRoot());
         preferencesPath=Path.Combine(dataDirectory,"extensions-v1.json");this.changed=changed;this.log=log;this.writePreferences=writePreferences;
@@ -58,7 +58,7 @@ internal sealed class ToolbarExtensions : IAsyncDisposable
             setupStage="watcher";watcher=new(root,"manifest.json"){IncludeSubdirectories=true,NotifyFilter=NotifyFilters.FileName|NotifyFilters.DirectoryName|NotifyFilters.LastWrite|NotifyFilters.Size};
             watcher.Created+=Watch;watcher.Changed+=Watch;watcher.Deleted+=Watch;watcher.Renamed+=Watch;watcher.Error+=(_,_)=>Pulse();watcher.EnableRaisingEvents=true;
             worker=Task.Run(Work);Pulse();
-            if(discoveryRoot is null)StartBundledMonitor();
+            if(discoveryRoot is null){StartBundledMonitor();StartBundledAiQuota();}
         }catch(Exception e)when(e is not OutOfMemoryException){
             var now=DateTimeOffset.UtcNow;discovery=new(0,now,now,0,0,0,0,false,"unavailable",setupStage+":"+DiscoveryError(e),[],null);
             log("toolbar_extensions_unavailable",new{stage=setupStage,code=discovery.Error});watcher?.Dispose();watcher=null;preferencesReadOnly=true;
@@ -74,6 +74,18 @@ internal sealed class ToolbarExtensions : IAsyncDisposable
             log("toolbar_bundled_monitor_started",new{pid=bundledMonitor?.Id});
         }catch(Exception e)when(e is not OutOfMemoryException){
             log("toolbar_bundled_monitor_failed",new{type=e.GetType().Name});
+        }
+    }
+    private void StartBundledAiQuota(){
+        try{
+            string exe=Path.Combine(AppContext.BaseDirectory,"MagicAiQuotaPlugin.exe");
+            if(!File.Exists(exe))return;
+            var info=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=AppContext.BaseDirectory};
+            if(Environment.ProcessPath is {Length:>0} host){info.ArgumentList.Add("--host-image");info.ArgumentList.Add(host);}
+            bundledAiQuota=Process.Start(info);
+            log("toolbar_bundled_ai_quota_started",new{pid=bundledAiQuota?.Id});
+        }catch(Exception e)when(e is not OutOfMemoryException){
+            log("toolbar_bundled_ai_quota_failed",new{type=e.GetType().Name});
         }
     }
     internal static string FromSource(string source)=>source.StartsWith(SourcePrefix,StringComparison.Ordinal)&&ToolbarProtocol.ValidId(source[SourcePrefix.Length..])?source[SourcePrefix.Length..]:"";
@@ -312,6 +324,8 @@ internal sealed class ToolbarExtensions : IAsyncDisposable
         if(Interlocked.Exchange(ref closed,1)!=0)return;
         var monitor=Interlocked.Exchange(ref bundledMonitor,null);
         if(monitor is not null){try{if(!monitor.HasExited)monitor.Kill();}catch{}finally{monitor.Dispose();}}
+        var aiQuota=Interlocked.Exchange(ref bundledAiQuota,null);
+        if(aiQuota is not null){try{if(!aiQuota.HasExited)aiQuota.Kill();}catch{}finally{aiQuota.Dispose();}}
         watcher?.Dispose();stop.Cancel();changes.Writer.TryComplete();Slot[] active;lock(gate){active=slots.Values.ToArray();slots.Clear();}foreach(var slot in active)slot.Stop.Cancel();
         try{await worker;Task[] old;lock(gate)old=retiring.ToArray();await Task.WhenAll(active.Select(Release).Concat(old));}finally{
             connecting.Dispose();stop.Dispose();

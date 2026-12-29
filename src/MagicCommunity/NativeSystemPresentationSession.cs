@@ -346,7 +346,7 @@ internal sealed class NativeSystemPresentationSession : IAsyncDisposable
         }
         Volatile.Write(ref published, new(configuration,snapshot,new Dictionary<string,JsonElement>(providers)) { SystemSample = systemSample, SystemSampleAt = systemSampleAt });
         var view = NativeSystemPresentation.Project(snapshot, configuration, providers, interactive, backend.ProcessId, systemSample, displayIdentities,SettingsDock);
-        // IME switch popup notice intentionally suppressed; topbar magic.keyboard keeps live state.
+        if (inputNotice.Current is not null) view["inputNotice"] = inputNotice.Current.DeepClone();
         var errors = new JsonObject(); foreach (var (key, value) in failures) errors[key] = value;
         view["providerFailures"] = errors;
         return view;

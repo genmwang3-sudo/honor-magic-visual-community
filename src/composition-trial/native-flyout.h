@@ -3,6 +3,67 @@ inline std::wstring NativeLevelTitle(std::wstring const &label,double value,bool
     if(value<0)return label;
     return (muted?std::wstring(L"已静音 ·"):label)+L" "+std::to_wstring(static_cast<int>(std::lround(value*100)))+L"%";
 }
+inline std::wstring NativeExtractOtpCode(std::wstring const &title,std::wstring const &body){
+    std::wstring text=title+L" "+body;
+    std::wstring lower=text;
+    for(auto &ch:lower)if(ch>=L'A'&&ch<=L'Z')ch=static_cast<wchar_t>(ch-L'A'+L'a');
+    static wchar_t const *const keywords[]={
+        L"验证码",L"校验码",L"动态码",L"登录码",L"安全码",L"确认码",L"一次性密码",L"口令",
+        L"verification code",L"security code",L"auth code",L"login code",L"one-time",
+        L"passcode",L"otp",L"code is",L"code:",L"code："
+    };
+    bool hasKeyword=false;
+    for(auto kw:keywords){if(lower.find(kw)!=std::wstring::npos){hasKeyword=true;break;}}
+    if(!hasKeyword)return L"";
+    auto isAlphaNum=[](wchar_t c){
+        return (c>=L'0'&&c<=L'9')||(c>=L'a'&&c<=L'z')||(c>=L'A'&&c<=L'Z');
+    };
+    for(size_t i=0;i<text.size();){
+        if(text[i]<L'0'||text[i]>L'9'){++i;continue;}
+        size_t j=i;while(j<text.size()&&text[j]>=L'0'&&text[j]<=L'9')++j;
+        size_t len=j-i;
+        bool leftOk=(i==0)||!isAlphaNum(text[i-1]);
+        bool rightOk=(j==text.size())||!isAlphaNum(text[j]);
+        if(leftOk&&rightOk&&len>=4&&len<=8){
+            std::wstring candidate=text.substr(i,len);
+            if(len==4){
+                int num=std::stoi(candidate);
+                if(num>=1900&&num<=2099){
+                    size_t back=i>12?i-12:0;
+                    std::wstring ctx=lower.substr(back,i-back);
+                    bool nearKeyword=(ctx.find(L':')!=std::wstring::npos||ctx.find(L'：')!=std::wstring::npos);
+                    if(!nearKeyword){
+                        for(auto kw:keywords){if(ctx.find(kw)!=std::wstring::npos){nearKeyword=true;break;}}
+                    }
+                    if(!nearKeyword){i=j;continue;}
+                }
+            }
+            return candidate;
+        }
+        i=j;
+    }
+    return L"";
+}
+inline bool NativeCopyTextToClipboard(HWND owner,std::wstring const &text){
+    if(text.empty())return false;
+    if(!OpenClipboard(owner))return false;
+    bool ok=false;
+    if(EmptyClipboard()){
+        size_t bytes=(text.size()+1)*sizeof(wchar_t);
+        if(HGLOBAL mem=GlobalAlloc(GMEM_MOVEABLE,bytes)){
+            if(auto dst=static_cast<wchar_t*>(GlobalLock(mem))){
+                memcpy(dst,text.c_str(),bytes);
+                GlobalUnlock(mem);
+                ok=SetClipboardData(CF_UNICODETEXT,mem)!=nullptr;
+                if(!ok)GlobalFree(mem);
+            }else{
+                GlobalFree(mem);
+            }
+        }
+    }
+    CloseClipboard();
+    return ok;
+}
 // Fold motion retains two bounded text rasters; only the rounded geometry changes.
 struct NativeFlyoutResize {
     static constexpr int Duration=240;
@@ -18,13 +79,14 @@ struct NativeFlyoutResize {
         NativeLayerPosition(p.hwnd,extent.left,extent.top,extent.right-extent.left,extent.bottom-extent.top,SWP_NOACTIVATE);
         auto region=CreateRectRgn(0,0,extent.right-extent.left,extent.bottom-extent.top);if(!SetWindowRgn(p.hwnd,region,FALSE))DeleteObject(region);
         auto start=float2{(p.width-20)*unit,(oldHeight-20)*unit},end=float2{(p.width-20)*unit,(p.height-20)*unit};
+        float rad=p.MaterialRadius();
         Preview70Theme theme{.dark=p.dark,.translucency=g.translucency};auto blur=p.materialVisual?p.materialVisual.Brush():CompositionBrush{nullptr};
-        frame.Create(g,p.popupRoot,{start.x,std::max(start.y,end.y)},start,28*unit,theme.Material(p.MaterialTier(),p.Glass()),p.dark,blur,unit,false);
+        frame.Create(g,p.popupRoot,{start.x,std::max(start.y,end.y)},start,rad*unit,theme.Material(p.MaterialTier(),p.Glass()),p.dark,blur,unit,false);
         frame.root.Offset({static_cast<float>(before.left-extent.left)+10*unit,static_cast<float>(before.top-extent.top)+10*unit,0});
         auto pixels=[&](CompositionDrawingSurface const &surface,float height){auto v=c.CreateSpriteVisual();v.Size({p.width*unit,height*unit});v.Offset({-10*unit,-10*unit,0});v.Brush(c.CreateSurfaceBrush(surface));frame.content.Children().InsertAtTop(v);return v;};
         previous=pixels(old,oldHeight);next=pixels(p.surface,p.height);next.Opacity(0);
         for(auto &[_,slider]:p.rangeVisuals)slider.Place(frame.content,10*unit);
-        frame.Animate(c,end,28*unit,theme.Material(p.MaterialTier(),p.Glass()),Duration);
+        frame.Animate(c,end,rad*unit,theme.Material(p.MaterialTier(),p.Glass()),Duration);
         NativeInteractionMotion::Vector(c,frame.root,L"Offset",{static_cast<float>(after.left-extent.left)+10*unit,static_cast<float>(after.top-extent.top)+10*unit,0},Duration);
         NativeInteractionMotion::Opacity(c,previous,0,Duration);NativeInteractionMotion::Opacity(c,next,1,Duration);
         if(cover&&cover.Parent())cover.Parent().Children().Remove(cover);
@@ -35,11 +97,11 @@ inline size_t NativePopup::FlyoutResizeBytes()const{return flyoutResize?flyoutRe
 inline void NativePopup::FinishFlyoutResize(bool redraw){
     if(flyoutResize&&redraw&&visible&&!dismissing&&NativeRenderScope::busy&&hwnd&&SetTimer(hwnd,91,16,nullptr))return;
     if(hwnd)KillTimer(hwnd,91);if(!flyoutResize){flyoutResizePending=false;return;}auto motion=std::move(flyoutResize);auto target=motion->target;
-    if(motion->frame.root){float unit=dpi/96;motion->frame.SetSize({(width-20)*unit,(height-20)*unit},28*unit);
+    if(motion->frame.root){float unit=dpi/96;float rad=MaterialRadius();motion->frame.SetSize({(width-20)*unit,(height-20)*unit},rad*unit);
         motion->frame.root.StopAnimation(L"Offset");motion->frame.root.Offset({10*unit,10*unit,0});}
-    if(hwnd){float scale=dpi/96;int w=target.right-target.left,h=target.bottom-target.top;NativeLayerPosition(hwnd,target.left,target.top,w,h,SWP_NOACTIVATE);
+    if(hwnd){float scale=dpi/96;int diam=static_cast<int>(2*MaterialRadius()*scale);int w=target.right-target.left,h=target.bottom-target.top;NativeLayerPosition(hwnd,target.left,target.top,w,h,SWP_NOACTIVATE);
         if(popupRoot)popupRoot.Size({static_cast<float>(w),static_cast<float>(h)});if(popupScene)popupScene.Size({static_cast<float>(w),static_cast<float>(h)});
-        auto region=NativeCornerGeometry::GuardedRegion(0,0,w+1,h+1,static_cast<int>(56*scale),static_cast<int>(56*scale));if(!SetWindowRgn(hwnd,region,FALSE))DeleteObject(region);
+        auto region=NativeCornerGeometry::GuardedRegion(0,0,w+1,h+1,diam,diam);if(!SetWindowRgn(hwnd,region,FALSE))DeleteObject(region);
     }
     if(redraw&&visible&&!dismissing){auto foreground=surface;auto bytes=surfaceBytes;surface=nullptr;surfaceBytes=0;
         try{Draw();}catch(...){surface=foreground;surfaceBytes=bytes;motion->Release(*this);throw;}}
@@ -87,6 +149,44 @@ inline void NativePopup::BuildFlyout(){
     rows.clear();generic=true;auto data=Data();auto body=Str(data,L"text");if(body.size()>32768)body.resize(32768);
     auto capture=data.GetNamedObject(L"capture",JsonObject{});
     bool preview=!Str(capture,L"path").empty();
+    if(DynamicPill()){
+        double levelVal=Num(data,L"value",-1);
+        bool isLevel=levelVal>=0;
+        bool hasOtp=!Str(data,L"otpCode").empty();
+        bool isCompactInfo=!isLevel&&!preview&&!hasOtp&&!Bool(data,L"openSource")&&body.find(L'\n')==std::wstring::npos&&body.size()<=48;
+        float targetH=static_cast<float>(std::clamp(Num(data,L"pillHeight",40.),36.,48.));
+        if(isLevel){
+            data.Insert(L"compactPill",JsonValue::CreateBooleanValue(true));
+            width=256.f;height=targetH;
+            flyoutBody={};flyoutFullHeight=0;flyoutOverflow=false;flyoutIconBounds={};
+            PopupRow row;row.key=row.id=row.action=L"flyout-level";row.label=Str(data,L"levelLabel");
+            row.rect={38.f,(height-28.f)*0.5f,200.f,(height+28.f)*0.5f};row.enabled=true;row.control=L"range";row.value=levelVal;
+            rows.push_back(row);
+            return;
+        }
+        if(isCompactInfo){
+            data.Insert(L"compactPill",JsonValue::CreateBooleanValue(true));
+            auto titleStr=Str(data,L"title");
+            bool hasDetail=!body.empty()&&body!=titleStr;
+            std::wstring combined=hasDetail?(titleStr+L" · "+body):titleStr;
+            com_ptr<IDWriteTextLayout> tl;
+            float textW=80.f;
+            if(SUCCEEDED(app.graphics.text->CreateTextLayout(combined.c_str(),static_cast<UINT32>(combined.size()),app.graphics.Format(13.f,false,500),260.f,32.f,tl.put()))){
+                tl->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                DWRITE_TEXT_METRICS tm{};if(SUCCEEDED(tl->GetMetrics(&tm)))textW=tm.widthIncludingTrailingWhitespace;
+            }
+            width=std::clamp(std::ceil(36.f+textW+18.f),140.f,304.f);
+            height=targetH;
+            flyoutBody={};flyoutFullHeight=0;flyoutOverflow=false;flyoutIconBounds={};
+            if(Bool(data,L"canOpen")){
+                PopupRow row;row.key=row.id=row.action=L"flyout-open";row.label=titleStr;
+                row.rect={0.f,1.f,width,height-1.f};row.enabled=true;row.control=L"notification-body";
+                rows.push_back(row);
+            }
+            return;
+        }
+        data.Insert(L"compactPill",JsonValue::CreateBooleanValue(false));
+    }
     const bool framed=preview||Bool(data,L"openSource");
     auto frame=NativePanelLayout::Content(MaterialBounds(),NativePanelLayout::NestedGutter,NativePanelLayout::NestedGutter);
     auto previewBounds=NativeCaptureBounds(MaterialBounds());
@@ -119,6 +219,8 @@ inline void NativePopup::BuildFlyout(){
         if(bodyHeight>0)add(L"flyout-source-body",L"打开通知来源",{frame.left,flyoutBody.top-NativePanelLayout::TextVertical,frame.right,flyoutBody.bottom+NativePanelLayout::TextVertical},L"notification-body");
     }
     float y=flyoutBody.bottom+(body.empty()?0:8);
+    auto otpCode=Str(data,L"otpCode");
+    if(!otpCode.empty()){add(L"flyout-copy-otp",L"复制验证码 "+otpCode,{framed?frame.left:26.f,y,framed?right+NativePanelLayout::TextPadding:right,y+30});y+=36;}
     if(flyoutOverflow){add(L"flyout-fold",flyoutExpanded?L"收起":L"展开全文",{framed?frame.left:26.f,y,framed?right+NativePanelLayout::TextPadding:right,y+28});y+=32;}
     if(Num(data,L"value",-1)>=0){add(L"flyout-level",Str(data,L"levelLabel"),{26,y,width-26,y+46},L"range",Num(data,L"value"));y+=52;}
     if(!style.glyph&&Bool(data,L"canOpen")&&!Bool(data,L"openSource")){add(L"flyout-open",L"打开完整面板",{framed?frame.left:26.f,y,framed?frame.right:width-26,y+28});y+=32;}
@@ -149,10 +251,12 @@ inline void NativePopup::ResizeFlyout(bool animate){
     BuildFlyout();float scale=dpi/96;auto payload=packet.GetNamedObject(L"payload"),pos=payload.GetNamedObject(L"desiredPosition");
     POINT anchor{static_cast<LONG>(Num(pos,L"x")),static_cast<LONG>(Num(pos,L"y"))};MONITORINFO monitor{sizeof(monitor)};GetMonitorInfoW(MonitorFromPoint(anchor,MONITOR_DEFAULTTONEAREST),&monitor);
     int w=static_cast<int>(std::ceil(width*scale)),h=static_cast<int>(std::ceil(height*scale));
-    auto origin=NativeHintPlacement::Origin(payload,monitor.rcWork,w,h);int x=origin.x,y=origin.y;
+    RECT clampRect=DynamicPill()?monitor.rcMonitor:monitor.rcWork;
+    auto origin=NativeHintPlacement::Origin(payload,clampRect,w,h);int x=origin.x,y=origin.y;
     NativeLayerPosition(hwnd,x,y,w,h,SWP_NOACTIVATE);
     if(popupRoot)popupRoot.Size({static_cast<float>(w),static_cast<float>(h)});if(popupScene)popupScene.Size({static_cast<float>(w),static_cast<float>(h)});
-    auto region=NativeCornerGeometry::GuardedRegion(0,0,w+1,h+1,static_cast<int>(56*scale),static_cast<int>(56*scale));if(!SetWindowRgn(hwnd,region,FALSE))DeleteObject(region);
+    int diam=static_cast<int>(2*MaterialRadius()*scale);
+    auto region=NativeCornerGeometry::GuardedRegion(0,0,w+1,h+1,diam,diam);if(!SetWindowRgn(hwnd,region,FALSE))DeleteObject(region);
     if(moving){flyoutResizePainting=true;surface=nullptr;Draw();flyoutResizePainting=false;
         if(oldSurface&&oldBytes+surfaceBytes<=8*1024*1024){
             auto motion=std::make_shared<NativeFlyoutResize>();
@@ -163,10 +267,42 @@ inline void NativePopup::ResizeFlyout(bool animate){
     Draw();
 }
 inline void NativePopup::PaintFlyout(ID2D1DeviceContext *c){
-    NativePaint p(c,app.graphics,dark);if(!flyoutResizePainting)p.Material({10,10,width-10,height-10},MaterialTier(),Glass(),28);
+    NativePaint p(c,app.graphics,dark);if(!flyoutResizePainting)p.Material(MaterialBounds(),MaterialTier(),Glass(),MaterialRadius());
     NativeContour::RoundedLayer content(app.graphics,c,MaterialBounds(),MaterialRadius());
     auto title=Str(Data(),L"title");if(title.size()>512)title.resize(512);
     NativeNoticeStyle style(Data());
+    if(CompactPill()){
+        double levelVal=Num(Data(),L"value",-1);
+        if(levelVal>=0){
+            bool isBright=Str(Data(),L"levelKind")==L"brightness";
+            bool isMuted=Bool(Data(),L"muted");
+            auto iconKey=isBright?L"brightness":(isMuted?L"volume-x":L"volume");
+            p.Icon(iconKey,{12.f,(height-18.f)*0.5f,30.f,(height+18.f)*0.5f},isMuted?p.theme.Muted():p.theme.Ink());
+            for(auto const &row:rows)if(row.control==L"range")PaintRange(p,row);
+            std::wstring pct=isMuted?L"静音":std::to_wstring(static_cast<int>(std::lround(levelVal*100)))+L"%";
+            p.Text(pct,{202.f,1.f,width-12.f,height-1.f},12.5f,p.theme.Ink(),600,DWRITE_TEXT_ALIGNMENT_TRAILING);
+            return;
+        }
+        auto widget=Str(Data(),L"sourceWidget");
+        wchar_t const *iconKey=style.glyph?style.glyph
+            :(widget==L"@magic/keyboard-selector"?L"keyboard"
+            :(widget==L"@magic/media-popup"?L"music":L"notifications"));
+        p.Icon(iconKey,{12.f,(height-16.f)*0.5f,28.f,(height+16.f)*0.5f},p.theme.Accent());
+        auto body=Str(Data(),L"text");
+        std::wstring line=(!body.empty()&&body!=title)?(title+L" · "+body):title;
+        auto fmt=app.graphics.Format(13.f,false,500);
+        com_ptr<IDWriteTextLayout> tl;
+        float textSpace=std::max(20.f,width-48.f);
+        check_hresult(app.graphics.text->CreateTextLayout(line.c_str(),static_cast<UINT32>(line.size()),fmt,textSpace,height-2.f,tl.put()));
+        tl->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        tl->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};
+        com_ptr<IDWriteInlineObject> ellipsis;
+        check_hresult(app.graphics.text->CreateEllipsisTrimmingSign(fmt,ellipsis.put()));
+        tl->SetTrimming(&trim,ellipsis.get());
+        c->DrawTextLayout({34.f,1.f},tl.get(),p.Color(p.theme.Ink()),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        return;
+    }
     auto trimText=[&](std::wstring const &text,D2D1_RECT_F r,float size,bool wrap){
         auto format=app.graphics.Format(size,false,wrap?400:600);com_ptr<IDWriteTextLayout> layout;
         check_hresult(app.graphics.text->CreateTextLayout(text.c_str(),static_cast<UINT32>(text.size()),format,r.right-r.left,r.bottom-r.top,layout.put()));
@@ -199,6 +335,11 @@ inline void NativePopup::PaintFlyout(ID2D1DeviceContext *c){
         if(row.control==L"notification-body")continue;
         if(row.control==L"capture-preview"){PaintCapturePreview(p,row);continue;}
         if(row.id==L"flyout-close"){p.Icon(L"close",{row.rect.left+8,row.rect.top+8,row.rect.right-8,row.rect.bottom-8},p.theme.Muted());continue;}
+        if(row.id==L"flyout-copy-otp"){
+            p.Fill(row.rect,p.theme.Accent(),std::max(8.f,(row.rect.bottom-row.rect.top)*0.5f));
+            p.Text(row.label,row.rect,12.5f,p.theme.OnAccent(),600,DWRITE_TEXT_ALIGNMENT_CENTER);
+            continue;
+        }
         if(row.control==L"range"){PaintRange(p,row);continue;}
         p.Text(row.label,source!=rows.end()?NativePanelLayout::Content(row.rect):row.rect,12,p.theme.Accent(),500);
     }
@@ -263,7 +404,12 @@ inline bool NativePopup::FlyoutPointer(UINT message,WPARAM w,LPARAM l){
     return false;
 }
 inline void NativePopup::ActivateFlyout(PopupRow const &row){
-    if(row.id==L"flyout-close"){Hide(false);return;}
+    if(row.id==L"flyout-copy-otp"){
+        auto otp=Str(Data(),L"otpCode");
+        if(!otp.empty())NativeCopyTextToClipboard(hwnd,otp);
+        auto action=passiveDismiss;Hide(false);if(action)action();return;
+    }
+    if(row.id==L"flyout-close"){auto action=passiveDismiss;Hide(false);if(action)action();return;}
     if(row.control==L"capture-preview"){auto action=passiveCaptureCopy;Hide(false);if(action)action();return;}
     if(row.id==L"flyout-fold"){flyoutExpanded=!flyoutExpanded;flyoutScroll=0;ResizeFlyout(true);if(hwnd)SetTimer(hwnd,84,flyoutExpanded?9000:4200,nullptr);return;}
     if(row.id==L"flyout-open"||row.control==L"notification-body"){auto action=passiveClick;Hide(false);if(action)action();return;}
