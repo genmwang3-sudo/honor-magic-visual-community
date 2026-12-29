@@ -87,7 +87,7 @@ public sealed partial class DesktopMenuHost
         {
             VerifyEpoch(expected);pending=prefetch??throw new InvalidDataException("Menu expired.");
             if(pending.Id!=id||active!=id||cancelled.Contains(id)||!pending.Query.IsCompletedSuccessfully)throw new InvalidDataException("Menu expired.");
-            if(command){prefetch=null;prefetchCommands[pending.Host]=0;StopWorker();CancelRequest(id);}
+            if(command){prefetch=null;prefetchCommands[pending.Host]=0;StopWorker();CancelRequest(id);QueueStandby();}
         }
         try{return await pending.Host.Route(route,JsonSerializer.SerializeToElement(data),stop).ConfigureAwait(false);}
         catch{if(!command)lock(stateGate)if(prefetch==pending)CancelPrefetch();throw;}

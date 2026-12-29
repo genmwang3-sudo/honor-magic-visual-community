@@ -1,0 +1,263 @@
+{
+  "format": "Magic.CardCatalog.ReleaseSnapshot/1",
+  "version": "0.8.0.3",
+  "sourceCommit": "e5e4e2f7cb9470611c57277f2fb7b15468449ebc",
+  "payloadManifestSHA256": "BFC8ABB62910DE955BDE8B046947BEAEE09C5338AC010F958CEE0172F0601DAF",
+  "catalogPath": "desktop-widget/card-catalog.json",
+  "catalogBytes": 3663,
+  "catalogSHA256": "4920B8DB2EDA12A4902B901E2F2822012843F776A15DBD2C46911E58740E9F0D",
+  "catalogBase64": "ew0KICAiYXBpVmVyc2lvbiI6IDEsDQogICJ0eXBlcyI6IFsNCiAgICB7DQogICAgICAidHlwZSI6ICJzeXN0ZW0ud2VpYm8iLA0KICAgICAgInRpdGxlIjogIuW+ruWNmueDreaQnCIsDQogICAgICAic2l6ZXMiOiBbDQogICAgICAgIHsiY29sdW1ucyI6IDQsICJyb3dzIjogMn0sDQogICAgICAgIHsiY29sdW1ucyI6IDQsICJyb3dzIjogM30NCiAgICAgIF0sDQogICAgICAiZGF0YVNvdXJjZXMiOiBbXQ0KICAgIH0sDQogICAgew0KICAgICAgInR5cGUiOiAic3lzdGVtLmNsb2NrIiwNCiAgICAgICJ0aXRsZSI6ICLml7bpkp8iLA0KICAgICAgInNpemVzIjogWw0KICAgICAgICB7ICJjb2x1bW5zIjogMiwgInJvd3MiOiAxIH0sDQogICAgICAgIHsNCiAgICAgICAgICAiY29sdW1ucyI6IDQsDQogICAgICAgICAgInJvd3MiOiAyDQogICAgICAgIH0NCiAgICAgIF0sDQogICAgICAiZGF0YVNvdXJjZXMiOiBbDQogICAgICAgICJzeXN0ZW0ubWludXRlIg0KICAgICAgXQ0KICAgIH0sDQogICAgeyAidHlwZSI6ICJzeXN0ZW0uYmlsaWJpbGkiLCAidGl0bGUiOiAiQiDnq5nlhbPms6jliqjmgIEiLCAic2l6ZXMiOiBbeyJjb2x1bW5zIjo0LCJyb3dzIjoyfV0sICJkYXRhU291cmNlcyI6WyJzeXN0ZW0uYmlsaWJpbGkiXSB9LA0KICAgIHsgInR5cGUiOiAic3lzdGVtLmhhbmRvZmYiLCAidGl0bGUiOiAi5paH5pys5Lqk5o6l5Y+wIiwgInNpemVzIjogW3siY29sdW1ucyI6NCwicm93cyI6Mn0seyJjb2x1bW5zIjoyLCJyb3dzIjoyfSx7ImNvbHVtbnMiOjIsInJvd3MiOjF9XSwgImRhdGFTb3VyY2VzIjpbInN5c3RlbS5oYW5kb2ZmIl0gfSwKICAgIHsgInR5cGUiOiAic3lzdGVtLm1lZGlhIiwgInRpdGxlIjogIumfs+S5kOaSreaUvuWZqCIsICJzaXplcyI6IFt7ImNvbHVtbnMiOjQsInJvd3MiOjJ9LHsiY29sdW1ucyI6Miwicm93cyI6Mn0seyJjb2x1bW5zIjoyLCJyb3dzIjoxfV0sICJkYXRhU291cmNlcyI6WyJzeXN0ZW0ubWVkaWEiXSB9LAogICAgeyAidHlwZSI6ICJzeXN0ZW0uaG9ub3Itc2VydmljZSIsICJ0aXRsZSI6ICLojaPogIDmnI3liqHkuK3lv4MiLCAic2l6ZXMiOiBbeyJjb2x1bW5zIjo0LCJyb3dzIjoyfSx7ImNvbHVtbnMiOjIsInJvd3MiOjJ9XSwgImRhdGFTb3VyY2VzIjpbInN5c3RlbS5ob25vci1zZXJ2aWNlcyJdIH0sCiAgICB7ICJ0eXBlIjogInN5c3RlbS53ZWVrIiwgInRpdGxlIjogIuWRqOinhuWbviIsICJzaXplcyI6IFt7ICJjb2x1bW5zIjogNCwgInJvd3MiOiAzIH0sIHsgImNvbHVtbnMiOiA0LCAicm93cyI6IDIgfV0sICJkYXRhU291cmNlcyI6IFsic3lzdGVtLnRvZG8iLCAic3lzdGVtLmRheSJdIH0sCiAgICB7DQogICAgICAidHlwZSI6ICJzeXN0ZW0uY2FsZW5kYXIiLA0KICAgICAgInRpdGxlIjogIuaXpeWOhiIsDQogICAgICAic2l6ZXMiOiBbDQogICAgICAgIHsNCiAgICAgICAgICAiY29sdW1ucyI6IDIsDQogICAgICAgICAgInJvd3MiOiAyDQogICAgICAgIH0NCiAgICAgIF0sDQogICAgICAiZGF0YVNvdXJjZXMiOiBbDQogICAgICAgICJzeXN0ZW0uZGF5Ig0KICAgICAgXQ0KICAgIH0sDQogICAgew0KICAgICAgInR5cGUiOiAic3lzdGVtLnN0YXR1cyIsDQogICAgICAidGl0bGUiOiAi57O757uf54q25oCBIiwNCiAgICAgICJzaXplcyI6IFsNCiAgICAgICAgew0KICAgICAgICAgICJjb2x1bW5zIjogMiwNCiAgICAgICAgICAicm93cyI6IDINCiAgICAgICAgfQ0KICAgICAgXSwNCiAgICAgICJkYXRhU291cmNlcyI6IFsNCiAgICAgICAgInN5c3RlbS5jb3JlcyIsDQogICAgICAgICJzeXN0ZW0uZ3B1cyINCiAgICAgIF0NCiAgICB9LA0KICAgIHsNCiAgICAgICJ0eXBlIjogInN5c3RlbS5zdG9yYWdlIiwNCiAgICAgICJ0aXRsZSI6ICLlrZjlgqgiLA0KICAgICAgInNpemVzIjogWw0KICAgICAgICB7DQogICAgICAgICAgImNvbHVtbnMiOiAyLA0KICAgICAgICAgICJyb3dzIjogMg0KICAgICAgICB9DQogICAgICBdLA0KICAgICAgImRhdGFTb3VyY2VzIjogWw0KICAgICAgICAic3lzdGVtLm1lbW9yeSIsDQogICAgICAgICJzeXN0ZW0uZGlza3MiDQogICAgICBdDQogICAgfSwNCiAgICB7DQogICAgICAidHlwZSI6ICJzeXN0ZW0uY2xpcGJvYXJkLWltYWdlIiwNCiAgICAgICJ0aXRsZSI6ICLlm77niYfliarotLTmnb8iLA0KICAgICAgInNpemVzIjogWw0KICAgICAgICB7DQogICAgICAgICAgImNvbHVtbnMiOiAyLA0KICAgICAgICAgICJyb3dzIjogMg0KICAgICAgICB9LA0KICAgICAgICB7DQogICAgICAgICAgImNvbHVtbnMiOiAzLA0KICAgICAgICAgICJyb3dzIjogMg0KICAgICAgICB9LA0KICAgICAgICB7DQogICAgICAgICAgImNvbHVtbnMiOiA0LA0KICAgICAgICAgICJyb3dzIjogMg0KICAgICAgICB9DQogICAgICBdLA0KICAgICAgImRhdGFTb3VyY2VzIjogWw0KICAgICAgICAic3lzdGVtLmNsaXBib2FyZC1pbWFnZSINCiAgICAgIF0NCiAgICB9LA0KICAgIHsNCiAgICAgICJ0eXBlIjogInN5c3RlbS53ZWF0aGVyIiwNCiAgICAgICJ0aXRsZSI6ICLlpKnmsJQiLA0KICAgICAgInNpemVzIjogWw0KICAgICAgICB7DQogICAgICAgICAgImNvbHVtbnMiOiAyLA0KICAgICAgICAgICJyb3dzIjogMQ0KICAgICAgICB9LA0KICAgICAgICB7DQogICAgICAgICAgImNvbHVtbnMiOiAyLA0KICAgICAgICAgICJyb3dzIjogMg0KICAgICAgICB9LA0KICAgICAgICB7DQogICAgICAgICAgImNvbHVtbnMiOiA0LA0KICAgICAgICAgICJyb3dzIjogMg0KICAgICAgICB9LA0KICAgICAgICB7DQogICAgICAgICAgImNvbHVtbnMiOiA0LA0KICAgICAgICAgICJyb3dzIjogMw0KICAgICAgICB9DQogICAgICBdLA0KICAgICAgImRhdGFTb3VyY2VzIjogWw0KICAgICAgICAic3lzdGVtLndlYXRoZXIiDQogICAgICBdDQogICAgfSwNCiAgICB7DQogICAgICAidHlwZSI6ICJzeXN0ZW0uZW5jb2RlY2siLA0KICAgICAgInRpdGxlIjogIuiAs+acuuaOp+WItiIsDQogICAgICAiZGVwZW5kZW5jeSI6IHsNCiAgICAgICAgInRpdGxlIjogIumcgOWFiOWuieijhSBFbmNvRGVjayDmoYzpnaLnq68iLA0KICAgICAgICAiZGVzY3JpcHRpb24iOiAi5q2k5Y2h54mH55Sx56S+5Yy65byA5rqQ6aG555uu5o+Q5L6b77yM5a6J6KOF5bm26L+Q6KGMIEVuY29EZWNrIOWQjuaJjeiDveivu+WPluiAs+acuueUtemHj+S4jumZjeWZqueKtuaAgeOAgiIsDQogICAgICAgICJ1cmwiOiAiaHR0cHM6Ly9naXRodWIuY29tL2xpdHRsZXRhcm85Ny1hcmNoL0VuY29EZWNrLU1hZ2ljQ29tbXVuaXR5L3JlbGVhc2VzL3RhZy92MS4xNC4wLW1hZ2ljLjEiDQogICAgICB9LA0KICAgICAgInNpemVzIjogWw0KICAgICAgICB7DQogICAgICAgICAgImNvbHVtbnMiOiA0LA0KICAgICAgICAgICJyb3dzIjogMg0KICAgICAgICB9DQogICAgICBdLA0KICAgICAgImRhdGFTb3VyY2VzIjogWw0KICAgICAgICAic3lzdGVtLmVuY29kZWNrIg0KICAgICAgXQ0KICAgIH0sDQogICAgew0KICAgICAgInR5cGUiOiAic3lzdGVtLnRvZG8iLA0KICAgICAgInRpdGxlIjogIuW+heWKnuS6i+mhuSIsDQogICAgICAic2l6ZXMiOiBbDQogICAgICAgIHsNCiAgICAgICAgICAiY29sdW1ucyI6IDQsDQogICAgICAgICAgInJvd3MiOiAyDQogICAgICAgIH0NCiAgICAgIF0sDQogICAgICAiZGF0YVNvdXJjZXMiOiBbXQ0KICAgIH0NCiAgXQ0KfQ0K",
+  "catalog": {
+    "apiVersion": 1,
+    "types": [
+      {
+        "type": "system.weibo",
+        "title": "微博热搜",
+        "sizes": [
+          {
+            "columns": 4,
+            "rows": 2
+          },
+          {
+            "columns": 4,
+            "rows": 3
+          }
+        ],
+        "dataSources": []
+      },
+      {
+        "type": "system.clock",
+        "title": "时钟",
+        "sizes": [
+          {
+            "columns": 2,
+            "rows": 1
+          },
+          {
+            "columns": 4,
+            "rows": 2
+          }
+        ],
+        "dataSources": [
+          "system.minute"
+        ]
+      },
+      {
+        "type": "system.bilibili",
+        "title": "B 站关注动态",
+        "sizes": [
+          {
+            "columns": 4,
+            "rows": 2
+          }
+        ],
+        "dataSources": [
+          "system.bilibili"
+        ]
+      },
+      {
+        "type": "system.handoff",
+        "title": "文本交接台",
+        "sizes": [
+          {
+            "columns": 4,
+            "rows": 2
+          },
+          {
+            "columns": 2,
+            "rows": 2
+          },
+          {
+            "columns": 2,
+            "rows": 1
+          }
+        ],
+        "dataSources": [
+          "system.handoff"
+        ]
+      },
+      {
+        "type": "system.media",
+        "title": "音乐播放器",
+        "sizes": [
+          {
+            "columns": 4,
+            "rows": 2
+          },
+          {
+            "columns": 2,
+            "rows": 2
+          },
+          {
+            "columns": 2,
+            "rows": 1
+          }
+        ],
+        "dataSources": [
+          "system.media"
+        ]
+      },
+      {
+        "type": "system.honor-service",
+        "title": "荣耀服务中心",
+        "sizes": [
+          {
+            "columns": 4,
+            "rows": 2
+          },
+          {
+            "columns": 2,
+            "rows": 2
+          }
+        ],
+        "dataSources": [
+          "system.honor-services"
+        ]
+      },
+      {
+        "type": "system.week",
+        "title": "周视图",
+        "sizes": [
+          {
+            "columns": 4,
+            "rows": 3
+          },
+          {
+            "columns": 4,
+            "rows": 2
+          }
+        ],
+        "dataSources": [
+          "system.todo",
+          "system.day"
+        ]
+      },
+      {
+        "type": "system.calendar",
+        "title": "日历",
+        "sizes": [
+          {
+            "columns": 2,
+            "rows": 2
+          }
+        ],
+        "dataSources": [
+          "system.day"
+        ]
+      },
+      {
+        "type": "system.status",
+        "title": "系统状态",
+        "sizes": [
+          {
+            "columns": 2,
+            "rows": 2
+          }
+        ],
+        "dataSources": [
+          "system.cores",
+          "system.gpus"
+        ]
+      },
+      {
+        "type": "system.storage",
+        "title": "存储",
+        "sizes": [
+          {
+            "columns": 2,
+            "rows": 2
+          }
+        ],
+        "dataSources": [
+          "system.memory",
+          "system.disks"
+        ]
+      },
+      {
+        "type": "system.clipboard-image",
+        "title": "图片剪贴板",
+        "sizes": [
+          {
+            "columns": 2,
+            "rows": 2
+          },
+          {
+            "columns": 3,
+            "rows": 2
+          },
+          {
+            "columns": 4,
+            "rows": 2
+          }
+        ],
+        "dataSources": [
+          "system.clipboard-image"
+        ]
+      },
+      {
+        "type": "system.weather",
+        "title": "天气",
+        "sizes": [
+          {
+            "columns": 2,
+            "rows": 1
+          },
+          {
+            "columns": 2,
+            "rows": 2
+          },
+          {
+            "columns": 4,
+            "rows": 2
+          },
+          {
+            "columns": 4,
+            "rows": 3
+          }
+        ],
+        "dataSources": [
+          "system.weather"
+        ]
+      },
+      {
+        "type": "system.encodeck",
+        "title": "耳机控制",
+        "dependency": {
+          "title": "需先安装 EncoDeck 桌面端",
+          "description": "此卡片由社区开源项目提供，安装并运行 EncoDeck 后才能读取耳机电量与降噪状态。",
+          "url": "https://github.com/littletaro97-arch/EncoDeck-MagicCommunity/releases/tag/v1.14.0-magic.1"
+        },
+        "sizes": [
+          {
+            "columns": 4,
+            "rows": 2
+          }
+        ],
+        "dataSources": [
+          "system.encodeck"
+        ]
+      },
+      {
+        "type": "system.todo",
+        "title": "待办事项",
+        "sizes": [
+          {
+            "columns": 4,
+            "rows": 2
+          }
+        ],
+        "dataSources": []
+      }
+    ]
+  },
+  "release": {
+    "format": "Magic.LocalCandidate.Delivery/2",
+    "applicationVersion": "0.8.0-r3",
+    "windowsFileVersion": "0.8.0.3",
+    "sourceCommit": "e5e4e2f7cb9470611c57277f2fb7b15468449ebc",
+    "applicationPayloadSourceCommit": "e5e4e2f7cb9470611c57277f2fb7b15468449ebc",
+    "payloadManifestSHA256": "BFC8ABB62910DE955BDE8B046947BEAEE09C5338AC010F958CEE0172F0601DAF",
+    "releaseName": "v0.8.0r3",
+    "manifestSHA256": "D0A58B0F76682644EFB74EC7A98E8F449096DBA96569AD42E8DDFF2DDD3BFA68"
+  }
+}

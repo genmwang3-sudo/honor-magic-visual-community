@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using System.Runtime.InteropServices;
 
 namespace MagicCommunity;
 public static class GridSelfTests
@@ -9,16 +10,26 @@ public static class GridSelfTests
         var item=new DesktopItem{Name="Grid app",Target=Path.Combine(folder,"grid-app.lnk")};
         LayoutState Fixture()=>new(){Boards=[new(){Id="one",Boxes=[new(){Id="folder",Name="Folder",Items=[item]}],RootItems=[new(){Name="Other",Target=Path.Combine(folder,"other.txt")}],Grid=new(){Columns=10,Rows=12}},new(){Id="two",Grid=new(){Columns=6,Rows=8}}]};
         LayoutState Edit(LayoutState source,Action<LayoutState> edit){var draft=StateStore.Copy(source);edit(draft);StateStore.Validate(draft);return draft;}
-        check("folder-count-default-persistence-copy-and-screen-move",()=>
+        check("folder-labels-default-persistence-copy-and-screen-move",()=>
         {
-            expect(JsonSerializer.Deserialize<Box>("{\"Name\":\"Legacy\"}")!.ShowItemCount,"legacy folders must retain count");
+            var legacy=JsonSerializer.Deserialize<Box>("{\"Name\":\"Legacy\"}")!;
+            expect(legacy.ShowItemCount&&legacy.ShowFolderName,"legacy folders must show the name and count");
             var source=Fixture();DesktopGridActions.ReconcileBoard(source.Boards[0]);
-            var edited=Edit(source,draft=>DesktopGridActions.SetFolderCount(draft.Boards[0],"folder",false));
-            expect(source.Boards[0].Boxes[0].ShowItemCount&&!edited.Boards[0].Boxes[0].ShowItemCount,"toggle must not mutate old revision");
+            var edited=Edit(source,draft=>
+            {
+                DesktopGridActions.SetFolderNameVisible(draft.Boards[0],"folder",false);
+                expect(draft.Boards[0].Boxes[0].ShowItemCount,"hiding the folder name also hid the count");
+                DesktopGridActions.SetFolderCount(draft.Boards[0],"folder",false);
+            });
+            expect(source.Boards[0].Boxes[0].ShowItemCount&&source.Boards[0].Boxes[0].ShowFolderName,"toggles mutated the old revision");
             var restored=JsonSerializer.Deserialize<LayoutState>(JsonSerializer.Serialize(edited))!;
             DesktopGridActions.MoveScreen(restored.Boards[0],restored.Boards[1],"folder:folder");
-            expect(!restored.Boards[1].Boxes[0].ShowItemCount,"screen move lost count preference");
-            DesktopGridActions.SetFolderCount(restored.Boards[1],"folder",true);expect(restored.Boards[1].Boxes[0].ShowItemCount,"count could not be restored");
+            var moved=restored.Boards[1].Boxes[0];
+            expect(!moved.ShowItemCount&&!moved.ShowFolderName&&moved.Name=="Folder","screen move lost the name or visibility settings");
+            DesktopGridActions.SetFolderCount(restored.Boards[1],"folder",true);
+            expect(moved.ShowItemCount&&!moved.ShowFolderName,"showing the count also showed the folder name");
+            DesktopGridActions.SetFolderNameVisible(restored.Boards[1],"folder",true);
+            expect(moved.ShowFolderName,"folder name could not be shown again");
             try{DesktopGridActions.SetFolderCount(restored.Boards[0],"missing",false);throw new Exception("stale folder accepted");}catch(LayoutEditException){}
         });
         check("grid-integer-collision-overflow-and-failure-atomicity",()=>
@@ -30,14 +41,91 @@ public static class GridSelfTests
                 expect(JsonSerializer.Serialize(state)==before,"failed transaction changed original");
             }
         });
-        check("grid-four-columns-two-rows-and-square-footprints",()=>
+        check("grid-folder-cover-layouts-persist-transfer-and-switch-back",()=>
+        {
+            expect(JsonSerializer.Deserialize<Box>("{\"Name\":\"Legacy\"}")!.CoverLayout is null,"legacy cover acquired a new layout");
+            foreach(var type in new[]{(2,2,DesktopFolderLayouts.Grid3x3),(2,1,DesktopFolderLayouts.Row3),(4,2,DesktopFolderLayouts.AppDrawer),(2,4,DesktopFolderLayouts.Grid),(3,2,DesktopFolderLayouts.Hero)})
+            {
+                var state=Fixture();var board=state.Boards[0];DesktopGridActions.ReconcileBoard(board);DesktopGridActions.ReconcileBoard(state.Boards[1]);
+                DesktopGridActions.Place(board,"folder:folder",0,4);
+                var before=board.Grid!.Placements.ToDictionary(p=>p.Key,p=>p.Value);var original=StateStore.Copy(state);
+                state=Edit(state,draft=>DesktopGridActions.Resize(draft.Boards[0],"folder",type.Item1,type.Item2,type.Item3));board=state.Boards[0];var box=board.Boxes[0];
+                expect(board.Grid!.Placements["folder:folder"]==(before["folder:folder"] with{W=type.Item1,H=type.Item2}),"new layout shifted its grid anchor");
+                expect(before.Where(p=>p.Key!="folder:folder").All(p=>board.Grid.Placements[p.Key]==p.Value),"new layout moved neighbours");
+                expect(box.CoverLayout==type.Item3&&box.Items.Count==1&&box.Name==original.Boards[0].Boxes[0].Name,"new layout changed membership or caption");
+                var restored=JsonSerializer.Deserialize<LayoutState>(JsonSerializer.Serialize(state))!;StateStore.Validate(restored);
+                var paged=StateStore.Copy(restored);var sourceBoard=paged.Boards[0];var firstPage=new DesktopPage{Grid=sourceBoard.Grid!};firstPage.Grid.NativeInitialized=true;firstPage.Grid.Bounded=true;
+                var secondPage=new DesktopPage{Grid=new(){Columns=firstPage.Grid.Columns,Rows=firstPage.Grid.Rows,NativeInitialized=true,Bounded=true}};
+                sourceBoard.Pages=[firstPage,secondPage];sourceBoard.ActivePageId=firstPage.Id;sourceBoard.Paged=true;paged.SchemaVersion=6;
+                DesktopPages.Reconcile(sourceBoard);DesktopPages.Select(sourceBoard,secondPage.Id);DesktopPages.Drop(paged,sourceBoard,firstPage.Id,secondPage.Id,["folder:folder"],"folder:folder",null,null,3,2);StateStore.Validate(paged);
+                expect(sourceBoard.Boxes[0].CoverLayout==type.Item3&&secondPage.Grid.Placements["folder:folder"]==new GridRect(3,2,type.Item1,type.Item2),"page move lost the type or used preview density as the footprint");
+                DesktopGridActions.MoveScreen(restored.Boards[0],restored.Boards[1],"folder:folder");StateStore.Validate(restored);
+                var moved=restored.Boards[1].Boxes.Single();expect(moved.CoverLayout==type.Item3&&moved.Columns==type.Item1&&moved.Rows==type.Item2,"screen move lost cover density or footprint");
+                DesktopGridActions.Resize(restored.Boards[1],moved.Id,2,2);expect(moved.CoverLayout is null&&moved.Items.Single().Target==item.Target,"standard cover did not restore without losing files");StateStore.Validate(restored);
+            }
+        });
+        check("grid-folder-cover-rejects-invalid-types-and-blocked-growth-atomically",()=>
+        {
+            var state=Fixture();var board=state.Boards[0];DesktopGridActions.ReconcileBoard(board);
+            foreach(var type in new[]{(2,2,"unknown"),(2,2,DesktopFolderLayouts.Row3),(1,2,DesktopFolderLayouts.AppDrawer),(3,2,DesktopFolderLayouts.AppDrawer),(1,1,(string?)null),(129,2,null),(2,0,null)})
+            {
+                var before=JsonSerializer.Serialize(state);
+                try{DesktopGridActions.Resize(board,"folder",type.Item1,type.Item2,type.Item3);throw new Exception("invalid layout accepted");}catch(LayoutEditException){}
+                expect(JsonSerializer.Serialize(state)==before,"invalid cover modified live state");
+            }
+            DesktopGridActions.Resize(board,"folder",2,1);expect(board.Boxes[0].CoverLayout==DesktopFolderLayouts.Row3,"plain compact resize did not choose its three-slot cover");
+            DesktopGridActions.Place(board,DesktopGridActions.ItemKey(board.RootItems[0]),0,1);var blocked=JsonSerializer.Serialize(state);
+            try{DesktopGridActions.Resize(board,"folder",2,2,DesktopFolderLayouts.Grid3x3);throw new Exception("blocked growth accepted");}catch(LayoutEditException){}
+            expect(JsonSerializer.Serialize(state)==blocked,"blocked growth changed the saved type or occupants");StateStore.Validate(state);
+            var invalid=StateStore.Copy(state);invalid.Boards[0].Boxes[0].CoverLayout="unknown";
+            try{StateStore.Validate(invalid);throw new Exception("unknown stored cover accepted");}catch(InvalidDataException){}
+        });
+        check("grid-folders-expand-beyond-four-cells-with-grid-bounds-and-persistence",()=>
+        {
+            var state=Fixture();var board=state.Boards[0];board.RootItems.Clear();board.Grid=new(){Columns=12,Rows=12,Bounded=true};DesktopGridActions.ReconcileBoard(board);
+            foreach(var size in new[]{(5,2),(2,7),(6,6),(12,12)})foreach(string? layout in new[]{(string?)null,DesktopFolderLayouts.Grid3x3,DesktopFolderLayouts.Hero}){
+                var resized=Edit(state,draft=>DesktopGridActions.Resize(draft.Boards[0],"folder",size.Item1,size.Item2,layout));
+                var restored=JsonSerializer.Deserialize<LayoutState>(JsonSerializer.Serialize(resized))!;DesktopGridActions.ReconcileBoard(restored.Boards[0]);StateStore.Validate(restored);
+                var folderBox=restored.Boards[0].Boxes.Single();
+                expect(folderBox.Columns==size.Item1&&folderBox.Rows==size.Item2&&folderBox.Items.Single().Target==item.Target,"large folder dimensions or membership changed after persistence");
+                expect(restored.Boards[0].Grid!.Placements["folder:folder"]==new GridRect(0,0,size.Item1,size.Item2),"large folder moved from its anchor");
+                var paged=StateStore.Copy(restored);var pageBoard=paged.Boards[0];var first=new DesktopPage{Grid=pageBoard.Grid!};first.Grid.NativeInitialized=true;
+                var second=new DesktopPage{Grid=new(){Columns=12,Rows=12,NativeInitialized=true,Bounded=true}};
+                pageBoard.Pages=[first,second];pageBoard.ActivePageId=first.Id;pageBoard.Paged=true;paged.SchemaVersion=6;
+                DesktopPages.Reconcile(pageBoard);DesktopPages.Select(pageBoard,second.Id);
+                DesktopPages.Drop(paged,pageBoard,first.Id,second.Id,["folder:folder"],"folder:folder",null,null,0,0);
+                var reopened=JsonSerializer.Deserialize<LayoutState>(JsonSerializer.Serialize(paged))!;StateStore.Validate(reopened);
+                expect(reopened.Boards[0].Grid!.Placements["folder:folder"]==new GridRect(0,0,size.Item1,size.Item2)&&
+                    reopened.Boards[0].Boxes.Single().CoverLayout==layout,"large folder lost its footprint or style across pages and restart");
+            }
+            foreach(var size in new[]{(2,7),(6,6),(12,12)}){
+                var drawer=Edit(state,draft=>DesktopGridActions.Resize(draft.Boards[0],"folder",size.Item1,size.Item2,DesktopFolderLayouts.AppDrawer));
+                expect(drawer.Boards[0].Boxes[0].CoverLayout==DesktopFolderLayouts.AppDrawer,"even-column drawer remains restricted to four cells");
+            }
+            foreach(var size in new[]{(13,2),(2,13),(129,2),(2,0),(1,1)}){
+                var unchanged=JsonSerializer.Serialize(state);try{DesktopGridActions.Resize(board,"folder",size.Item1,size.Item2);throw new Exception("out-of-grid folder accepted");}catch(LayoutEditException){}
+                expect(JsonSerializer.Serialize(state)==unchanged,"rejected growth changed the original layout");
+            }
+            board.RootItems.Add(new(){Name="Blocking neighbour",Target=Path.Combine(folder,"large-blocker.txt")});DesktopGridActions.ReconcileBoard(board);DesktopGridActions.Place(board,DesktopGridActions.ItemKey(board.RootItems[0]),6,1);
+            var before=JsonSerializer.Serialize(state);try{DesktopGridActions.Resize(board,"folder",7,2);throw new Exception("large folder grew through neighbour");}catch(LayoutEditException){}
+            expect(JsonSerializer.Serialize(state)==before,"large folder collision changed its neighbour or source");
+        });
+        check("grid-fifteen-folder-footprints-and-even-column-drawers",()=>
         {
             var state=Fixture();DesktopGridActions.ReconcileBoard(state.Boards[0]);DesktopGridActions.Place(state.Boards[0],"folder:folder",0,5);
-            foreach(var size in new[]{(2,2),(4,2),(4,4)})
+            for(int columns=1;columns<=4;columns++)for(int rows=1;rows<=4;rows++)
             {
-                var next=Edit(state,draft=>DesktopGridActions.Resize(draft.Boards[0],"folder",size.Item1,size.Item2));var rect=next.Boards[0].Grid!.Placements["folder:folder"];
-                expect(rect.X==0&&rect.Y==5&&rect.W==size.Item1&&rect.H==size.Item2,"size or anchor changed");
-                if(size.Item1==size.Item2)expect(rect.W*88+(rect.W-1)*18==rect.H*88+(rect.H-1)*18,"square not square");
+                if((columns,rows)==(1,1))continue;
+                var next=Edit(state,draft=>DesktopGridActions.Resize(draft.Boards[0],"folder",columns,rows));
+                var board=StateStore.Copy(next).Boards[0];DesktopGridActions.ReconcileBoard(board);
+                expect(board.Grid!.Placements["folder:folder"]==new GridRect(0,5,columns,rows),"stored size or anchor changed on refresh");
+                var hero=Edit(next,draft=>DesktopGridActions.Resize(draft.Boards[0],"folder",columns,rows,DesktopFolderLayouts.Hero));
+                expect(hero.Boards[0].Boxes[0].CoverLayout==DesktopFolderLayouts.Hero,"hero rejected a valid footprint");
+                if(columns is 2 or 4)
+                {
+                    var drawer=Edit(next,draft=>DesktopGridActions.Resize(draft.Boards[0],"folder",columns,rows,DesktopFolderLayouts.AppDrawer));
+                    expect(drawer.Boards[0].Boxes[0].CoverLayout==DesktopFolderLayouts.AppDrawer,"valid drawer rejected its footprint");
+                }
             }
         });
         check("grid-legacy-tall-folder-corrected-without-overlap-or-neighbour-move",()=>
@@ -60,6 +148,113 @@ public static class GridSelfTests
             state=Edit(state,draft=>DesktopGridActions.Dissolve(draft.Boards[1],"folder"));
             expect(state.Boards[1].Boxes.Count==0&&state.Boards[1].RootItems.Single().Target==item.Target,"dissolve lost reference");
             expect(!File.Exists(item.Target),"test unexpectedly touched reference target");
+        });
+        check("desktop-shortcut-folders-project-target-and-restore-source", () =>
+        {
+            string workspace = Path.Combine(folder, "shortcut-folder");
+            string target = Directory.CreateDirectory(Path.Combine(workspace, "资料")).FullName;
+            string document = Path.Combine(target, "报告.txt");
+            File.WriteAllText(document, "owned document");
+            string hidden = Path.Combine(target, "hidden.txt");
+            File.WriteAllText(hidden, "owned hidden file");
+            File.SetAttributes(hidden, FileAttributes.Hidden);
+            string exe = Path.Combine(workspace, "Sample.exe");
+            File.WriteAllText(exe, "owned executable stand-in, never launched");
+            var shortcut = Link("资料入口", target);
+            var launcher = Link("自定义应用名称", exe, "--profile fixture");
+            byte[] originalShortcut = File.ReadAllBytes(shortcut.Target);
+            var originalFolder = new DesktopItem { Name = "资料", Target = target, IsFolder = true, FromDesktop = true };
+            DesktopItem[] live = [shortcut, launcher, originalFolder];
+            var board = new Board { Id = "one", Grid = new(), RootItems = [.. live] };
+            var state = new LayoutState { Boards = [board] };
+            DesktopGridActions.ReconcileBoard(board);
+            GridRect previous = board.Grid!.Placements[DesktopGridActions.ItemKey(originalFolder)];
+            var store = new StateStore(Path.Combine(workspace, "state"));
+            store.Save(state);
+
+            var contents = WindowsFolderExpansion.ReadShortcut(shortcut);
+            expect(contents.Directory == target && contents.Items.Single().Target == document,
+                "Directory link did not enumerate its real, visible children");
+            WindowsFolderExpansion.Expand(state, board, shortcut, null, contents);
+            DesktopGridActions.Reconcile(state, live, []);
+            var box = board.Boxes.Single();
+            expect(box.SourceShortcut?.Target == shortcut.Target && box.SourceDirectory == target &&
+                !board.RootItems.Any(item => item.Target == shortcut.Target) && board.RootItems.Any(item => item.Target == target),
+                "Projection hid the real directory or duplicated the original link");
+            expect(board.Grid.Placements[DesktopGridActions.ItemKey(originalFolder)] == previous,
+                "Expansion displaced an existing desktop icon");
+            store.Save(state);
+            expect(Directory.GetFiles(store.DirectoryPath, "layout.json.before-shortcut-folders-v11-*.json").Length == 1,
+                "First linked expansion did not keep the old layout");
+            var saved = store.Load();
+            var savedBoard = saved.Boards.Single();
+            var savedBox = savedBoard.Boxes.Single();
+            using (var downgraded = JsonDocument.Parse(LayoutCompatibility.ExportV1(saved)))
+                expect(downgraded.RootElement.GetProperty("Boards")[0].GetProperty("Boxes")[0].GetProperty("Items")[0]
+                    .GetProperty("Target").GetString() == shortcut.Target, "Legacy export lost the original shortcut");
+            try { WindowsFolderDissolve.Prepare(savedBoard.Id, savedBox); throw new Exception("A link could dissolve its real target directory"); }
+            catch (LayoutEditException) { }
+
+            string fresh = Path.Combine(target, "新文档.txt");
+            File.WriteAllText(fresh, "owned second document");
+            WindowsFolderExpansion.Refresh(saved);
+            expect(savedBox.Items.Any(item => item.Target == fresh), "A linked directory did not refresh");
+            var restored = StateStore.Copy(saved);
+            var restoredBoard = restored.Boards.Single();
+            var slot = restoredBoard.Grid!.Placements[DesktopGridActions.FolderKey(savedBox)];
+            WindowsFolderExpansion.RestoreSmall(restored, restoredBoard, savedBox.Id, live);
+            WindowsFolderExpansion.ProtectMembership(saved, restored, savedBox.Id);
+            StateStore.Validate(restored);
+            expect(restoredBoard.Boxes.Count == 0 && restoredBoard.RootItems.Count == 3 &&
+                restoredBoard.Grid.Placements[DesktopGridActions.ItemKey(shortcut)] == new GridRect(slot.X, slot.Y, 1, 1) &&
+                File.ReadAllBytes(shortcut.Target).SequenceEqual(originalShortcut) && File.Exists(document) && File.Exists(fresh),
+                "Restoring a shortcut changed its file, target content or grid anchor");
+
+            contents = WindowsFolderExpansion.ReadShortcut(launcher);
+            expect(contents.Directory is null && contents.Items.Single().Name == "Sample.exe" &&
+                contents.Items.Single().Target == launcher.Target, "A file link did not keep its original launch path");
+            var blocked = StateStore.Copy(restored);
+            var blockedBoard = blocked.Boards.Single();
+            blockedBoard.Grid = new() { Columns = 1, Rows = 12 };
+            DesktopGridActions.ReconcileBoard(blockedBoard);
+            var before = JsonSerializer.Serialize(blocked);
+            try { WindowsFolderExpansion.Expand(blocked, blockedBoard, launcher, null, contents); throw new Exception("Expansion ignored occupied grid"); }
+            catch (LayoutEditException) { }
+            expect(JsonSerializer.Serialize(blocked) == before, "A failed expansion moved or removed the shortcut");
+            WindowsFolderExpansion.Expand(restored, restoredBoard, launcher, null, contents);
+            DesktopGridActions.Reconcile(restored, live, []);
+            var launcherBox = restoredBoard.Boxes.Single();
+            expect(!restoredBoard.RootItems.Any(item => item.Target == launcher.Target), "Launcher remained visible twice");
+            DesktopGridActions.Dissolve(restoredBoard, launcherBox.Id);
+            DesktopGridActions.Reconcile(restored, live, []);
+            expect(restoredBoard.RootItems.Any(item => item.Target == launcher.Target) &&
+                ApplicationIconIdentity.ReadShortcut(launcher.Target).Arguments == "--profile fixture",
+                "Dissolving a file link lost its original shortcut arguments");
+
+            var broken = Link("无效目标", Path.Combine(workspace, "absent.txt"));
+            try { WindowsFolderExpansion.ReadShortcut(broken); throw new Exception("Broken shortcut accepted"); }
+            catch (LayoutEditException) { }
+
+            DesktopItem Link(string name, string path, string arguments = "")
+            {
+                string filename = Path.Combine(workspace, name + ".lnk");
+                object shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true)!)!;
+                object? link = null;
+                try
+                {
+                    link = ((dynamic)shell).CreateShortcut(filename);
+                    ((dynamic)link).TargetPath = path;
+                    ((dynamic)link).Arguments = arguments;
+                    ((dynamic)link).WorkingDirectory = workspace;
+                    ((dynamic)link).Save();
+                    return new() { Name = name, Target = filename, FromDesktop = true };
+                }
+                finally
+                {
+                    if (link is not null) Marshal.FinalReleaseComObject(link);
+                    Marshal.FinalReleaseComObject(shell);
+                }
+            }
         });
         check("grid-schema1-migration-keeps-immutable-source",()=>
         {

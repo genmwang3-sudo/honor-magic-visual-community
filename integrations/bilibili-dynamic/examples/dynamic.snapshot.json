@@ -1,0 +1,77 @@
+{
+  "schema": "card.bilibili.dynamic/v1",
+  "source": "sample",
+  "updatedAt": "",
+  "updatedText": "示例数据",
+  "unread": 12,
+  "total": 6,
+  "remainingUp": 2,
+  "items": [
+    {
+      "id": "sample-1",
+      "author": "像素工坊",
+      "avatarText": "像",
+      "avatarUrl": "",
+      "avatarColor": [
+        "#fb7299",
+        "#f9a8c0"
+      ],
+      "tag": "video",
+      "tagLabel": "视频",
+      "text": "这期我们把桌面完全重做了一遍",
+      "href": "https://www.bilibili.com/",
+      "dynamicHref": "https://t.bilibili.com/",
+      "when": "3分钟前"
+    },
+    {
+      "id": "sample-2",
+      "author": "阿测的实验室",
+      "avatarText": "阿",
+      "avatarUrl": "",
+      "avatarColor": [
+        "#5b8cff",
+        "#8fb6ff"
+      ],
+      "tag": "live",
+      "tagLabel": "直播中",
+      "text": "周末装机：从零装一台静音主机",
+      "href": "https://live.bilibili.com/",
+      "dynamicHref": "https://t.bilibili.com/",
+      "when": "18分钟前"
+    },
+    {
+      "id": "sample-3",
+      "author": "小林放映室",
+      "avatarText": "小",
+      "avatarUrl": "",
+      "avatarColor": [
+        "#ffab4a",
+        "#ffd08a"
+      ],
+      "tag": "article",
+      "tagLabel": "专栏",
+      "text": "一期讲透：为什么屏幕会偏色",
+      "href": "https://www.bilibili.com/read/home",
+      "dynamicHref": "https://t.bilibili.com/",
+      "when": "1小时前"
+    },
+    {
+      "id": "sample-4",
+      "author": "三分钟热度",
+      "avatarText": "三",
+      "avatarUrl": "",
+      "avatarColor": [
+        "#59c9a5",
+        "#9ae3c8"
+      ],
+      "tag": "dynamic",
+      "tagLabel": "动态",
+      "text": "新桌面截图，喜欢的自取",
+      "href": "https://t.bilibili.com/",
+      "dynamicHref": "https://t.bilibili.com/",
+      "when": "2小时前"
+    }
+  ],
+  "moreUrl": "https://t.bilibili.com/",
+  "moreLabel": "查看全部动态 ›"
+}

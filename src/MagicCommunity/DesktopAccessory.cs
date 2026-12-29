@@ -25,9 +25,9 @@ public sealed record AccessoryProjection(double OriginX,double OriginY,double St
         double width=display.Width/scale,height=display.Height/scale;
         double cell=width<UnifiedDesktopGrid.Cell*6+UnifiedDesktopGrid.MarginX*2?80:UnifiedDesktopGrid.Cell;
         cell=Math.Min(cell,Math.Max(1,Math.Min(width,height)));
-        int columns=Math.Clamp((int)Math.Floor(Math.Max(cell,width-2*UnifiedDesktopGrid.MarginX)/cell),1,128);
+        int columns=DesktopGridLayout.Count(Math.Floor(Math.Max(cell,width-2*UnifiedDesktopGrid.MarginX)/cell));
         if(columns>=6&&columns%2!=0)columns--;
-        int rows=Math.Clamp((int)Math.Floor(Math.Max(cell,height-2*UnifiedDesktopGrid.MarginY)/cell),1,128);
+        int rows=DesktopGridLayout.Count(Math.Floor(Math.Max(cell,height-2*UnifiedDesktopGrid.MarginY)/cell));
         return new((width-columns*cell)*scale/2,(height-rows*cell)*scale/2,cell*scale,cell*scale,scale,columns,rows);
     }
 }

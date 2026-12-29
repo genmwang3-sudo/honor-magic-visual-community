@@ -4,15 +4,17 @@
 #include <shellapi.h>
 #include <bcrypt.h>
 #include "protocol.h"
+#include "../shared/tray-process-identity.h"
 #pragma pack(push,4)
 typedef struct Nid32 {DWORD size,hwnd,id,flags,message,icon;WCHAR tip[128];DWORD state,stateMask;WCHAR info[256];UINT version;WCHAR title[64];DWORD infoFlags;GUID guid;DWORD balloon;} Nid32;
 #pragma pack(pop)
-typedef struct PrivateIcon {BOOL used;MagicTrayEntry data;ULONGLONG ownerCreated;} PrivateIcon;
+typedef struct PrivateIcon {BOOL used,keyCastLegacy;MagicTrayEntry data;ULONGLONG ownerCreated;} PrivateIcon;
 static PrivateIcon icons[MAGIC_TRAY_ICONS];
 static SRWLOCK localLock=SRWLOCK_INIT;
+static GUID hoveredToken;static PrivateIcon hoverOwner;static BOOL hovered;static BOOL CancelHover(void);
 static UINT releaseMessage;static ATOM attachedAtom;static HANDLE mapping,changed;static MagicTrayShared* shared;static UINT command;
-static ULONGLONG Created(DWORD pid){HANDLE p=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);FILETIME c,e,k,u;ULONGLONG value=0;if(p){if(GetProcessTimes(p,&c,&e,&k,&u))value=((ULONGLONG)c.dwHighDateTime<<32)|c.dwLowDateTime;CloseHandle(p);}return value;}
-static void Detach(void){ULONG i;if(shared)UnmapViewOfFile(shared);if(mapping)CloseHandle(mapping);if(changed)CloseHandle(changed);shared=NULL;mapping=NULL;changed=NULL;attachedAtom=0;for(i=0;i<MAGIC_TRAY_ICONS;i++)if(icons[i].used)ZeroMemory(&icons[i],sizeof(icons[i]));}
+static ULONGLONG Created(DWORD pid){return MagicTrayProcessIdentity(pid,0);}
+static void Detach(void){ULONG i;if(shared)UnmapViewOfFile(shared);if(mapping)CloseHandle(mapping);if(changed)CloseHandle(changed);shared=NULL;mapping=NULL;changed=NULL;attachedAtom=0;hovered=FALSE;ZeroMemory(&hoveredToken,sizeof(hoveredToken));ZeroMemory(&hoverOwner,sizeof(hoverOwner));for(i=0;i<MAGIC_TRAY_ICONS;i++)if(icons[i].used)ZeroMemory(&icons[i],sizeof(icons[i]));}
 static BOOL Attach(HWND window){ATOM atom=(ATOM)(ULONG_PTR)GetPropW(window,MAGIC_TRAY_PROPERTY);WCHAR name[100];HANDLE owner;BOOL valid=FALSE;if(!atom)return FALSE;if(atom==attachedAtom&&shared)return TRUE;Detach();if(!GlobalGetAtomNameW(atom,name,100)||wcsncmp(name,L"Local\\MagicNativeTray-",22))return FALSE;
     mapping=OpenFileMappingW(FILE_MAP_READ|FILE_MAP_WRITE,FALSE,name);if(!mapping)return FALSE;shared=(MagicTrayShared*)MapViewOfFile(mapping,FILE_MAP_READ|FILE_MAP_WRITE,0,0,sizeof(MagicTrayShared));if(!shared){Detach();return FALSE;}
     if(shared->signature!=MAGIC_TRAY_SIGNATURE||shared->version!=MAGIC_TRAY_VERSION||shared->bytes!=sizeof(MagicTrayShared)||shared->targetPid!=GetCurrentProcessId()){Detach();return FALSE;}
@@ -34,22 +36,48 @@ static BOOL Decode(COPYDATASTRUCT const* data,MagicTrayEntry* out,HICON* icon){B
 // NIM_MODIFY without its original NIM_SETVERSION. Qt initializes uVersion=4 on its
 // ordinary updates too. This is a bounded compatibility hint, not a
 // general interpretation of the uTimeout/uVersion union on NIM_MODIFY.
+// NIF_SHOWTIP is optional: rich v4 UI can deliberately suppress the standard
+// tooltip. Its absence must not prevent the otherwise identical Qt hint.
+// For that newly supported case, require stock Qt 5/6's ID and callback too;
+// a same-named class with a custom/legacy signature is not version evidence.
 static BOOL LateQtVersion4(MagicTrayEntry const* item){
-    WCHAR name[128];ULONG required=NIF_MESSAGE|NIF_ICON|NIF_TIP|NIF_SHOWTIP;
+    WCHAR name[128];ULONG required=NIF_MESSAGE|NIF_ICON|NIF_TIP;
     if((item->event!=NIM_MODIFY&&item->event!=NIM_ADD)||item->version!=NOTIFYICON_VERSION_4||(item->flags&required)!=required||(item->flags&NIF_INFO)||item->id>0xffff)return FALSE;
+    if(!(item->flags&NIF_SHOWTIP)&&(item->id!=0||item->callbackMessage!=WM_APP+101))return FALSE;
     if(!GetClassNameW((HWND)(ULONG_PTR)item->ownerHwnd,name,128))return FALSE;
     // The class prefix contains the Qt major version; Qt 6 uses the same
     // documented framework callback contract. Do not key this on an app name.
     return wcsncmp(name,L"Qt",2)==0&&name[2]>=L'0'&&name[2]<=L'9'&&wcsstr(name,L"TrayIconMessageWindowClass")!=NULL;
+}
+// brookhong/KeyCastOW keycast.cpp registers IDI_TRAY=100, WM_TRAYMSG=101
+// on its own KeyCastOW window. Never generalize this to other system messages.
+static BOOL KeyCastOwner(MagicTrayEntry const* item){
+    WCHAR name[32];
+    return item->id==100&&item->callbackMessage==101&&!HasGuid(&item->iconGuid)&&
+        GetClassNameW((HWND)(ULONG_PTR)item->ownerHwnd,name,32)&&wcscmp(name,L"KeyCastOW")==0;
 }
 static void Capture(CWPRETSTRUCT const* call){MagicTrayEntry item;HICON icon;ULONG i,freeSlot=MAGIC_TRAY_ICONS;PrivateIcon* target=NULL;if(call->message!=WM_COPYDATA||!call->lParam||!Decode((COPYDATASTRUCT*)call->lParam,&item,&icon))return;
     // Existing clients may re-add the same identifier after TaskbarCreated.
     // Require a current Shell-owned identifier for unsuccessful re-adds.
     if(!call->lResult){NOTIFYICONIDENTIFIER identity;RECT rect;ZeroMemory(&identity,sizeof(identity));identity.cbSize=sizeof(identity);identity.hWnd=(HWND)(ULONG_PTR)item.ownerHwnd;identity.uID=item.id;identity.guidItem=item.iconGuid;if(item.event!=NIM_ADD||FAILED(Shell_NotifyIconGetRect(&identity,&rect)))return;}
     for(i=0;i<MAGIC_TRAY_ICONS;i++){if(icons[i].used&&Same(&icons[i].data,&item)){target=&icons[i];break;}if(!icons[i].used&&freeSlot==MAGIC_TRAY_ICONS)freeSlot=i;}
-    if(target&&item.event!=NIM_DELETE&&item.ownerHwnd&&((ULONGLONG)target->data.ownerHwnd!=item.ownerHwnd||target->data.ownerPid!=item.ownerPid||target->ownerCreated!=Created(item.ownerPid))){MagicTrayEntry removed=target->data;removed.event=NIM_DELETE;Push(&removed);ZeroMemory(target,sizeof(*target));target=NULL;freeSlot=i;}
+    if(target&&item.event!=NIM_DELETE&&item.ownerHwnd&&((ULONGLONG)target->data.ownerHwnd!=item.ownerHwnd||target->data.ownerPid!=item.ownerPid||target->ownerCreated!=MagicTrayProcessIdentity(item.ownerPid,target->ownerCreated))){if(hovered&&!memcmp(&target->data.token,&hoveredToken,sizeof(GUID)))CancelHover();MagicTrayEntry removed=target->data;removed.event=NIM_DELETE;Push(&removed);ZeroMemory(target,sizeof(*target));target=NULL;freeSlot=i;}
     if(!target){if(!item.ownerPid||item.event==NIM_DELETE||freeSlot==MAGIC_TRAY_ICONS){if(freeSlot==MAGIC_TRAY_ICONS)InterlockedIncrement(&shared->dropped);return;}target=&icons[freeSlot];ZeroMemory(target,sizeof(*target));target->used=TRUE;target->data=item;target->data.version=MAGIC_TRAY_VERSION_UNKNOWN;target->ownerCreated=Created(item.ownerPid);if(BCryptGenRandom(NULL,(PUCHAR)&target->data.token,sizeof(GUID),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0){ZeroMemory(target,sizeof(*target));InterlockedIncrement(&shared->dropped);return;}}
-    if(item.event==NIM_DELETE){item=target->data;item.event=NIM_DELETE;Push(&item);ZeroMemory(target,sizeof(*target));return;}
+    if(item.event==NIM_DELETE){if(hovered&&!memcmp(&target->data.token,&hoveredToken,sizeof(GUID)))CancelHover();item=target->data;item.event=NIM_DELETE;Push(&item);ZeroMemory(target,sizeof(*target));return;}
+    // GetRect proves existence, not the callback. After the live owner check,
+    // ignore an identical failed re-add without replacing the verified record.
+    if(!call->lResult&&target->keyCastLegacy&&target->data.version==0&&
+       item.flags==(NIF_MESSAGE|NIF_ICON|NIF_TIP)&&KeyCastOwner(&item))return;
+    if(hovered&&!memcmp(&target->data.token,&hoveredToken,sizeof(GUID))&&
+       ((item.event==NIM_ADD&&call->lResult)||(item.event==NIM_SETVERSION&&item.version!=target->data.version)||
+        ((item.flags&NIF_MESSAGE)&&item.callbackMessage!=target->data.callbackMessage)||
+        ((item.flags&NIF_STATE)&&(item.stateMask&NIS_HIDDEN)&&(item.state&NIS_HIDDEN))))CancelHover();
+    // Only a successful full registration can grant this exception. A late
+    // update, failed duplicate ADD or changed callback cannot establish it.
+    if(item.event==NIM_ADD)
+        target->keyCastLegacy=call->lResult&&item.flags==(NIF_MESSAGE|NIF_ICON|NIF_TIP)&&KeyCastOwner(&item);
+    else if(item.event==NIM_SETVERSION||((item.flags&NIF_MESSAGE)&&item.callbackMessage!=target->data.callbackMessage))
+        target->keyCastLegacy=FALSE;
     target->data.event=item.event;target->data.flags=item.flags;
     if(item.flags&NIF_MESSAGE)target->data.callbackMessage=item.callbackMessage;
     if(item.flags&NIF_TIP)memcpy(target->data.tooltip,item.tooltip,sizeof(item.tooltip));
@@ -73,15 +101,45 @@ static BOOL PostCallback(PrivateIcon const* item,UINT event,POINT point){
     LPARAM l=modern?MAKELPARAM(event,(WORD)item->data.id):event;
     return PostMessageW((HWND)(ULONG_PTR)item->data.ownerHwnd,item->data.callbackMessage,w,l);
 }
+static BOOL HoverOwnerValid(PrivateIcon const* item){
+    DWORD pid=0;GetWindowThreadProcessId((HWND)(ULONG_PTR)item->data.ownerHwnd,&pid);
+    return item->used&&pid==item->data.ownerPid&&item->ownerCreated&&MagicTrayProcessIdentity(pid,item->ownerCreated)==item->ownerCreated;
+}
+static BOOL CancelHover(void){
+    BOOL ok=TRUE;POINT point={0,0};if(!hovered)return TRUE;
+    hovered=FALSE;
+    if(HoverOwnerValid(&hoverOwner)&&hoverOwner.data.version==NOTIFYICON_VERSION_4)ok=PostCallback(&hoverOwner,NIN_POPUPCLOSE,point);
+    ZeroMemory(&hoveredToken,sizeof(hoveredToken));ZeroMemory(&hoverOwner,sizeof(hoverOwner));return ok;
+}
 static void Command(void){
     LONG request=shared->request;ULONG action=shared->action,i;GUID token=shared->actionToken;POINT point={shared->x,shared->y};LONG result=ERROR_NOT_FOUND;
     if(action==0){for(i=0;i<MAGIC_TRAY_ICONS;i++)if(icons[i].used)Push(&icons[i].data);result=ERROR_SUCCESS;}
-    else if(action<=4)for(i=0;i<MAGIC_TRAY_ICONS;i++){
+    else if(action<=MAGIC_TRAY_HOVER_LEAVE)for(i=0;i<MAGIC_TRAY_ICONS;i++){
         PrivateIcon* item=&icons[i];DWORD pid=0;HWND owner=(HWND)(ULONG_PTR)item->data.ownerHwnd;BOOL ok=FALSE;
         if(!item->used||memcmp(&item->data.token,&token,sizeof(GUID)))continue;
-        GetWindowThreadProcessId(owner,&pid);if(pid!=item->data.ownerPid||!item->ownerCreated||Created(pid)!=item->ownerCreated){result=ERROR_INVALID_WINDOW_HANDLE;break;}
-        if(item->data.callbackMessage<WM_USER||item->data.callbackMessage>0xffff){result=ERROR_INVALID_DATA;break;}
+        GetWindowThreadProcessId(owner,&pid);if(pid!=item->data.ownerPid){result=ERROR_INVALID_WINDOW_HANDLE;break;}
+        if(!item->ownerCreated){result=ERROR_ACCESS_DENIED;break;}
+        ULONGLONG liveIdentity=MagicTrayProcessIdentity(pid,item->ownerCreated);
+        if(!liveIdentity){result=GetLastError();break;}
+        if(liveIdentity!=item->ownerCreated){result=ERROR_INVALID_WINDOW_HANDLE;break;}
+        if(item->data.callbackMessage>0xffff||(item->data.callbackMessage<WM_USER&&
+           !(item->keyCastLegacy&&item->data.version==0&&KeyCastOwner(&item->data)))){
+            result=ERROR_INVALID_DATA;break;
+        }
         SetLastError(0);
+        if(action==MAGIC_TRAY_HOVER_ENTER||action==MAGIC_TRAY_HOVER_LEAVE){
+            if(item->data.version!=0&&item->data.version!=NOTIFYICON_VERSION&&item->data.version!=NOTIFYICON_VERSION_4){result=ERROR_NOT_SUPPORTED;break;}
+            if(item->data.version==NOTIFYICON_VERSION_4&&item->data.id>0xffff){result=ERROR_INVALID_DATA;break;}
+            if(action==MAGIC_TRAY_HOVER_LEAVE)ok=(!hovered||memcmp(&hoveredToken,&token,sizeof(GUID)))?TRUE:CancelHover();
+            else{
+                CancelHover();
+                ok=PostCallback(item,WM_MOUSEMOVE,point);
+                if(ok&&item->data.version==NOTIFYICON_VERSION_4)ok=PostCallback(item,NIN_POPUPOPEN,point);
+                if(ok){hovered=TRUE;hoveredToken=token;hoverOwner=*item;}
+            }
+            result=ok?ERROR_SUCCESS:GetLastError();break;
+        }
+        CancelHover();
         /* Version 4 changes packing and adds selection notifications; it does
            not replace physical mouse callbacks. Mouse-driven clients consume
            LBUTTONUP, while selection-driven clients consume NIN_SELECT. Keep
@@ -99,7 +157,7 @@ static void Command(void){
     InterlockedExchange(&shared->result,result);InterlockedExchange(&shared->completed,request);SetEvent(changed);
 }
 __declspec(dllexport) LRESULT CALLBACK MagicTrayCaptureProc(int code,WPARAM w,LPARAM l){
-    if(code>=0&&l&&TryAcquireSRWLockExclusive(&localLock)){__try {CWPRETSTRUCT const* call=(CWPRETSTRUCT*)l;if(releaseMessage&&call->message==releaseMessage&&(ATOM)call->wParam==attachedAtom)Detach();else if(Attach(call->hwnd)){if(call->message==command&&(ATOM)call->wParam==attachedAtom)Command();else Capture(call);}}__except(EXCEPTION_EXECUTE_HANDLER){if(shared)InterlockedIncrement(&shared->dropped);}ReleaseSRWLockExclusive(&localLock);}
+    if(code>=0&&l&&TryAcquireSRWLockExclusive(&localLock)){__try {CWPRETSTRUCT const* call=(CWPRETSTRUCT*)l;if(releaseMessage&&call->message==releaseMessage&&(ATOM)call->wParam==attachedAtom){CancelHover();Detach();}else if(Attach(call->hwnd)){if(call->message==command&&(ATOM)call->wParam==attachedAtom)Command();else Capture(call);}}__except(EXCEPTION_EXECUTE_HANDLER){if(shared)InterlockedIncrement(&shared->dropped);}ReleaseSRWLockExclusive(&localLock);}
     return CallNextHookEx(NULL,code,w,l);
 }
 BOOL WINAPI DllMain(HINSTANCE module,DWORD reason,LPVOID reserved){(void)reserved;if(reason==DLL_PROCESS_ATTACH)DisableThreadLibraryCalls(module);else if(reason==DLL_PROCESS_DETACH)Detach();return TRUE;}

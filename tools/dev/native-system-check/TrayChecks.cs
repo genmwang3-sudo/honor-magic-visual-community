@@ -32,6 +32,15 @@ internal static class TrayChecks
             fixture.Publish(4,"Owned tray fixture",4);fixture.Publish(1,"Owned tray updated");await Read(d=>d.GetProperty("icons")[0].GetProperty("tooltip").GetString()=="Owned tray updated");Check("owned-tray-modification-preserves-identity",(await backend.Request("tray-read",new{})).GetProperty("icons")[0].GetProperty("id").GetString()==id);
             await backend.Request("tray-action",new{iconId=id,action="activate",x=120,y=240});await fixture.WaitFor(0x400);Check("owned-tray-v4-select-callback-delivered",fixture.LastId==77&&fixture.LastX==120&&fixture.LastY==240);
             await backend.Request("tray-action",new{iconId=id,action="context",x=-120,y=240});await fixture.WaitFor(0x7b);Check("owned-tray-v4-context-callback-delivered",fixture.LastId==77&&fixture.LastX==-120);
+            if (!live)
+            {
+                fixture.Publish(1,"荣耀电脑管家");
+                await Read(d=>d.GetProperty("icons")[0].GetProperty("tooltip").GetString()=="荣耀电脑管家");
+                fixture.ResetCallbacks();
+                await backend.Request("tray-action",new{iconId=id,action="context",x=0,y=0});
+                await fixture.WaitFor(0x7b);
+                Check("upward-tray-menu-receives-lower-v4-anchor",fixture.LastX==0 && fixture.LastY>0);
+            }
             if(!live){int before=(int)GetGuiResources(Process.GetCurrentProcess().Handle,0);for(int n=0;n<64;n++)fixture.Publish(1,"Owned tray updated");int after=(int)GetGuiResources(Process.GetCurrentProcess().Handle,0);Check("tray-icon-updates-release-gdi-resources",after-before<=1);}
             fixture.Publish(2,"Owned tray updated");await Read(d=>d.GetProperty("icons").GetArrayLength()==0);bool stale=false;try{await backend.Request("tray-action",new{iconId=id,action="activate"});}catch(NativeSystemRequestException){stale=true;}Check("deleted-tray-icon-action-rejected",stale);
             if(!live){fixture.Publish32(0,"Owned x86 V3 fixture");var wow=await Read(d=>d.GetProperty("icons").GetArrayLength()==1);Check("x86-v3-and-x64-v2-overlap-resolved-by-owner",wow.GetProperty("icons")[0].GetProperty("tooltip").GetString()=="Owned x86 V3 fixture");fixture.Publish32(2,"",true);await Read(d=>d.GetProperty("icons").GetArrayLength()==0);Check("guid-only-x86-deletion-removes-original-icon",true);}
@@ -49,6 +58,31 @@ internal static class TrayChecks
                 Check("tray-capture-restarts-with-same-verified-asset", restored && Process.GetCurrentProcess().Modules.Cast<ProcessModule>().Single(x => x.ModuleName == "MagicTrayCapture.dll").FileName == stagedCapture);
             }
             finally { fixture.Publish(2, "Owned cache reuse fixture"); await backend.Request("tray-subscribe", new { enabled = false }); }
+            await backend.Request("subscribe",new { windows=true,system=false,input=false });
+            try
+            {
+                await backend.Request("tray-subscribe",new { enabled=true,fixtureWindow=fixture.Window.ToInt64().ToString() });
+                fixture.Publish(0,"Owned disappearing icon");
+                var added=Stopwatch.StartNew();
+                while((await backend.Request("tray-read",new{})).GetProperty("icons").GetArrayLength()==0)
+                {
+                    if(added.ElapsedMilliseconds>2000)throw new TimeoutException("Missing owned tray icon");
+                    await Task.Delay(10);
+                }
+                var update=await backend.Request("next",new { afterRevision=0,timeoutMs=20 });
+                fixture.CloseOwner();
+                var wait=Stopwatch.StartNew();
+                bool notified=false;
+                while(!notified&&wait.ElapsedMilliseconds<2500)
+                {
+                    update=await backend.Request("next",new { afterRevision=update.GetProperty("revision").GetInt64(),timeoutMs=150 });
+                    notified=update.TryGetProperty("changedTopics",out var topics)&&topics.EnumerateArray().Any(t=>t.GetString()=="tray");
+                }
+                Check("destroyed-tray-owner-wakes-tray-projection",notified);
+                var empty=await backend.Request("tray-read",new{});
+                Check("destroyed-tray-owner-is-evicted-without-delete",empty.GetProperty("cachedIcons").GetInt32()==0 && empty.GetProperty("icons").GetArrayLength()==0);
+            }
+            finally { await backend.Request("unsubscribe",new{}); }
         }
     }
     private static async Task LateQtChecks(NativeSystemClient backend,Dictionary<string,bool> checks)
@@ -97,7 +131,13 @@ internal static class TrayChecks
         internal void Publish32(uint operation,string label,bool guidOnly=false){var data=new Notify32{size=952,window=guidOnly?0:unchecked((uint)window.ToInt64()),id=77,flags=guidOnly?32u:1u|2|4|32,message=0x8000+42,icon=unchecked((uint)LoadIcon(IntPtr.Zero,new IntPtr(32516)).ToInt64()),tip=label,info="",title="",guid=icon};IntPtr payload=Marshal.AllocHGlobal(960),header=Marshal.AllocHGlobal(Marshal.SizeOf<CopyData>());try{Marshal.WriteInt32(payload,unchecked((int)0x34753423));Marshal.WriteInt32(payload,4,(int)operation);Marshal.StructureToPtr(data,payload+8,false);Marshal.StructureToPtr(new CopyData{kind=new UIntPtr(1),size=960,data=payload},header,false);if(SendMessageTimeout(window,0x4a,window,header,2,2000,out _)==IntPtr.Zero)throw new InvalidOperationException("x86 tray fixture failed");}finally{Marshal.FreeHGlobal(header);Marshal.FreeHGlobal(payload);}}
         [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode,Pack=4)]private struct Notify32{public uint size,window,id,flags,message,icon;[MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)]public string tip;public uint state,stateMask;[MarshalAs(UnmanagedType.ByValTStr,SizeConst=256)]public string info;public uint version;[MarshalAs(UnmanagedType.ByValTStr,SizeConst=64)]public string title;public uint infoFlags;public Guid guid;}
         internal async Task WaitFor(int type){var clock=Stopwatch.StartNew();while(LastEvent!=type&&clock.ElapsedMilliseconds<1500)await Task.Delay(5);if(LastEvent!=type)throw new TimeoutException("Tray callback missing");}
-        public void Dispose(){if(live&&window!=IntPtr.Zero)try{Publish(2,"");}catch{}if(window!=IntPtr.Zero)PostMessage(window,0x10,IntPtr.Zero,IntPtr.Zero);thread.Join(2000);ready.Dispose();}
+        internal void CloseOwner(){
+            if(window==IntPtr.Zero)return;
+            PostMessage(window,0x10,IntPtr.Zero,IntPtr.Zero);
+            if(!thread.Join(2000))throw new TimeoutException("Owned tray window did not close");
+            window=IntPtr.Zero;
+        }
+        public void Dispose(){if(live&&window!=IntPtr.Zero)try{Publish(2,"");}catch{}CloseOwner();ready.Dispose();}
         private delegate IntPtr Procedure(IntPtr h,uint m,IntPtr w,IntPtr l);
         [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]private struct WindowClass{public uint style;public Procedure proc;public int cbCls,cbWnd;public IntPtr instance,icon,cursor,background;public string? menu,name;}
         [StructLayout(LayoutKind.Sequential)]private struct Message{public IntPtr window;public uint message;public IntPtr w,l;public uint time;public int x,y;public uint reserved;}

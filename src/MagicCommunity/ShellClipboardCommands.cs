@@ -11,55 +11,99 @@ namespace MagicCommunity;
 public static class ShellClipboardCommands
 {
     private static readonly Guid DataId=new("0000010E-0000-0000-C000-000000000046"),DropId=new("00000122-0000-0000-C000-000000000046");
-    public static object Execute(string action,string? source,bool prepareOnly=false,string[]? sources=null)
+    public static object Execute(string action,string? source,bool prepareOnly=false,string[]? sources=null,string? destination=null)
     {
         if(action is not ("copy" or "cut" or "paste"))throw new InvalidDataException();
         var watch=Stopwatch.StartNew();object? native=null;IDataObject? clipboard=null;
         try
         {
-            string desktop=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            string desktop=destination is null?Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory):WindowsFolderExpansion.RequireOrdinaryDirectory(destination);
             native=action=="paste"?(prepareOnly?ShellDesktop.ContextObject(desktop,DropId,unowned:true):null):ShellDesktop.ContextObjects(sources??[source??throw new InvalidDataException()],DataId,unowned:true);
             double bindMs=watch.Elapsed.TotalMilliseconds,invokeMs=0,flushMs=0;uint? requestedEffect=null;string? pasteMode=null;string[] createdPaths=[];
+            uint cutSequence=0,pasteCutSequence=0,cutToken=0;
             if(!prepareOnly)
             {
                 if(action=="paste")
                 {
-                    Marshal.ThrowExceptionForHR(OleGetClipboard(out clipboard));uint effect=ReadEffect(clipboard);requestedEffect=effect;
+                    uint before=DesktopClipboard.Sequence;
+                    Marshal.ThrowExceptionForHR(OleGetClipboard(out clipboard));
+                    uint effect=ReadEffect(clipboard);
+                    uint sequence=DesktopClipboard.Sequence;
+                    var paste=PasteClipboardData(clipboard,desktop,effect);
+                    requestedEffect=effect;
                     pasteMode=effect==2?"file-operation-move":"file-operation-copy";
-                    createdPaths=ShellFileMove.MoveClipboardItems(clipboard,desktop,move:effect==2);
-                    if(effect==2){TryEffect(clipboard,"Performed DropEffect",0);TryEffect(clipboard,"Logical Performed DropEffect",2);}
-                    TryEffect(clipboard,"Paste Succeeded",effect==2?2u:1u);
+                    createdPaths=paste.CreatedPaths;
+                    if(effect==2&&before==sequence&&createdPaths.Length>0)pasteCutSequence=sequence;
                 }
                 else
                 {
-                    var data=(IDataObject)(native??throw new InvalidDataException());SetEffect(data,"Preferred DropEffect",action=="cut"?2u:1u);Marshal.ThrowExceptionForHR(OleSetClipboard(data));
+                    var data=(IDataObject)(native??throw new InvalidDataException());
+                    cutToken=PublishSelection(data,action=="cut");
                 }
                 invokeMs=watch.Elapsed.TotalMilliseconds-bindMs;
                 if(action is "copy" or "cut")
                 {
-                    int status;for(int retry=0;;retry++){status=OleFlushClipboard();if(status!=unchecked((int)0x800401D0)||retry==9)break;Thread.Sleep(20);}
-                    Marshal.ThrowExceptionForHR(status);
+                    FlushSelection();
+                    if(action=="cut")cutSequence=DesktopClipboard.Sequence;
                 }
                 flushMs=watch.Elapsed.TotalMilliseconds-bindMs-invokeMs;
             }
-            return new{ok=true,bindMs,invokeMs,flushMs,prepareOnly,requestedEffect,pasteMode,createdPaths};
+            return new{ok=true,bindMs,invokeMs,flushMs,prepareOnly,requestedEffect,pasteMode,createdPaths,cutSequence,cutToken,pasteCutSequence};
         }
         finally{if(clipboard is not null)Marshal.ReleaseComObject(clipboard);if(native is not null)Marshal.ReleaseComObject(native);}
     }
-    internal static void MoveClipboardData(IDataObject data,string destination)
+    internal static (uint Sequence,uint Token) CutSelection(string[] sources)
     {
-        ShellFileMove.MoveClipboardItems(data,destination);
-        // MoveItems has already physically moved the source. NONE prevents the
-        // cut owner deleting it again; logical MOVE and Paste Succeeded finish
-        // its UI state. Never acknowledge cancellation/partial failure.
-        TryEffect(data,"Performed DropEffect",0);
-        TryEffect(data,"Logical Performed DropEffect",2);
-        TryEffect(data,"Paste Succeeded",2);
+        using var ole=new OleScope();
+        var selection=ShellDesktop.ContextObjects(sources,DataId,unowned:true);
+        try
+        {
+            uint token=PublishSelection((IDataObject)selection,true);
+            FlushSelection();
+            return (DesktopClipboard.Sequence,token);
+        }
+        finally{Marshal.ReleaseComObject(selection);}
+    }
+    private const string CutTokenFormat="MagicCommunity.DesktopCutToken";
+    private static uint PublishSelection(IDataObject data,bool cut)
+    {
+        SetEffect(data,"Preferred DropEffect",cut?2u:1u);
+        // OLE or a clipboard consumer can materialize formats after the cut.
+        // The token identifies this selection when its sequence number moves.
+        uint token=cut?(uint)System.Security.Cryptography.RandomNumberGenerator.GetInt32(1,int.MaxValue):0;
+        if(token!=0)TryEffect(data,CutTokenFormat,token);
+        Marshal.ThrowExceptionForHR(OleSetClipboard(data));
+        return token;
+    }
+    private static void FlushSelection()
+    {
+        for(int retry=0;;retry++)
+        {
+            int status=OleFlushClipboard();
+            if(status!=unchecked((int)0x800401D0)||retry==9){Marshal.ThrowExceptionForHR(status);return;}
+            Thread.Sleep(20);
+        }
+    }
+    internal static (uint Effect, string[] CreatedPaths) PasteClipboardData(IDataObject data, string destination)
+        => PasteClipboardData(data, destination, ReadEffect(data));
+
+    private static (uint Effect, string[] CreatedPaths) PasteClipboardData(IDataObject data, string destination, uint effect)
+    {
+        var created = ShellFileMove.MoveClipboardItems(data, destination, move: effect == 2);
+        if (effect == 2)
+        {
+            // The operation already moved the source. NONE prevents the cut
+            // owner from deleting it again.
+            TryEffect(data, "Performed DropEffect", 0);
+            TryEffect(data, "Logical Performed DropEffect", 2);
+        }
+        TryEffect(data, "Paste Succeeded", effect);
+        return (effect, created);
     }
     private sealed class DropNotAcceptedException():InvalidOperationException("Windows 不接受该目标的拖放操作。");
     private static uint Drop(IDropTarget target,IDataObject data,uint effect,uint? keyState=null,Action? committing=null)
     {
-        uint preferred=effect,keys=keyState??(1u|(effect==2?4u:8u));var point=new Point();bool entered=false;
+        uint preferred=effect,keys=keyState??(1u|(effect==2?4u:effect==4?12u:8u));var point=new Point();bool entered=false;
         try
         {
             Marshal.ThrowExceptionForHR(target.DragEnter(data,keys,point,ref effect));entered=true;
@@ -120,28 +164,64 @@ public static class ShellClipboardCommands
     }
     // One native selection and one destination. No global clipboard writes,
     // no per-item drop loop, and normal Windows conflict/permission handling.
+    internal static uint RequireDropEffect(uint effect)=>effect is 1 or 2 or 4?effect:throw new InvalidDataException("拖放效果不是本次允许的单一操作。");
     public static object TransferSelection(string[] paths,string destination,bool control,bool shift)
+        =>TransferSelectionCore(paths,destination,control,shift,null);
+    internal static object TransferNegotiatedSelection(string[] paths,string destination,uint preferredEffect)
+        =>TransferSelectionCore(paths,destination,false,false,RequireDropEffect(preferredEffect));
+    private static object TransferSelectionCore(string[] paths,string destination,bool control,bool shift,uint? preferredEffect)
     {
         using var ole=new OleScope();string[] sources=ValidateSelectionTransfer(paths,destination);
         bool recycle=IsRecycleDestination(destination);destination=recycle?RecycleBinTarget:Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
-        uint effect=SelectionEffect(sources,destination,control,shift);
+        uint effect=preferredEffect.HasValue?RequireDropEffect(preferredEffect.Value):SelectionEffect(sources,destination,control,shift);
+        if(recycle&&effect!=2)throw new LayoutEditException("回收站只接受回收操作。");
         if(!recycle&&effect==2)sources=sources.Where(source=>!StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(source),destination)).ToArray();
-        if(sources.Length==0)return new{ok=true,handled=0,effect,performed=0u,recycled=false};
+        if(sources.Length==0)return new{ok=true,handled=0,effect=preferredEffect.HasValue?0u:effect,performed=0u,recycled=false};
         // Recycle Bin's drop target can return before directories disappear.
         // Use the explicit batch's completion/aborted result, never an immediate
         // post-Drop existence check or a delayed retry of the same operation.
         if(recycle)return RecycleSelection(sources);
+        if(effect==2)
+        {
+            if(preferredEffect.HasValue){
+                object? selection=null,receiver=null;bool entered=false;
+                try{
+                    selection=ShellDesktop.ContextObjects(sources,DataId,unowned:true);receiver=ShellDesktop.ContextObject(destination,DropId,unowned:true);
+                    uint accepted=effect;Marshal.ThrowExceptionForHR(((IDropTarget)receiver).DragEnter((IDataObject)selection,1u|4u,new Point(),ref accepted));entered=true;
+                    if((accepted&effect)!=effect)throw new DropNotAcceptedException();
+                }finally{try{if(entered)((IDropTarget)receiver!).DragLeave();}finally{if(receiver is not null)Marshal.ReleaseComObject(receiver);if(selection is not null)Marshal.ReleaseComObject(selection);}}
+            }
+            // Move an already consumed desktop drag with one Shell file
+            // operation, as for an expanded folder. Its completion is explicit.
+            TransferPaths(sources,destination,move:true);
+            if(sources.Any(source=>File.Exists(source)||Directory.Exists(source)))
+                throw new OperationCanceledException("Windows 未移动全部选中项目；未完成的项目仍在原处。");
+            return new{ok=true,handled=sources.Length,effect,performed=effect,recycled=false};
+        }
+        // Keep Explorer's copy behavior, including copies in the same folder.
         object? data=null,target=null;
         try
         {
             data=ShellDesktop.ContextObjects(sources,DataId,unowned:true);SetEffect((IDataObject)data,"Preferred DropEffect",effect);
             target=ShellDesktop.ContextObject(destination,DropId,unowned:true);
             uint performed;using(var lifetime=new ShellCommandLifetime())performed=Drop((IDropTarget)target,(IDataObject)data,effect);
-            if(effect==2&&sources.Any(source=>File.Exists(source)||Directory.Exists(source)))throw new OperationCanceledException("Windows 未移动全部选中项目；未完成的项目仍在原处。");
-            return new{ok=true,handled=sources.Length,effect,performed,recycled=recycle};
+            if(preferredEffect.HasValue&&performed!=effect)throw new OperationCanceledException("Windows 未确认本次协商的拖放操作；已完成的文件保留，请检查目标后重试。");
+            return new{ok=true,handled=sources.Length,effect,performed,recycled=false};
         }
         finally{if(target is not null)Marshal.ReleaseComObject(target);if(data is not null)Marshal.ReleaseComObject(data);}
     }
+    internal static string[] TransferPaths(string[] sources,string destination,bool move)
+    {
+        using var ole=new OleScope();
+        object data=ShellDesktop.ContextObjects(sources,DataId,unowned:true);
+        try
+        {
+            using var lifetime=new ShellCommandLifetime();
+            return ShellFileMove.MoveClipboardItems((IDataObject)data,destination,move);
+        }
+        finally{Marshal.ReleaseComObject(data);}
+    }
+
     private static object RecycleSelection(string[] sources)
     {
         // One explicitly configured IFileOperation batch owns completion and
@@ -234,6 +314,14 @@ public static class ShellClipboardCommands
             {
                 data=ShellDesktop.ContextObjects([first,second],DataId,unowned:true);target=ShellDesktop.ContextObject(destination,DropId,unowned:true);
                 var native=(IDataObject)data;SetEffect(native,"Preferred DropEffect",move?2u:1u);
+                if(move)
+                {
+                    const uint testToken=784921;
+                    SetEffect(native,CutTokenFormat,testToken);
+                    bool tokenPreserved=ReadValue(native,CutTokenFormat)==testToken&&ReadEffect(native)==2;
+                    checks.Add(new{name="native Shell cut token coexists with preferred move",pass=tokenPreserved});
+                    if(!tokenPreserved)throw new InvalidDataException("剪切标记覆盖了系统的移动格式。");
+                }
                 // Query the real CF_HDROP payload before any transfer. This
                 // catches a menu/data aggregate silently retaining only item 1.
                 var format=new FORMATETC{cfFormat=15,dwAspect=DVASPECT.DVASPECT_CONTENT,lindex=-1,tymed=TYMED.TYMED_HGLOBAL};

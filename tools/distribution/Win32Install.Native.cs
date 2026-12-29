@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
@@ -19,7 +20,7 @@ namespace MagicCommunity.Setup
     {
         public string Target, Arguments, Directory, Icon, ParsingName;
     }
-    public sealed class FileUser { public int Id, Session; }
+    public sealed class FileUser { public int Id, Session; public string Application; }
     // .NET Framework-compatible: setup runs this helper under Windows PowerShell
     // before our bundled runtime is installed. It never launches a link target.
     public static class InstallNative
@@ -35,6 +36,23 @@ namespace MagicCommunity.Setup
             for(int i=prefix.Length;i<value.Length;i++)if(value[i]<'0'||value[i]>'9')return false;
             return true; // Reject SUBST, network drives and caller-controlled aliases.
         }
+        [StructLayout(LayoutKind.Sequential)] private struct SecurityAttributes {
+            public int Length;
+            public IntPtr Descriptor;
+            public int InheritHandle;
+        }
+        [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+        private static extern bool CreateDirectory(string path,ref SecurityAttributes attributes);
+        public static void CreateProtectedDirectory(string path,byte[] descriptor) {
+            var pinned=GCHandle.Alloc(descriptor,GCHandleType.Pinned);
+            try {
+                var attributes=new SecurityAttributes {Length=Marshal.SizeOf(typeof(SecurityAttributes)),Descriptor=pinned.AddrOfPinnedObject()};
+                // Unlike Directory.CreateDirectory, a conflicting entry must
+                // fail here, including one created after destination validation.
+                if(!CreateDirectory(path,ref attributes))
+                    throw new Win32Exception(Marshal.GetLastWin32Error(),"无法以预定权限创建专用安装目录："+path);
+            } finally {pinned.Free();}
+        }
         [StructLayout(LayoutKind.Sequential)] private struct RmProcess { public uint Id; public System.Runtime.InteropServices.ComTypes.FILETIME Created; }
         [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] private struct RmInfo {
             public RmProcess Process;
@@ -49,19 +67,27 @@ namespace MagicCommunity.Setup
         [DllImport("rstrtmgr.dll")] private static extern int RmEndSession(uint session);
         public static FileUser[] FileUsers(string[] files) {
             if(files==null||files.Length==0)return new FileUser[0];
-            if(files.Length>256)throw new InvalidOperationException("安装根目录可执行文件数量异常。");
             uint session;int code=RmStartSession(out session,0,new StringBuilder(33));
             if(code!=0)throw new System.ComponentModel.Win32Exception(code,"无法检查安装文件占用。");
             try {
-                code=RmRegisterResources(session,(uint)files.Length,files,0,IntPtr.Zero,0,IntPtr.Zero);
-                if(code!=0)throw new System.ComponentModel.Win32Exception(code,"无法注册安装文件占用检查。");
+                // The recursive install tree can contain more than 256 EXEs/
+                // DLLs. Bound each registration, not the complete file set.
+                // One session accumulates every batch before querying, so a
+                // process using files in several batches is reported once.
+                for(int offset=0;offset<files.Length;){
+                    int length=Math.Min(256,files.Length-offset);
+                    var batch=new string[length];Array.Copy(files,offset,batch,0,length);
+                    code=RmRegisterResources(session,(uint)length,batch,0,IntPtr.Zero,0,IntPtr.Zero);
+                    if(code!=0)throw new System.ComponentModel.Win32Exception(code,"无法注册安装文件占用检查。");
+                    offset+=length;
+                }
                 uint needed=0,count=0,reasons=0;RmInfo[] entries=null;
                 for(int attempt=0;attempt<4;attempt++){
                     code=RmGetList(session,out needed,ref count,entries,out reasons);
                     if(code==0){
                         if(count==0&&reasons!=0)throw new InvalidOperationException("系统组件仍占用安装文件，尚未开始替换。");
                         var result=new FileUser[count];
-                        for(int i=0;i<count;i++)result[i]=new FileUser{Id=(int)entries[i].Process.Id,Session=(int)entries[i].Session};
+                        for(int i=0;i<count;i++)result[i]=new FileUser{Id=(int)entries[i].Process.Id,Session=(int)entries[i].Session,Application=entries[i].Application};
                         return result;
                     }
                     if(code!=234)throw new System.ComponentModel.Win32Exception(code,"安装文件占用检查失败。");
@@ -70,6 +96,72 @@ namespace MagicCommunity.Setup
                 }
                 throw new InvalidOperationException("安装文件占用状态持续变化，请在安装器重试。");
             }finally{RmEndSession(session);}
+        }
+        // Read the exported immutable identity as PE data. Never LoadLibrary an
+        // installed DLL in an elevated setup process to inspect its identity.
+        public static string ReadStartTapCommit(string path) {
+            using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)) {
+                if(file.Length<256||file.Length>4*1024*1024)return null;
+                var bytes=new byte[(int)file.Length];int at=0;
+                while(at<bytes.Length){int n=file.Read(bytes,at,bytes.Length-at);if(n==0)return null;at+=n;}
+                try{return new TapPe(bytes).Commit();}catch(InvalidDataException){return null;}
+            }
+        }
+        private sealed class TapPe {
+            readonly byte[] b; int table,count; uint image,headers;
+            public TapPe(byte[] bytes){b=bytes;}
+            void Span(long at,long length){if(at<0||length<0||at>b.Length-length)throw new InvalidDataException();}
+            ushort U16(long at){Span(at,2);return BitConverter.ToUInt16(b,(int)at);}
+            uint U32(long at){Span(at,4);return BitConverter.ToUInt32(b,(int)at);}
+            int Rva(uint address,uint length,bool immutable) {
+                int found=-1;
+                for(int i=0;i<count;i++){
+                    int s=table+i*40;uint va=U32(s+12),size=U32(s+16),raw=U32(s+20);
+                    if(address<va)continue;ulong delta=(ulong)address-va;
+                    if(delta>size||length>(ulong)size-delta)continue;
+                    if(found>=0||immutable&&(U32(s+36)&0x80000000)!=0)throw new InvalidDataException();
+                    long offset=(long)raw+(long)delta;Span(offset,length);found=(int)offset;
+                }
+                if(found<0)throw new InvalidDataException();return found;
+            }
+            string Ascii(uint address) {
+                var text=new StringBuilder();
+                for(uint n=0;n<128;n++){
+                    if((ulong)address+n>uint.MaxValue)throw new InvalidDataException();
+                    byte value=b[Rva(address+n,1,true)];if(value==0)return text.ToString();
+                    if(value<32||value>126)throw new InvalidDataException();text.Append((char)value);
+                }
+                throw new InvalidDataException();
+            }
+            public string Commit(){
+                if(U16(0)!=0x5a4d)return null;uint pe=U32(60);Span(pe,24);
+                if(pe<64||U32(pe)!=0x4550||U16(pe+4)!=0x8664||(U16(pe+22)&0x2002)!=0x2002)return null;
+                count=U16(pe+6);uint optional=pe+24;ushort size=U16(pe+20);Span(optional,size);
+                if(count<1||count>96||size<240||U16(optional)!=0x20b||U32(optional+108)<1)return null;
+                image=U32(optional+56);headers=U32(optional+60);long end=(long)optional+size+count*40;
+                if(end>headers||headers>b.Length||image<=headers)return null;
+                table=(int)optional+size;Span(table,count*40);
+                for(int i=0;i<count;i++){
+                    int sec=table+i*40;uint va=U32(sec+12),raw=U32(sec+20),rawSize=U32(sec+16);
+                    ulong virtualSize=Math.Max(U32(sec+8),rawSize);
+                    if(virtualSize>0&&(va<headers||(ulong)va+virtualSize>image))return null;
+                    if(rawSize>0){if(raw<headers)return null;Span(raw,rawSize);}
+                }
+                uint export=U32(optional+112),exportSize=U32(optional+116);
+                if(exportSize<40||(ulong)export+exportSize>image)return null;
+                int directory=Rva(export,40,true);uint functions=U32(directory+20),names=U32(directory+24);
+                if(functions<1||functions>1024||names<1||names>1024)return null;
+                int f=Rva(U32(directory+28),functions*4,true),n=Rva(U32(directory+32),names*4,true),o=Rva(U32(directory+36),names*2,true);
+                for(uint i=0;i<names;i++){
+                    if(Ascii(U32(n+i*4))!="MagicWindowsStartStyleSourceCommit")continue;
+                    ushort ordinal=U16(o+i*2);if(ordinal>=functions)return null;
+                    uint source=U32(f+ordinal*4);if(source>=export&&(ulong)source<(ulong)export+exportSize)return null;
+                    int start=Rva(source,82,true);var result=new StringBuilder(40);
+                    for(int c=0;c<40;c++){ushort ch=U16(start+c*2);if(!((ch>='0'&&ch<='9')||(ch>='a'&&ch<='f')))return null;result.Append((char)ch);}
+                    return U16(start+80)==0?result.ToString():null;
+                }
+                return null;
+            }
         }
         [DllImport("advapi32.dll", SetLastError=true)] private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
         [DllImport("kernel32.dll", SetLastError=true)] private static extern bool CloseHandle(IntPtr handle);
@@ -80,21 +172,67 @@ namespace MagicCommunity.Setup
         [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] private static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder path, ref int length);
         [DllImport("kernel32.dll", SetLastError=true)] private static extern bool GetNamedPipeServerProcessId(IntPtr pipe, out uint process);
         [DllImport("kernel32.dll", SetLastError=true)] private static extern bool GetNamedPipeServerSessionId(IntPtr pipe, out uint session);
+        [DllImport("kernel32.dll", SetLastError=true)] private static extern uint WaitForSingleObject(IntPtr handle,uint milliseconds);
+        private const uint ProcessQueryLimitedInformation = 0x1000;
+        private const uint Synchronize = 0x00100000;
+        private const uint WaitObject0 = 0;
+        private const uint WaitTimeout = 258;
+        private const int ErrorInvalidParameter = 87;
+        private const uint ExitVerificationMilliseconds = 250;
+
+        // A process snapshot can outlive the running process. Null means Windows
+        // confirmed that the candidate is gone, including an exited process with open handles.
         public static ProcessIdentity ReadProcess(int id)
         {
-            IntPtr process=OpenProcess(0x1000,false,id);
-            if(process==IntPtr.Zero)throw new System.ComponentModel.Win32Exception();
-            try{return ReadProcess(process);}finally{CloseHandle(process);}
+            IntPtr process = OpenProcess(ProcessQueryLimitedInformation | Synchronize, false, id);
+            if (process == IntPtr.Zero)
+            {
+                int error = Marshal.GetLastWin32Error();
+                if (id > 0 && error == ErrorInvalidParameter) return null;
+                throw new Win32Exception(error, "打开组件进程失败");
+            }
+            try
+            {
+                if (HasExited(process, 0)) return null;
+                ProcessIdentity identity;
+                try
+                {
+                    identity = ReadProcess(process);
+                }
+                catch (Win32Exception)
+                {
+                    // Path or token information can disappear just before exit.
+                    // Wait only on this handle so a recycled PID cannot affect the decision.
+                    if (HasExited(process, ExitVerificationMilliseconds)) return null;
+                    throw;
+                }
+                return HasExited(process, 0) ? null : identity;
+            }
+            finally { CloseHandle(process); }
         }
+
+        private static bool HasExited(IntPtr process, uint milliseconds)
+        {
+            uint state = WaitForSingleObject(process, milliseconds);
+            if (state == WaitObject0) return true;
+            if (state == WaitTimeout) return false;
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "检查组件退出状态失败");
+        }
+
         private static ProcessIdentity ReadProcess(IntPtr process)
         {
             var path=new StringBuilder(32768); int count=path.Capacity;
-            if(!QueryFullProcessImageName(process,0,path,ref count))throw new System.ComponentModel.Win32Exception();
+            if(!QueryFullProcessImageName(process,0,path,ref count))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "读取组件路径失败");
             IntPtr token;
-            if(!OpenProcessToken(process,8,out token))throw new System.ComponentModel.Win32Exception();
+            if(!OpenProcessToken(process,8,out token))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "读取组件账户失败");
             try {
                 long created,exited,kernel,user;uint session;int returned;
-                if(!GetProcessTimes(process,out created,out exited,out kernel,out user)||!GetTokenInformation(token,12,out session,4,out returned))throw new System.ComponentModel.Win32Exception();
+                if(!GetProcessTimes(process,out created,out exited,out kernel,out user))
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "读取组件启动时间失败");
+                if(!GetTokenInformation(token,12,out session,4,out returned))
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "读取组件会话失败");
                 using(var identity=new WindowsIdentity(token)) return new ProcessIdentity {
                 Id=(int)GetProcessId(process),Session=(int)session,Created=DateTime.FromFileTimeUtc(created).Ticks,
                 Path=path.ToString(),Sid=identity.User.Value}; }
@@ -106,7 +244,7 @@ namespace MagicCommunity.Setup
         {
             if(expected.Sid!=WindowsIdentity.GetCurrent().User.Value||expected.Session!=Process.GetCurrentProcess().SessionId)
                 throw new InvalidOperationException("退出请求仅限发起安装的 Windows 账户和会话。");
-            IntPtr process=OpenProcess(0x1000,false,expected.Id);
+            IntPtr process=OpenProcess(ProcessQueryLimitedInformation,false,expected.Id);
             if(process==IntPtr.Zero)throw new System.ComponentModel.Win32Exception();
             try
             {

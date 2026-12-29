@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Text.Json;
 
 namespace MagicCommunity;
@@ -53,6 +53,9 @@ public static class DesktopFileChanges
             foreach(var placements in DesktopPages.Grids(board).Select(grid=>grid.Placements).Append(board.Unplaced))
                 if(placements.Remove(oldKey,out var position)&&position is not null&&intent.Action=="rename")placements[DesktopGridActions.ItemKey(new(){Target=intent.Destination!})]=position;
         }
+        if(intent.Action=="rename"&&intent.Destination is not null)DesktopMonitorLayout.Rename(state,intent.Source,intent.Destination);
+        // Journals save immediately, before Controller refresh can settle lost owners.
+        DesktopMonitorLayout.ReconcileMembership(state,state);
     }
     public static void Recover(string root,StateStore store,LayoutState state,bool includeExternal=true)
     {

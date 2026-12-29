@@ -5,6 +5,7 @@
 struct NativeOutsidePointer {
     HWND receiver=nullptr;
     UINT message=0;
+    LPARAM detail=0;
     HHOOK hook=nullptr;
     uint64_t generation=0;
     bool queued=false;
@@ -14,16 +15,16 @@ struct NativeOutsidePointer {
     void Stop(){
         if(hook){UnhookWindowsHookEx(hook);hook=nullptr;}
         if(owner==this)owner=nullptr;
-        receiver=nullptr;contains={};queued=false;++generation;
+        receiver=nullptr;detail=0;contains={};queued=false;++generation;
     }
-    bool Start(HWND window,UINT event,std::function<bool(POINT)> inside){
-        Stop();if(owner)owner->Stop();receiver=window;message=event;contains=std::move(inside);owner=this;
+    bool Start(HWND window,UINT event,std::function<bool(POINT)> inside,LPARAM context=0){
+        Stop();if(owner)owner->Stop();receiver=window;message=event;detail=context;contains=std::move(inside);owner=this;
         hook=SetWindowsHookExW(WH_MOUSE_LL,Mouse,GetModuleHandleW(nullptr),0);
         if(!hook){Stop();return false;}return true;
     }
     void Pointer(POINT point){
         if(receiver&&!queued&&contains&&!contains(point))
-            queued=PostMessageW(receiver,message,static_cast<WPARAM>(generation),0)!=FALSE;
+            queued=PostMessageW(receiver,message,static_cast<WPARAM>(generation),detail)!=FALSE;
     }
     bool Accept(uint64_t value){return queued&&value==generation;}
     static LRESULT CALLBACK Mouse(int code,WPARAM event,LPARAM data){

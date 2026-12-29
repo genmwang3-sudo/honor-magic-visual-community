@@ -11,6 +11,10 @@ inline bool SecurityApplication(std::wstring_view id){
     // title or executable basename shared by unrelated applications.
     return id==L"Microsoft.LockApp_cw5n1h2txyewy!WindowsDefaultLockScreen";
 }
+inline bool StartMenuSurface(std::wstring_view id){
+    return id==L"Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy!App"||
+           id==L"Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy!FullTrustApp";
+}
 enum class WindowSessionChange { None,Clear,Refresh };
 inline WindowSessionChange WindowSessionPolicy(unsigned message,std::uintptr_t parameter){
     if(message==0x02B1){

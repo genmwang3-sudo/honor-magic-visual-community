@@ -12,7 +12,6 @@ public static class DesktopCreation
         if(!hasX)return null;
         if(x.ValueKind==JsonValueKind.Null&&y.ValueKind==JsonValueKind.Null)return null;
         int column=x.GetInt32(),row=y.GetInt32();
-        if(column is <-128 or >128||row is <-128 or >128)throw new InvalidDataException("新建位置无效。");
         return(column,row);
     }
     public static bool TryPlace(Board board,string key,(int X,int Y)? point)
@@ -23,9 +22,7 @@ public static class DesktopCreation
         var next=original with{X=p.X,Y=p.Y};
         if(!DesktopGridActions.CanFit(grid,next,key)){
             // Stable nearest-cell search; ties follow normal row-major order.
-            var candidates=from y in Enumerable.Range(0,grid.Rows) from x in Enumerable.Range(0,grid.Columns)
-                orderby (long)(x-p.X)*(x-p.X)+(long)(y-p.Y)*(y-p.Y),y,x select original with{X=x,Y=y};
-            next=candidates.FirstOrDefault(candidate=>DesktopGridActions.CanFit(grid,candidate,key));
+            next=DesktopGridSearch.Nearest(grid,original.W,original.H,p.X,p.Y,key);
             if(next is null)return false;
         }
         grid.Placements[key]=next;return true;
@@ -51,7 +48,7 @@ public static class DesktopCreation
         var cursor=point;
         foreach(var item in items){string key=DesktopGridActions.ItemKey(item);var grid=destination.Grid!;var slot=DesktopGridActions.FindFree(grid,1,1);
             if(slot is null){destination.Unplaced[key]=new(cursor?.X??0,cursor?.Y??0,1,1);continue;}
-            grid.Placements[key]=slot;TryPlace(destination,key,cursor);var placed=grid.Placements[key];int index=placed.Y*grid.Columns+placed.X+1;cursor=(index%grid.Columns,index/grid.Columns);
+            grid.Placements[key]=slot;TryPlace(destination,key,cursor);var placed=grid.Placements[key];long index=(long)placed.Y*grid.Columns+placed.X+1;cursor=((int)(index%grid.Columns),(int)Math.Min(int.MaxValue,index/grid.Columns));
         }
         DesktopGridActions.ReconcileBoard(destination);
     }

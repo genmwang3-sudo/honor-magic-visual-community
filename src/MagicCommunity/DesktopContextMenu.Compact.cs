@@ -16,7 +16,7 @@ public sealed partial class DesktopContextMenu
     private static readonly Guid ShortcutHandler=new("00021401-0000-0000-C000-000000000046");
     private const int SupplementalFirst=500000; // Below modern IDs, above all classic menu positions.
 
-    private Entry[] CompactWindowsCommands(string[] selection,Entry[] primary,bool icons)
+    private Entry[] CompactWindowsCommands(string[] selection,Entry[] primary,bool icons,bool associationMenu)
     {
         var requests=new List<(Guid Class,string[] Verbs)>();
         if(!primary.Any(r=>r.Key=="copyaspath")){
@@ -26,7 +26,9 @@ public sealed partial class DesktopContextMenu
         }
         // A shortcut/folder does not use Open With. Requiring that unrelated
         // registration used to discard its fast menu and query every handler.
-        if(selection.Length==1&&!Directory.Exists(selection[0])&&!Path.GetExtension(selection[0]).Equals(".lnk",StringComparison.OrdinalIgnoreCase)&&!primary.Any(r=>r.Key=="openas")){
+        // The on-demand association cascade replaces this verb entirely. Do
+        // not bind and query an additional Shell handler just to discard it.
+        if(!associationMenu&&selection.Length==1&&!Directory.Exists(selection[0])&&!Path.GetExtension(selection[0]).Equals(".lnk",StringComparison.OrdinalIgnoreCase)&&!primary.Any(r=>r.Key=="openas")){
             using var open=Registry.ClassesRoot.OpenSubKey(@"*\shellex\ContextMenuHandlers\Open With");
             if(Guid.TryParse(open?.GetValue(null) as string,out var openClass))requests.Add((openClass,["openas"]));
             else Trace?.Invoke("compact-supplement-unavailable openas registration");
@@ -80,6 +82,7 @@ public sealed partial class DesktopContextMenu
         if(targets.Length==1&&ShellOpenWith.IsChooser(row)){ShellOpenWith.Show(targets);return;}
         uint id=GetMenuItemID(offered.Menu,offered.Position);if(id is 0 or >0x6fff)throw new InvalidDataException();
         var info=new InvokeInfo{Size=Marshal.SizeOf<InvokeInfo>(),Mask=0x100,Window=NativeDesktop.FindDesktopListView(),Verb=new IntPtr(id-1),Show=1};
+        if(InvokeStartPin(row.Verb,()=>Marshal.ThrowExceptionForHR(offered.Context.InvokeCommand(ref info))))return;
         Marshal.ThrowExceptionForHR(offered.Context.InvokeCommand(ref info));
         if(row.Verb=="copyaspath")FlushClipboard();
     }

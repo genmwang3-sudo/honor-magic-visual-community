@@ -58,7 +58,7 @@ internal sealed class OriginalEncoDeckCardData : IDisposable
     private async Task Pump(Channel<byte> queue,CancellationTokenSource stop,long epoch)
     {
         try{
-            string? previous=null;long nextRead=0;
+            string? previous=null;long nextRead=0,rememberedCreation=0;
             while(await queue.Reader.WaitToReadAsync(stop.Token).ConfigureAwait(false)){
                 await Task.Delay((int)Math.Clamp(nextRead-Environment.TickCount64,180,750),stop.Token).ConfigureAwait(false);while(queue.Reader.TryRead(out _)){}
                 nextRead=Environment.TickCount64+750;
@@ -74,6 +74,12 @@ internal sealed class OriginalEncoDeckCardData : IDisposable
                     packet=Combine(packet,panel);
                     string json=packet.GetRawText();
                     lock(gate){if(disposed||!demanded||generation!=epoch)return;current=packet;currentSource=location;currentSelection=selection;}
+                    if(location.Created!=rememberedCreation && panel.ValueKind==JsonValueKind.Object &&
+                        panel.TryGetProperty("available",out var active) && active.ValueKind==JsonValueKind.True)
+                    {
+                        app.RememberConnected(location);
+                        rememberedCreation=location.Created;
+                    }
                     if(json==previous)continue;
                     await emit(packet).ConfigureAwait(false);previous=json;
                 }finally{actions.Release();}

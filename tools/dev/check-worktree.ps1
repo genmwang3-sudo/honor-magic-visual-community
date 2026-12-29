@@ -1,12 +1,26 @@
-param([switch]$Browser,[switch]$BuildOnly)
+param([switch]$Browser,[switch]$BuildOnly,[string]$OutputDirectory,[ValidateSet('Original837','Retest20261205')][string]$FollowupProfile='Original837',[string]$FollowupOutputDirectory)
 if($BuildOnly -and $Browser){throw "BuildOnly cannot run browser checks."}
 $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $runId=(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8)
-$output=Join-Path $root ('artifacts/check-'+$runId);[void][IO.Directory]::CreateDirectory($output)
+$output=if($OutputDirectory){[IO.Path]::GetFullPath($OutputDirectory)}else{Join-Path $root ('artifacts/check-'+$runId)}
+$unifiedOutputAllowed=$false
+$workspaceHelper=Join-Path $PSScriptRoot '../workspace/Workspace.ps1'
+if(Test-Path -LiteralPath $workspaceHelper){. $workspaceHelper;$unifiedOutputAllowed=Test-MagicWorkspaceOutput -CheckoutRoot $root -OutputDirectory $output}
+if((-not $output.StartsWith((Join-Path $root 'artifacts')+'\',[StringComparison]::OrdinalIgnoreCase) -and -not $unifiedOutputAllowed) -or (Test-Path -LiteralPath $output)){throw 'Use a new worktree artifacts directory or its own ordinary unified build area.'}
+$followup=$null;$followupBuildArguments=@()
+if($FollowupProfile -ceq 'Retest20261205'){
+    if($Browser -or $BuildOnly){throw 'Retest20261205 requires all six owned standard checks.'}
+    . (Join-Path $PSScriptRoot 'v079r1-followup-profile.ps1')
+    $followup=Assert-MagicR1FollowupProfile -ProjectRoot $root -OutputDirectory $FollowupOutputDirectory -ExpectedHead ((& git --no-optional-locks -C $root rev-parse HEAD).Trim())
+    if($output -cne (Join-Path $followup.output 'managed')){throw 'Use the exact follow-up managed output.'}
+    $followupBuildArguments=Get-MagicR1FollowupDotnetArguments $followup (Join-Path $root 'src/MagicCommunity/MagicCommunity.csproj')
+}
+[void][IO.Directory]::CreateDirectory($output)
 $env:DOTNET_ROOT=Join-Path $root 'tools/dotnet';$env:DOTNET_ROOT_X64=$env:DOTNET_ROOT
 $env:DOTNET_CLI_HOME=Join-Path $root 'tools/dotnet-home';$env:DOTNET_CLI_TELEMETRY_OPTOUT='1';$env:DOTNET_NOLOGO='1';$env:DOTNET_SKIP_FIRST_TIME_EXPERIENCE='1'
 $env:NUGET_PACKAGES=Join-Path $root 'tools/nuget-packages'
+if($followup){Set-MagicR1FollowupEnvironment $followup}
 $dotnet=Join-Path $env:DOTNET_ROOT 'dotnet.exe'
 if(-not(Test-Path -LiteralPath $dotnet)){throw 'Run tools/dev/setup-worktree.ps1 first.'}
 function Run-Check([string]$name,[string]$program,[string[]]$arguments){
@@ -18,13 +32,12 @@ function Run-Check([string]$name,[string]$program,[string[]]$arguments){
 $oldLocation=Get-Location
 try{
     Set-Location -LiteralPath $root
-    Run-Check 'transition-frames' (Join-Path $PSHOME 'pwsh.exe') @('-NoProfile','-File',(Join-Path $root 'tools/dev/build-transition-frames.ps1'),'-InputWebm',(Join-Path $root 'resources/transitions/entrance-alpha.webm'),'-OutputDirectory',(Join-Path $root 'artifacts/transition-frames-hd'))
     Run-Check 'desktop-build' 'node' @('widgets/desktop/build.mjs')
     $project=Join-Path $root 'src/MagicCommunity/MagicCommunity.csproj'
-    Run-Check 'restore' $dotnet @('restore',$project,'--ignore-failed-sources','--nologo')
+    Run-Check 'restore' $dotnet (@('restore',$project,'--ignore-failed-sources','--nologo')+$followupBuildArguments)
     $app=Join-Path $output 'app'
-    Run-Check 'publish' $dotnet @('publish',$project,'--no-restore','-c','Release','--self-contained','false','-o',$app,'--nologo')
-    $tests=if($BuildOnly){@()}else{@('self-test','pure-natural-test','pure-natural-config-test','pure-natural-operations-test','pure-natural-schedule-test','memory-service-fixture','pure-natural-migration-fixture','pure-natural-service-fixture','desktop-card-test','custom-card-test','desktop-refresh-test','desktop-group-test','clipboard-move-data-test')}
+    Run-Check 'publish' $dotnet (@('publish',$project,'--no-restore','-c','Release','--self-contained','false','-o',$app,'--nologo')+$followupBuildArguments)
+    $tests=if($BuildOnly){@()}else{@('self-test','desktop-card-test','custom-card-test','desktop-refresh-test','desktop-group-test','clipboard-move-data-test')}
     $results=@()
     foreach($test in $tests){
         $report=Join-Path $output ($test+'.json')

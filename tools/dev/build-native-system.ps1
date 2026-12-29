@@ -1,10 +1,11 @@
 param([string]$OutputDirectory,[switch]$Integrated,[string]$PackagePublisher='CN=MagicCommunity.Native.Local')
 $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
-$branch=(& git -C $root branch --show-current).Trim();$main=($branch -eq 'main' -and (Test-Path (Join-Path $root '.git') -PathType Container));if(($branch -notin @('codex/features','codex/bugfixes','codex/ui') -and -not($branch -like 'codex/bugfixes-*' -and (Test-Path (Join-Path $root '.git') -PathType Leaf))) -and -not($Integrated -and $main)){throw 'Use a development worktree or explicit main integration.'}
+$branch=(& git -C $root branch --show-current).Trim();$main=($branch -eq 'main' -and (Test-Path (Join-Path $root '.git') -PathType Container));if(($branch -notin @('codex/features','codex/bugfixes','codex/ui') -and -not(($branch -like 'codex/bugfixes-*' -or $branch -like 'codex/features-*') -and (Test-Path (Join-Path $root '.git') -PathType Leaf))) -and -not($Integrated -and $main)){throw 'Use a development worktree or explicit main integration.'}
 if(-not $OutputDirectory){$OutputDirectory=Join-Path $root ('artifacts/native-system/'+(Get-Date -Format 'yyyyMMdd-HHmmss'))}
 $out=[IO.Path]::GetFullPath($OutputDirectory)
-if(-not $out.StartsWith((Join-Path $root 'artifacts')+'\',[StringComparison]::OrdinalIgnoreCase) -or (Test-Path $out)){throw 'Use a new worktree artifacts directory.'}
+. (Join-Path $root 'tools/dev/owned-build-path.ps1')
+if(-not(Test-MagicOwnedBuildPath -SourceRoot $root -Path $out) -or (Test-Path $out)){throw 'Use a fresh real owned native build directory.'}
 [void][IO.Directory]::CreateDirectory($out)
 $vswhere=Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
 $vs=(& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath).Trim()
@@ -23,7 +24,7 @@ try{
  & (Join-Path $msvc 'bin/Hostx64/x64/dumpbin.exe') /dependents $exe | Set-Content (Join-Path $out 'dependencies.txt')
  }finally{Pop-Location}
  $support=& (Join-Path $PSScriptRoot 'build-native-shell-support.ps1') -OutputDirectory $out -PackagePublisher $PackagePublisher | ConvertFrom-Json
- $sources=@(@('src/system-native','src/tray-capture','src/taskbar-guard','src/notification-permission','src/native-package-entry','src/window-action-helper')|ForEach-Object {Get-ChildItem (Join-Path $root $_) -File}|ForEach-Object {@{path=$_.FullName.Substring($root.Length+1);sha256=(Get-FileHash $_.FullName).Hash}})
+ $sources=@(@('src/system-native','src/tray-capture','src/shared','src/taskbar-guard','src/notification-permission','src/native-package-entry','src/window-action-helper')|ForEach-Object {Get-ChildItem (Join-Path $root $_) -File}|ForEach-Object {@{path=$_.FullName.Substring($root.Length+1);sha256=(Get-FileHash $_.FullName).Hash}})
  $receipt=@{protocol='Magic.System.Native/1';executable=$exe;bytes=(Get-Item $exe).Length;sha256=(Get-FileHash $exe).Hash;support=$support;sourceCommit=(& git -C $root rev-parse HEAD).Trim();sources=$sources;output=$out;desktopActivated=$false;scope='Independent Win32 milestone; no Seelen, Tauri, WebView2 or third-party runtime libraries'}
  $receipt|ConvertTo-Json -Depth 6|Set-Content (Join-Path $out 'build.json');$receipt|ConvertTo-Json -Depth 6
 }finally{foreach($name in $saved.Keys){[Environment]::SetEnvironmentVariable($name,$saved[$name],'Process')}}

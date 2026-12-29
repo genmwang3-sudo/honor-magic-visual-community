@@ -7,9 +7,8 @@ $popupLedger=Get-Content -LiteralPath (Join-Path $projectRoot 'resources/native-
 $popupAliases=@{};$popupSupported=@();foreach($identity in $popupLedger.entries){if($identity.scope -eq 'public'){$popupAliases[$identity.legacy]=$identity.canonical;$popupAliases[$identity.canonical]=$identity.canonical;$popupSupported+=$identity.canonical}}
 if(-not $PSBoundParameters.ContainsKey('NativePopups')){$NativePopups=$popupSupported}
 $NativePopups=@($NativePopups|ForEach-Object {if(-not $popupAliases.ContainsKey($_)){throw ('Unknown native popup identity: '+$_)};$popupAliases[$_]}|Select-Object -Unique)
-$sourceVersion=Select-String -LiteralPath 'src/MagicCommunity/AppController.cs' -Pattern 'const string Version = "([^"]+)"'
-$version=$sourceVersion.Matches[0].Groups[1].Value
-if($version -notmatch '^\d+\.\d+\.\d+(?:-preview\.\d+)?$'){throw 'Invalid source version.'}
+$version=& (Join-Path $PSScriptRoot 'dev/get-community-version.ps1') -ProjectRoot $projectRoot
+if($version -notmatch '^\d+\.\d+\.\d+(?:\.\d+)?(?:-preview\.\d+)?$'){throw 'Invalid source version.'}
 if($BuildOnly -and $Activate){throw 'BuildOnly cannot activate a version.'}
 $destination=[IO.Path]::GetFullPath((Join-Path $projectRoot "versions/$version"))
 if (-not $destination.StartsWith($projectRoot+'\versions\',[StringComparison]::OrdinalIgnoreCase)) { throw '版本输出目录超出项目。' }

@@ -4,7 +4,8 @@ function Write-MagicApplicationAssets {
     param([Parameter(Mandatory)][string]$OutputDirectory)
     $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
     $output=[IO.Path]::GetFullPath($OutputDirectory)
-    if(-not $output.StartsWith((Join-Path $root 'artifacts')+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Icon output must be in this worktree artifacts directory.'}
+    . (Join-Path $root 'tools/dev/owned-build-path.ps1')
+    if(-not(Test-MagicOwnedBuildPath -SourceRoot $root -Path $output)){throw 'Icon output must remain in its real owned artifact area.'}
     [void][IO.Directory]::CreateDirectory($output)
     $icon=Join-Path $root 'assets/community/application.ico'
     Add-Type -AssemblyName PresentationCore

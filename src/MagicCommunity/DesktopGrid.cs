@@ -6,6 +6,13 @@ namespace MagicCommunity;
 
 public sealed class DesktopGrid
 {
+    internal DesktopGrid MetadataView()
+    {
+        var view=(DesktopGrid)MemberwiseClone();
+        view.Placements=new(StringComparer.Ordinal);
+        return view;
+    }
+    public const int LayoutVersion = 14; // Wide grids require newer sparse-grid readers.
     public int Columns { get; set; } = 10;
     public int Rows { get; set; } = 8;
     public bool FoldersOnly { get; set; }
@@ -17,40 +24,53 @@ public sealed record GridRect(int X,int Y,int W,int H);
 
 public static class DesktopGridActions
 {
+    public const int MaximumFolderDimension=128;
     public static string ItemId(DesktopItem item)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(item.Target.ToUpperInvariant())));
     public static string ItemKey(DesktopItem item)=>"item:"+ItemId(item);
     public static string FolderKey(Box box)=>"folder:"+box.Id;
-    public static void SetFolderCount(Board board,string id,bool show)
-        =>(board.Boxes.SingleOrDefault(box=>box.Id==id)??throw new LayoutEditException("大文件夹已变化，请重新打开菜单。")).ShowItemCount=show;
-    public static bool ValidSize(int columns,int rows)=>(columns,rows) is (2,2) or (4,2) or (4,4);
-    public static bool StoredSize(int columns,int rows)=>ValidSize(columns,rows)||(columns,rows)==(2,4);
-    private static bool Overlaps(GridRect a,GridRect b)=>a.X<b.X+b.W&&a.X+a.W>b.X&&a.Y<b.Y+b.H&&a.Y+a.H>b.Y;
+    private static Box RequireFolder(Board board,string id)
+        =>board.Boxes.SingleOrDefault(box=>box.Id==id)??throw new LayoutEditException("大文件夹已变化，请重新打开菜单。");
+    public static void SetFolderCount(Board board,string id,bool show)=>RequireFolder(board,id).ShowItemCount=show;
+    public static void SetFolderNameVisible(Board board,string id,bool show)=>RequireFolder(board,id).ShowFolderName=show;
+    public static bool ValidSize(int columns,int rows)=>columns is >=1 and <=MaximumFolderDimension&&rows is >=1 and <=MaximumFolderDimension&&(columns,rows)!=(1,1);
+    private static bool Overlaps(GridRect a,GridRect b)=>UnifiedDesktopGrid.Overlap(a,b);
     private static bool Fits(DesktopGrid grid,GridRect rect,string? ignore=null)=>rect.X>=0&&rect.Y>=0&&rect.W>0&&rect.H>0&&rect.X<=grid.Columns-rect.W&&rect.Y<=grid.Rows-rect.H&&grid.Placements.All(row=>row.Key==ignore||!Overlaps(rect,row.Value));
     private static GridRect Free(DesktopGrid grid,int w,int h,bool grow)
     {
-        if(w>grid.Columns||h>128)throw new LayoutEditException("文件夹尺寸超出网格。");
-        while(true)
-        {
-            for(int y=0;y<=grid.Rows-h;y++)for(int x=0;x<=grid.Columns-w;x++)
-            {var rect=new GridRect(x,y,w,h);if(Fits(grid,rect))return rect;}
-            if(!grow||grid.Bounded||grid.Rows>=128)throw new LayoutEditException("当前页面已满，请先整理、切换页面或移到其它屏幕。");
-            grid.Rows=Math.Min(128,grid.Rows+4);
+        if(w<1||h<1||w>grid.Columns||h>MaximumFolderDimension)throw new LayoutEditException("文件夹尺寸超出网格。");
+        while(true){
+            if(FindFree(grid,w,h) is {} slot)return slot;
+            if(!grow||grid.Bounded||grid.Rows==int.MaxValue)throw new LayoutEditException("当前页面已满，请先整理、切换页面或移到其它屏幕。");
+            grid.Rows=(int)Math.Min(int.MaxValue,(long)grid.Rows+Math.Max(4,h));
         }
     }
     public static void Initialize(Board board,double width,double height)
     {
-        board.Grid??=new(){Columns=Math.Clamp((int)((width-UnifiedDesktopGrid.MarginX)/UnifiedDesktopGrid.Cell),4,32),Rows=Math.Clamp((int)((height-UnifiedDesktopGrid.MarginY)/UnifiedDesktopGrid.Cell),4,128)};
+        board.Grid??=new(){Columns=DesktopGridLayout.Count(Math.Floor((width-UnifiedDesktopGrid.MarginX)/UnifiedDesktopGrid.Cell)),Rows=DesktopGridLayout.Count(Math.Floor((height-UnifiedDesktopGrid.MarginY)/UnifiedDesktopGrid.Cell))};
         ReconcileBoard(board);
     }
-    public static void Reconcile(LayoutState state,IReadOnlyList<DesktopItem> desktop,IReadOnlyList<Display> screens)
+    public static void Reconcile(LayoutState state, IReadOnlyList<DesktopItem> desktop, IReadOnlyList<Display> screens)
+        => Reconcile(state, desktop, screens, null);
+
+    internal static void Reconcile(LayoutState state, IReadOnlyList<DesktopItem> desktop,
+        IReadOnlyList<Display> screens, DesktopDirectorySnapshot? physicalDesktop)
     {
-        var assigned=state.Boards.SelectMany(b=>b.Boxes).SelectMany(b=>b.Items).Select(i=>i.Target).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var assigned=state.Boards.SelectMany(board=>board.Boxes).SelectMany(box=>VirtualFolderDirectory.References(box).Select(item=>item.Target).Concat(WindowsFolderExpansion.Origin(box) is {} origin?[origin]:[])).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var live=desktop.ToDictionary(i=>i.Target,StringComparer.OrdinalIgnoreCase);
         var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach(var board in state.Boards)
         {
-            board.RootItems.RemoveAll(item=>assigned.Contains(item.Target)||(item.FromDesktop&&!live.ContainsKey(item.Target))||!seen.Add(item.Target));
-            foreach(var item in board.RootItems)if(live.TryGetValue(item.Target,out var current)){item.Name=current.Name;item.IsFolder=current.IsFolder;item.IsVirtual=current.IsVirtual;}
+            board.RootItems.RemoveAll(item => assigned.Contains(item.Target) ||
+                (!live.ContainsKey(item.Target) && ((item.IsVirtual||physicalDesktop is null)?item.FromDesktop:physicalDesktop.ConfirmsMissing(item))) ||
+                !seen.Add(item.Target));
+            foreach (var item in board.RootItems)
+            {
+                if (!live.TryGetValue(item.Target, out var current)) continue;
+                item.Name = current.Name;
+                item.IsFolder = current.IsFolder;
+                item.IsVirtual = current.IsVirtual;
+                item.FromDesktop |= current.FromDesktop;
+            }
         }
         var primary=state.Boards.FirstOrDefault(b=>b.Id==screens.FirstOrDefault(s=>s.Primary)?.Id)??state.Boards.FirstOrDefault();
         if(primary is not null)foreach(var item in desktop)if(!assigned.Contains(item.Target)&&seen.Add(item.Target))primary.RootItems.Add(item);
@@ -58,7 +78,7 @@ public static class DesktopGridActions
     }
     internal static Dictionary<string,(int W,int H)> Expected(Board board)=>board.Boxes.Select(box=>(Key:FolderKey(box),Size:(box.Columns,box.Rows))).Concat(board.Grid?.FoldersOnly==true?[]:board.RootItems.Select(item=>(Key:ItemKey(item),Size:(1,1)))).Concat(DesktopCards.Items(board).Select(card=>(Key:DesktopCards.Key(card),Size:(card.Columns,card.Rows)))).ToDictionary(row=>row.Key,row=>row.Size,StringComparer.Ordinal);
     internal static GridRect? FindFree(DesktopGrid grid,int w,int h)
-    {for(int y=0;y<=grid.Rows-h;y++)for(int x=0;x<=grid.Columns-w;x++){var rect=new GridRect(x,y,w,h);if(Fits(grid,rect))return rect;}return null;}
+    =>DesktopGridSearch.First(grid,w,h);
     internal static GridRect ReserveSpace(Board board,int w,int h)=>FindFree(board.Grid??throw new LayoutEditException("目标屏幕尚未就绪。"),w,h)??throw new LayoutEditException(board.Paged?"目标当前页已满，请先切换到有空位的页面，或新建页面。":"副屏已满，可先移走一些项目，或移到主屏。");
     internal static bool CanFit(DesktopGrid grid,GridRect rect,string? ignore=null)=>Fits(grid,rect,ignore);
     internal static GridRect ReserveRect(Board board,int w,int h,int? x=null,int? y=null)
@@ -73,7 +93,7 @@ public static class DesktopGridActions
         if(board.Pages is not null){DesktopPages.Reconcile(board);return;}
         if(board.Grid is not { } grid)return;
         // preview.5 used the opposite orientation. Correct that folder only; never shift neighbours.
-        foreach(var box in board.Boxes.Where(box=>box.Columns==2&&box.Rows==4))
+        foreach(var box in board.Boxes.Where(box=>box.Columns==2&&box.Rows==4&&box.CoverLayout is null))
         {
             string key=FolderKey(box);var old=grid.Placements.GetValueOrDefault(key);grid.Placements.Remove(key);
             var next=old is null?null:new GridRect(old.X,old.Y,4,2);
@@ -89,7 +109,7 @@ public static class DesktopGridActions
     {
         if(board.Pages is not null){DesktopPages.Validate(board);return;}
         if(board.Grid is not { } grid)return;
-        if(grid.Columns is <1 or >128||grid.Rows is <1 or >128||grid.Placements is null)throw new InvalidDataException("网格尺寸无效。");
+        if(grid.Columns<1||grid.Rows<1||grid.Placements is null)throw new InvalidDataException("网格尺寸无效。");
         var expected=Expected(board);
         if(grid.Placements.Count!=expected.Count)throw new InvalidDataException("网格占位与项目不一致。");
         foreach(var row in grid.Placements)
@@ -105,17 +125,22 @@ public static class DesktopGridActions
         if(!Fits(grid,next,key))throw new LayoutEditException("目标网格已被占用或越界，原位置已保留。");
         grid.Placements[key]=next;
     }
-    public static void Resize(Board board,string id,int columns,int rows)
+    public static void Resize(Board board,string id,int columns,int rows,string? coverLayout=null)
     {
-        if(!ValidSize(columns,rows))throw new LayoutEditException("请选择 2排×2列、2排×4列或4排×4列。");
-        var box=board.Boxes.Single(box=>box.Id==id);var grid=board.Grid!;string key=FolderKey(box);
-        var next=grid.Placements[key] with{W=columns,H=rows};
+        if(!ValidSize(columns,rows))throw new LayoutEditException("大文件夹须使用有效的桌面网格尺寸，且至少占用两格。");
+        var layout=DesktopFolderLayouts.ForResize(columns,rows,coverLayout);
+        var box=RequireFolder(board,id);var grid=board.Grid??throw new LayoutEditException("桌面网格尚未就绪。");
+        string key=FolderKey(box);
+        var current=grid.Placements.GetValueOrDefault(key)??throw new LayoutEditException("大文件夹已不在当前页面。");
+        var next=current with{W=columns,H=rows};
         if(!Fits(grid,next,key))throw new LayoutEditException("周围空间不足，请先移动文件夹再调整布局。");
-        box.Columns=columns;box.Rows=rows;grid.Placements[key]=next;
+        box.Columns=columns;box.Rows=rows;box.CoverLayout=layout;grid.Placements[key]=next;
     }
     public static void Dissolve(Board board,string id)
     {
-        var box=board.Boxes.Single(box=>box.Id==id);board.Boxes.Remove(box);DesktopPages.Forget(board,FolderKey(box));
+        var box=board.Boxes.Single(box=>box.Id==id);
+        if(box.SourceDirectory is not null)throw new LayoutEditException("这是 Windows 文件夹，必须确认实际文件移动后才能解散。");
+        board.Boxes.Remove(box);DesktopPages.Forget(board,FolderKey(box));
         foreach(var item in box.Items)if(!board.RootItems.Any(root=>StringComparer.OrdinalIgnoreCase.Equals(root.Target,item.Target)))board.RootItems.Add(item);
         ReconcileBoard(board);
     }

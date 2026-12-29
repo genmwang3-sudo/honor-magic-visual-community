@@ -17,7 +17,9 @@ internal static class DesktopSort
     // Runs in the existing owned, time-bounded Shell worker. Never opens menus,
     // recurses folders, invokes file handlers, or reads file contents.
     internal static object ReadProperties(JsonElement transfer){
-        string mode=transfer.GetProperty("mode").GetString()??"";new DesktopSortSettings{Mode=mode}.Validate();
+        string mode=transfer.GetProperty("mode").GetString()??"";if(mode!="folder")new DesktopSortSettings{Mode=mode}.Validate();
+        var fields=mode=="folder"?transfer.GetProperty("fields").Deserialize<string[]>()??[]:[mode];
+        if(fields.Length is <1 or >3||fields.Distinct(StringComparer.Ordinal).Count()!=fields.Length||fields.Any(field=>field is not ("name" or "custom" or "size" or "type" or "modified")))throw new InvalidDataException("排序属性请求无效。");
         var rows=transfer.GetProperty("items");if(rows.GetArrayLength()>4096)throw new InvalidDataException();
         var result=new List<Properties>();var types=new Dictionary<string,string?>(StringComparer.OrdinalIgnoreCase);
         foreach(var row in rows.EnumerateArray()){
@@ -26,10 +28,10 @@ internal static class DesktopSort
             long? size=null,date=null;string? type=null;
             if(!item.IsVirtual){
                 try{
-                    if(mode=="size"&&!item.IsFolder){var info=new FileInfo(item.Target);if(info.Exists)size=info.Length;}
-                    if(mode=="modified"){FileSystemInfo info=item.IsFolder?new DirectoryInfo(item.Target):new FileInfo(item.Target);if(info.Exists)date=info.LastWriteTimeUtc.Ticks;}
+                    if(fields.Contains("size")&&!item.IsFolder){var info=new FileInfo(item.Target);if(info.Exists)size=info.Length;}
+                    if(fields.Contains("modified")){FileSystemInfo info=item.IsFolder?new DirectoryInfo(item.Target):new FileInfo(item.Target);if(info.Exists)date=info.LastWriteTimeUtc.Ticks;}
                 }catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or ArgumentException){}
-                if(mode=="type"){
+                if(fields.Contains("type")){
                     string extension=item.IsFolder?"<folder>":Path.GetExtension(item.Target);
                     if(!types.TryGetValue(extension,out type)){
                         var info=new ShellInfo();var ok=SHGetFileInfo(item.IsFolder?"folder":"file"+extension,item.IsFolder?0x10u:0x80u,ref info,(uint)Marshal.SizeOf<ShellInfo>(),0x400|0x10);
@@ -70,9 +72,7 @@ internal static class DesktopSort
             keys.Sort((a,b)=>Compare(items[a],items[b]));
             foreach(var key in keys)grid.Placements.Remove(key);
             int at=0;
-            for(int y=0;y<grid.Rows&&at<keys.Count;y++)for(int x=0;x<grid.Columns&&at<keys.Count;x++){
-                var cell=new GridRect(x,y,1,1);if(DesktopGridActions.CanFit(grid,cell))grid.Placements.Add(keys[at++],cell);
-            }
+            foreach(var cell in DesktopGridSearch.Cells(grid,keys.Count).ToArray())grid.Placements.Add(keys[at++],cell);
             if(at!=keys.Count)throw new LayoutEditException("当前页没有足够位置，原布局已保留。");
         }
         DesktopGridActions.Validate(board);return board;

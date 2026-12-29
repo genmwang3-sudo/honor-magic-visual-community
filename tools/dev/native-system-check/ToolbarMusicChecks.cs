@@ -25,7 +25,7 @@ internal static class ToolbarMusicChecks
         var rows=new[]{"left","center","right"}.SelectMany(s=>projected["toolbar"]![s]!.AsArray()).ToArray();
         var music=rows.Single(r=>r?["nativeModule"]?.GetValue<string>()=="magic.music")!;
         Check("legacy-projection-single-music-retains-lyric-position",music["id"]!.GetValue<string>()=="former-lyrics"&&projected["toolbar"]!["center"]![1]!["id"]!.GetValue<string>()=="former-lyrics");
-        Check("actions-and-lyrics-choose-the-same-current-session",music["nativeSessionId"]!.GetValue<string>()=="chosen"&&music["nativeTrackId"]!.GetValue<string>()=="version"&&!music["playing"]!.GetValue<bool>()&&!music["canPrevious"]!.GetValue<bool>());
+        Check("actions-and-lyrics-follow-playing-before-paused-current",music["nativeSessionId"]!.GetValue<string>()=="background"&&music["nativeTrackId"]!.GetValue<string>()=="other"&&music["playing"]!.GetValue<bool>()&&music["canPrevious"]!.GetValue<bool>());
         Check("toolbar-catalog-has-only-music",!projected["toolbarModules"]!.AsArray().Any(r=>r!["id"]!.GetValue<string>() is "magic.player" or "magic.lyrics"));
         var originalDock=config["dock"]!.ToJsonString();NativeSystemBarDefaults.NormalizeToolbarMusic(config);
         Check("migration-keeps-dock-and-external-order",config["dock"]!.ToJsonString()==originalDock&&center[1]!["id"]!.GetValue<string>()=="former-lyrics"&&center[2]!["id"]!.GetValue<string>()=="external"&&!left.Any(r=>r!["id"]!.GetValue<string>()=="former-media"));

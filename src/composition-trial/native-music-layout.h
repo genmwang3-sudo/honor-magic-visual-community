@@ -1,7 +1,19 @@
 #pragma once
-// One retained toolbar surface. Lyrics never change the component width.
+// Fixed slots remain fixed. Adaptive slots use bounded, cached text metrics.
 namespace NativeMusicLayout {
 inline constexpr float ContentWidth=288.f, ToggleWidth=32.f;
+inline constexpr int TextStops[]{8,12,16,20,24,32,40,60};
+inline int TextIndex(int count){for(int i=0;i<8;++i)if(TextStops[i]==count)return i;return 3;}
+inline std::wstring Display(JsonObject const &item){
+    auto text=Str(item,L"musicDisplayText");if(text.empty())text=Str(item,L"lyricsText");
+    if(text.empty())text=Str(item,L"label");return text.empty()?L"暂无播放源":text;
+}
+template<class Measure> inline float Width(JsonObject const &item,float font,Measure const &measure){
+    // Missing width preferences retain the previous 288-DIP allocation.
+    float cap=ContentWidth;
+    if(Bool(item,L"musicWidthConfigured"))cap=std::clamp(ToggleWidth+8+measure(std::wstring(TextStops[TextIndex(static_cast<int>(Num(item,L"musicTextLimit",20)))],L'国'),font),64.f,960.f);
+    return Bool(item,L"musicAutoWidth")?std::clamp(std::ceil(ToggleWidth+8+measure(Display(item),font)),ToggleWidth+8,cap):cap;
+}
 inline D2D1_RECT_F Button(int index,float width,float height){
     float x=index==1?ToggleWidth/2:ToggleWidth+(width-ToggleWidth)*(index==0?.3f:.7f);
     return {x-14,0,x+14,height};
@@ -21,10 +33,10 @@ inline void Paint(NativePaint &p,JsonObject const &item,float width,float height
         float size=std::min(iconSize,height-6),cx=(r.left+r.right)/2,cy=height/2;
         p.Icon(i==0?L"previous":i==2?L"next":Bool(item,L"playing")?L"pause":L"play",{cx-size/2,cy-size/2,cx+size/2,cy+size/2},ink);
     }
-    auto text=Str(item,L"lyricsText");if(text.empty())text=Str(item,L"label");if(text.empty())text=L"暂无播放源";float left=ToggleWidth+2,space=std::max(1.f,width-left-4);
-    auto format=p.graphics.Format(iconSize*.8f,true,500);com_ptr<IDWriteTextLayout> layout;
+    auto text=Display(item);float left=ToggleWidth+2,space=std::max(1.f,width-left-4);
+    auto format=p.graphics.Format(iconSize*.8f,false,500);com_ptr<IDWriteTextLayout> layout;
     check_hresult(p.graphics.text->CreateTextLayout(text.c_str(),static_cast<UINT32>(text.size()),format,space,height,layout.put()));
-    layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};com_ptr<IDWriteInlineObject> sign;check_hresult(p.graphics.text->CreateEllipsisTrimmingSign(format,sign.put()));layout->SetTrimming(&trim,sign.get());
     p.c->DrawTextLayout({left,0},layout.get(),p.Color(p.theme.Ink()),D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }

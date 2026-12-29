@@ -87,7 +87,7 @@ write(root/'src/composition-trial/native-honor-assets.h','\n'.join(lines)+'\n')
 runtime=[]
 for e in manifest['files']:
     rel=e['original']
-    if rel.startswith(('DockIcon-','系统图标/','通知图标/Apps/')) and rel.endswith('.png') or rel in {'TopBar/start-menu.png','TopBar/start-menu-transparent.png'}:
+    if rel.startswith(('DockIcon-','系统图标/','通知图标/Apps/')) and rel.endswith('.png') or rel in {'TopBar/start-menu.png','TopBar/start-menu-transparent.png','底板/file_bkg_trans.png'}:
         runtime.append(e['path'])
 write(assets/'runtime-files.json',json.dumps(dict(schemaVersion=1,files=runtime),ensure_ascii=False,indent=2)+'\n')
 import xml.sax.saxutils as xml

@@ -17,7 +17,7 @@ internal sealed class CompositionShellSession : IDisposable
     private readonly Channel<JsonElement> commands = Channel.CreateBounded<JsonElement>(
         new BoundedChannelOptions(32) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
     private readonly HashSet<long> windows = [];
-    private bool waiting, disposed;
+    private bool waiting, disposed, silenceWindowsNotifications;
     private readonly Dictionary<string,string> offeredHandles=new(StringComparer.Ordinal);
     private bool developerTools;
     private readonly Dictionary<string, ApplicationIconSource> assets = new(StringComparer.Ordinal);
@@ -25,18 +25,19 @@ internal sealed class CompositionShellSession : IDisposable
     internal Func<DesktopItem, string?>? Icon;
     internal Func<ApplicationIconSource,string?>? ApplicationIcon;
     internal Func<ApplicationIconSource,string>? ApplicationIdentity;
-    internal Func<string,string?>? InlineImage;
+    internal Func<string,string?>? InlinePng;
     internal int ReadyWindowCount=>windows.Count;
+    internal Task NotificationRouteReleased => notifications.Released;
     internal event Action? BarReady;
     internal Action<string>? InvalidateApplicationIcon;
     internal Action<string>? PowerMode;
     internal Action? OpenSettings;
     internal Action<JsonElement>? ExtensionState;
-    internal Action<JsonElement>? StaticWorkspace;
-    internal CompositionShellSession(string root, Dispatcher ui, Func<object, Task> send)
+    internal Func<JsonElement,BarSizingPreferences?>? StaticWorkspace;
+    internal CompositionShellSession(string root, Dispatcher ui, Func<object, Task> send, Action<string, object> log)
     {
         this.root = root;
-        notifications = new(root);
+        notifications = new(root, log);
         systemRuntime = NativeSystemRuntime.Selected(root);
         this.ui = ui;
         this.send = send;
@@ -46,12 +47,24 @@ internal sealed class CompositionShellSession : IDisposable
         if (disposed)
             return new { accepted = false };
         var data = body.GetProperty("data").Clone();
+        return new { accepted = await ApplyView(data, System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(data).Length, cancellation) };
+    }
+
+    // Native views already own an immutable parse and its exact UTF-8 payload.
+    // Keep the separate external command path and its original byte limit.
+    internal Task<bool> UpdateNative(NativeSystemUiSession.View view, CancellationToken cancellation) =>
+        ApplyView(view.Data, view.Data.ValueKind!=JsonValueKind.Undefined ? view.Serialized.Length : throw new InvalidDataException("Missing shell snapshot."), cancellation);
+
+    private async Task<bool> ApplyView(JsonElement data, int byteCount, CancellationToken cancellation)
+    {
+        if (disposed) return false;
         systemRuntime?.ValidateSnapshot(data);
-        if (Encoding.UTF8.GetByteCount(data.GetRawText()) > 524288)
+        if (byteCount > 524288)
             throw new InvalidDataException("Shell snapshot exceeds bound.");
+        BarSizingPreferences? sizing=null;string notificationIconKey="";
         await ui.InvokeAsync(() =>
                              {
-                                 StaticWorkspace?.Invoke(data);
+                                 sizing=StaticWorkspace?.Invoke(data);
                                  if(data.TryGetProperty("powerMode",out var mode)&&mode.ValueKind==JsonValueKind.String)PowerMode?.Invoke(mode.GetString()??"暂不可用");
                                  windows.RemoveWhere(window=>!CompositionRendererIdentity.Verify(window,root));var priorAssets=new Dictionary<string,ApplicationIconSource>(assets);assets.Clear();offeredHandles.Clear();developerTools=data.TryGetProperty("devTools",out var developer)&&developer.ValueKind==JsonValueKind.True;
                                  foreach (string group in new[] { "dock", "toolbar" })
@@ -67,7 +80,8 @@ internal sealed class CompositionShellSession : IDisposable
                                                          string Text(string field)=>row.TryGetProperty(field,out var v)&&v.ValueKind==JsonValueKind.String?v.GetString()??"":"";
                                                          long window=0;if(row.TryGetProperty("windows",out var rows)&&rows.ValueKind==JsonValueKind.Array&&rows.GetArrayLength()>0&&rows[0].TryGetProperty("hwnd",out var handle))handle.TryGetInt64(out window);
                                                          string identity=key.GetString()??"",image=path.GetString()??"";
-                                                         var source=new ApplicationIconSource(identity,Text("path"),Text("umid"),image,window,Text("type")=="AppOrFile");
+                                                         var source=new ApplicationIconSource(identity,Text("path"),Text("umid"),image,window,Text("type")=="AppOrFile")
+                                                         {Executable=Text("iconExecutable")};
                                                          if(priorAssets.TryGetValue(identity,out var prior)&&prior!=source)InvalidateApplicationIcon?.Invoke(identity);
                                                          assets[identity]=source;
                                                          if(developerTools&&row.TryGetProperty("windows",out var offered)&&offered.ValueKind==JsonValueKind.Array)
@@ -77,10 +91,17 @@ internal sealed class CompositionShellSession : IDisposable
                                                              if(priorAssets.TryGetValue(badgeId,out var priorBadge)&&priorBadge!=badgeSource)InvalidateApplicationIcon?.Invoke(badgeId);assets[badgeId]=badgeSource;
                                                          }
                                                      }
+                                 notificationIconKey=NotificationHintIcon.Register(data,assets);
+                                 silenceWindowsNotifications = NativeSystemPanel.Flag(data, "silenceWindowsNotificationBanners");
+                                 RequestNotificationRoute();
                              });
-        string initialStatus = await ui.InvokeAsync(() => NotificationStatus(data));
-        var augmented = JsonNode.Parse(data.GetRawText())!.AsObject();
-        augmented["notificationSessionStatus"] = initialStatus;
+        var augmented = JsonObject.Create(data)!;
+        if(augmented["notification"] is JsonObject notice){notice.Remove("originIconPath");notice.Remove("iconKey");if(notificationIconKey.Length>0)notice["iconKey"]=notificationIconKey;}
+        // The first shell packet can reach the renderer before its preferences snapshot.
+        if(sizing is not null)augmented["initialBarSizing"]=new JsonObject{
+            ["toolbarPixels"]=sizing.ToolbarPixels,["dockPixels"]=sizing.DockPixels,
+            ["secondaryToolbarPixels"]=sizing.SecondaryToolbarPixels,["secondaryDockPixels"]=sizing.SecondaryDockPixels
+        };
         await send(new { type = "shell-data", data = augmented });
         if (data.TryGetProperty("monitors", out var monitors) && monitors.GetArrayLength() > 0)
         {
@@ -90,18 +111,12 @@ internal sealed class CompositionShellSession : IDisposable
             }
             catch (TimeoutException)
             {
-                return new { accepted = false };
+                return false;
             }
         }
-        string finalStatus = await ui.InvokeAsync(() => NotificationStatus(data));
-        if (finalStatus != initialStatus)
-        {
-            augmented["notificationSessionStatus"] = finalStatus;
-            await send(new { type = "shell-data", data = augmented });
-        }
-        return new { accepted = true };
+        return true;
     }
-    private string NotificationStatus(JsonElement data)
+    private void RequestNotificationRoute()
     {
         int rendererPid = 0;
         long window = windows.FirstOrDefault();
@@ -110,8 +125,7 @@ internal sealed class CompositionShellSession : IDisposable
             GetWindowThreadProcessId(new(window), out uint pid);
             rendererPid = (int)pid;
         }
-        notifications.Update(data.TryGetProperty("notificationAccess", out var access) && access.ValueKind == JsonValueKind.True, rendererPid);
-        return notifications.Status;
+        notifications.Request(silenceWindowsNotifications, rendererPid);
     }
     internal async Task<object> Next(CancellationToken cancellation)
     {
@@ -142,18 +156,22 @@ internal sealed class CompositionShellSession : IDisposable
         if (windows.Count >= 128 && !windows.Contains(window))
             throw new InvalidDataException("Shell window bound.");
         windows.Add(window);
+        RequestNotificationRoute();
         ready.TrySetResult(true);
         BarReady?.Invoke();
+    }
+    internal void VerifyWindow(long window)
+    {
+        if(disposed||!windows.Contains(window)||!CompositionRendererIdentity.Verify(window,root))throw new InvalidDataException("Shell window expired.");
     }
     internal void Command(JsonElement body)
     {
         if (disposed)
             return;
         long window = body.GetProperty("window").GetInt64();
-        if (!windows.Contains(window) || !CompositionRendererIdentity.Verify(window, root))
-            throw new InvalidDataException("Shell window expired.");
+        VerifyWindow(window);
         var command = body.GetProperty("command");
-        if (Encoding.UTF8.GetByteCount(command.GetRawText()) > 32768)
+        if (System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(command).Length > 32768)
             throw new InvalidDataException("Shell command bound.");
         if (command.TryGetProperty("verb", out var verb) && verb.GetString() == "settings" &&
             command.TryGetProperty("id", out var id) && id.GetString() is "bar:toolbar" or "bar:dock")
@@ -190,8 +208,9 @@ internal sealed class CompositionShellSession : IDisposable
                                  .Select(value =>
                                          {
                                              string key = value.GetString() ?? "";
-                                             string? uri=InlineImage?.Invoke(key) ?? (assets.TryGetValue(key,out var source)?ApplicationIcon?.Invoke(source):null);
-                                             return new { key, iconExecutable=assets.TryGetValue(key,out var known)?ApplicationIdentity?.Invoke(known):null, png = uri is not null &&
+                                             string? inline=InlinePng?.Invoke(key);
+                                             string? uri=inline is null&&assets.TryGetValue(key,out var source)?ApplicationIcon?.Invoke(source):null;
+                                             return new { key, iconExecutable=assets.TryGetValue(key,out var known)?ApplicationIdentity?.Invoke(known):null, png = inline is not null ? (inline.Length<90000-22?inline:null) : uri is not null &&
                                                                              uri.StartsWith("data:image/png;base64,",
                                                                                             StringComparison.Ordinal) &&
                                                                              uri.Length < 90000

@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 namespace MagicCommunity;
 internal static class NativeJumpListTests{
@@ -8,6 +9,28 @@ internal static class NativeJumpListTests{
         Check("network device and relative documents are outside Recent launch scope",!NativeJumpLists.LocalPath(@"\\host\file")&&!NativeJumpLists.LocalPath(@"\\?\C:\file")&&!NativeJumpLists.LocalPath(@"C:\file:stream")&&!NativeJumpLists.LocalPath("relative.docx"));
         Check("existing launch arguments preserve quoted whitespace and empty argument",NativeSystemUiSession.SplitArguments("--profile \"Profile 1\" \"\"").SequenceEqual(["--profile","Profile 1",""]));
         bool invalid=false;try{NativeSystemUiSession.SplitArguments("x\0y");}catch(InvalidDataException){invalid=true;}Check("embedded argument terminator refused",invalid);
+        string fixture=Path.Combine(root,"artifacts","jump-list-fixtures",Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(fixture);
+        string file=Path.Combine(fixture,"owned.txt");
+        File.WriteAllText(file,"Owned fixture for Explorer destination type checking.");
+        string json=Path.Combine(fixture,"最近 项目.json");
+        File.WriteAllText(json,"{}");
+        const string notepad="Microsoft.WindowsNotepad_8wekyb3d8bbwe!App";
+        var launch=NativeJumpLists.NotepadDocument(notepad,json);
+        Check("Notepad Recent uses the system editor with one literal document argument",
+            launch is not null && launch.FileName==Path.Combine(Environment.SystemDirectory,"notepad.exe") &&
+            !launch.UseShellExecute && launch.ArgumentList.SequenceEqual([json]));
+        Check("another package retains its Windows file contract",NativeJumpLists.NotepadDocument("Owned.Editor!App",json) is null);
+        bool missing=false;
+        try{NativeJumpLists.NotepadDocument(notepad,Path.Combine(fixture,"missing.json"));}
+        catch(FileNotFoundException){missing=true;}
+        Check("missing Notepad Recent file is rejected",missing);
+        bool rejectedFile=false;
+        Marshal.ThrowExceptionForHR(OleInitialize(IntPtr.Zero));
+        try { ShellDesktop.OpenNamespaceFolder(file); }
+        catch(InvalidDataException) { rejectedFile=true; }
+        finally{OleUninitialize();}
+        Check("Explorer destination validates the resolved Shell item is a folder",rejectedFile);
         var timing=System.Diagnostics.Stopwatch.StartNew();using(var helper=new DesktopMenuHost(root,reuseQueries:false)){
             var body=JsonSerializer.SerializeToElement(new{requestId=Guid.NewGuid().ToString("N"),aumid="",shortcut="",executable="",window=0});
             var data=JsonSerializer.SerializeToElement(await helper.Route("/desktop-jump-list",body,CancellationToken.None));
@@ -18,8 +41,10 @@ internal static class NativeJumpListTests{
             try{await helper.Route("/desktop-jump-open",body,CancellationToken.None,destination:"not-offered");}catch(InvalidOperationException){refused=true;}
             Check("package activation refuses a document that was not in Windows Recent",refused);
         }
-        return new{allPass=true,checks,ownedWorkerReadMs=timing.Elapsed.TotalMilliseconds,scope="Owned disposable Shell worker, argument parsing and read-only empty application identity. No user history modified or documents opened."};
+        return new{allPass=true,checks,ownedWorkerReadMs=timing.Elapsed.TotalMilliseconds,scope="Owned disposable Shell worker, argument parsing, and rejection of a nonfolder test item. No history updated or files opened."};
     }
+    [DllImport("ole32.dll")]private static extern int OleInitialize(IntPtr reserved);
+    [DllImport("ole32.dll")]private static extern void OleUninitialize();
     internal static async Task<object> Probe(string root,string appId){
         if(!NativeJumpLists.ValidId(appId))throw new InvalidDataException("Application identity invalid.");using var helper=new DesktopMenuHost(root,reuseQueries:false);using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(3));var watch=System.Diagnostics.Stopwatch.StartNew();
         var body=JsonSerializer.SerializeToElement(new{requestId=Guid.NewGuid().ToString("N"),aumid=appId,shortcut="",executable="",window=0});

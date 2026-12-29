@@ -36,10 +36,33 @@ internal static class TrayOrderChecks
         if (!inventory.SequenceEqual(new[] { "a", "b", "c" }) ||
             !NativeTrayOrder.Move(reordered, "a", "b", false).SequenceEqual(inventory))
             throw new InvalidOperationException("Round trip mutated the input or failed to restore order.");
+        var state = new NativeSystemPresentationSession.Published(default, default, new Dictionary<string, JsonElement>());
+        var panel = NativeSystemPanel.Build("@magic/system-tray", state);
+        if (panel.Commands.ContainsKey("@layout:tray-anchor-edit") ||
+            NativeSystemPanel.Build("@magic/quick-settings", state).Commands.ContainsKey("@layout:tray-list"))
+            throw new InvalidOperationException("Temporary menu editing or another panel can change the tray view.");
+        foreach (string raw in new[] { "{}", """{"listView":null}""", """{"listView":"true"}""", """{"listView":1}""" })
+        {
+            using var legacy = JsonDocument.Parse(raw);
+            if (NativeTrayView.Read(legacy.RootElement)) throw new InvalidOperationException("Legacy tray must default to grid.");
+        }
+        foreach (bool list in new[] { true, false })
+        {
+            var command = panel.Commands[list ? "@layout:tray-list" : "@layout:tray-grid"];
+            if (command.Local != "tray-view" || command.Arguments["list"]!.GetValue<bool>() != list)
+                throw new InvalidOperationException("Wrong tray view command.");
+            var saved = NativeTrayView.Serialize(new() { ["a"] = true }, reordered, new() { ["b"] = true }, list);
+            using var restored = JsonDocument.Parse(saved);
+            var root = restored.RootElement;
+            if (NativeTrayView.Read(root) != list || !root.GetProperty("promoted").GetProperty("a").GetBoolean() ||
+                !root.GetProperty("lowerMenu").GetProperty("b").GetBoolean() ||
+                !root.GetProperty("order").EnumerateArray().Select(x => x.GetString()).SequenceEqual(reordered))
+                throw new InvalidOperationException("View and icon preferences did not round trip together.");
+        }
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
         File.WriteAllText(output, JsonSerializer.Serialize(new
         {
-            allPass = true, nativePreviewCases = cases, invalidTargetsRejected = rejected, roundTrip = true,
+            allPass = true, nativePreviewCases = cases, invalidTargetsRejected = rejected, roundTrip = true, trayViews = 2, gridFallbacks = 4,
             scope = "Actual native insertion requests compared with the production managed ordering helper; synthetic IDs only, no user preference writes."
         }, new JsonSerializerOptions { WriteIndented = true }));
     }

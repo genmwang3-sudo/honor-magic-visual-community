@@ -59,7 +59,7 @@ public static class DesktopClipboardMoveTests
                     SetValue(recorded,"Preferred DropEffect",2);
                     recorded.Writes.Clear();
                     var watch=Stopwatch.StartNew();
-                    ShellClipboardCommands.MoveClipboardData(recorded,destination);
+                    ShellClipboardCommands.PasteClipboardData(recorded,destination);
                     timings.Add(new{name=kind,milliseconds=watch.Elapsed.TotalMilliseconds,feedback=recorded.Writes.ToArray()});
                     Check(kind+": complete selected sources disappear",!Exists(first)&&!Exists(second));
                     Check(kind+": all destination contents are preserved",before.All(entry=>Snapshot(Path.Combine(destination,entry.Key)).SequenceEqual(entry.Value)));
@@ -77,14 +77,53 @@ public static class DesktopClipboardMoveTests
                 {
                     native=ShellDesktop.ContextObjects([source,second],DataId,unowned:true);
                     var recorded=new RecordingDataObject((IDataObject)native);SetValue(recorded,"Preferred DropEffect",2);recorded.Writes.Clear();
-                    Exception? failure=null;try{ShellClipboardCommands.MoveClipboardData(recorded,destination);}catch(Exception error){failure=error;}
+                    Exception? failure=null;try{ShellClipboardCommands.PasteClipboardData(recorded,destination);}catch(Exception error){failure=error;}
                     Check("invalid destination: reports failure",failure is not null);
                     Check("invalid destination: both sources and contents remain",File.ReadAllText(source)=="Invalid destination first"&&File.ReadAllText(second)=="Invalid destination second"&&!Directory.Exists(destination));
                     Check("invalid destination: sends no paste-success or fabricated completion feedback",recorded.Writes.Count==0);
                 }
                 finally{if(native is not null)Marshal.ReleaseComObject(native);}
             }
-            return new{allPass=true,checks,timings,fixture,systemClipboardRead=false,systemClipboardWritten=false,scope="Same-process real Shell IDataObject batch moves through the shared production paste core; owned project fixtures only",manualRequired=new[]{"Explorer cross-process cut/paste with its live clipboard data object","Windows collision, cancellation and partial-completion UI","Cloud/virtual/provider-backed clipboard items"}};
+            {
+                string destination = Path.Combine(fixture, "numbered-copies");
+                string document = Write(destination, "报告.v1.txt", "Original report");
+                string existing = Write(destination, "报告.v1 (2).txt", "Existing numbered report");
+                string folder = Path.Combine(destination, "报销.v2");
+                Write(Path.Combine(folder, "nested"), "contents.txt", "Original folder contents");
+                string external = Write(Path.Combine(fixture, "other-folder"), "external.txt", "Cross-folder copy");
+                object native = ShellDesktop.ContextObjects([document, folder, external], DataId, unowned: true);
+                try
+                {
+                    var recorded = new RecordingDataObject((IDataObject)native);
+                    SetValue(recorded, "Preferred DropEffect", 1);
+                    var paste = ShellClipboardCommands.PasteClipboardData(recorded, destination);
+                    string numberedDocument = Path.Combine(destination, "报告.v1 (3).txt");
+                    string numberedFolder = Path.Combine(destination, "报销.v2 (2)");
+                    string crossFolderCopy = Path.Combine(destination, "external.txt");
+                    Check("mixed copy reports the same-folder numbered and cross-folder destinations", paste.Effect == 1 &&
+                        new[] { numberedDocument, numberedFolder, crossFolderCopy }.All(paste.CreatedPaths.Contains));
+                    Check("numbered file keeps its extension and the existing file is not overwritten",
+                        File.ReadAllText(numberedDocument) == "Original report" && File.ReadAllText(existing) == "Existing numbered report");
+                    Check("numbered directory keeps its full name and nested data",
+                        Snapshot(numberedFolder).SequenceEqual(Snapshot(folder)));
+                    Check("copy keeps all originals and preserves copy-only clipboard feedback",
+                        File.ReadAllText(document) == "Original report" && File.ReadAllText(external) == File.ReadAllText(crossFolderCopy) &&
+                        recorded.Writes.SequenceEqual(new[] { new Feedback("Paste Succeeded", 1) }));
+                }
+                finally { Marshal.ReleaseComObject(native); }
+                native = ShellDesktop.ContextObject(document, DataId, unowned: true);
+                try
+                {
+                    var recorded = new RecordingDataObject((IDataObject)native);
+                    SetValue(recorded, "Preferred DropEffect", 1);
+                    string next = Path.Combine(destination, "报告.v1 (4).txt");
+                    var paste = ShellClipboardCommands.PasteClipboardData(recorded, destination);
+                    Check("repeated same-folder paste advances the number", paste.CreatedPaths.SequenceEqual(new[] { next }) &&
+                        File.ReadAllText(next) == File.ReadAllText(document));
+                }
+                finally { Marshal.ReleaseComObject(native); }
+            }
+            return new{allPass=true,checks,timings,fixture,systemClipboardRead=false,systemClipboardWritten=false,scope="Same-process real Shell IDataObject paste through the shared production paste core; owned project fixtures only",manualRequired=new[]{"Explorer cross-process cut/paste with its live clipboard data object","Windows collision, cancellation and partial-completion UI","Cloud/virtual/provider-backed clipboard items"}};
         }
         finally{OleUninitialize();}
     }

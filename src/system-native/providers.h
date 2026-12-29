@@ -1,6 +1,5 @@
 #pragma once
 #include "system.h"
-#include "memory-governor.h"
 #include <winrt/Windows.Foundation.h>
 
 namespace magic::system
@@ -31,6 +30,12 @@ class MixerProvider
     JsonObject Subscribe(bool);
     JsonObject Health() const;
 };
+class ApplicationAudioProvider{
+    struct Impl;std::unique_ptr<Impl> impl;
+  public: static constexpr unsigned Topic=8192;
+    explicit ApplicationAudioProvider(std::shared_ptr<ChangeState>);~ApplicationAudioProvider();
+    JsonObject Read();JsonObject Subscribe(bool);JsonObject Health()const;
+};
 class BrightnessProvider{
     struct Impl;std::unique_ptr<Impl> impl;
   public: explicit BrightnessProvider(std::shared_ptr<ChangeState>);~BrightnessProvider();
@@ -47,6 +52,8 @@ class AudioProvider
     JsonObject Read();
     JsonObject Set(JsonObject const &);
     JsonObject Subscribe(bool);
+    JsonObject SetKeyCapture(bool enabled);
+    void ProcessKeys();
     JsonObject Health() const;
 };
 class MediaProvider
@@ -93,6 +100,7 @@ class BluetoothProvider
 };
 class NotificationProvider
 {
+    friend struct NotificationAppInfoChecks; // Owned WinRT fixtures only; no real listener activation.
     struct Impl;
     std::unique_ptr<Impl> impl;
 
@@ -100,7 +108,7 @@ class NotificationProvider
     explicit NotificationProvider(std::shared_ptr<ChangeState>, std::wstring dataDirectory = L"");
     ~NotificationProvider();
     JsonObject Status();
-    JsonObject Read();
+    JsonObject Read(bool forceLive = false);
     JsonObject Remove(JsonObject const &);
     JsonObject Clear(JsonObject const &);
     JsonObject Subscribe(bool, DWORD intervalMs = 2000);
@@ -112,15 +120,15 @@ bool AudioPolicyAvailable();
 JsonObject SetAudioDefault(JsonObject const &);
 JsonObject InspectWindowsTray();
 JsonObject InspectShellTrayCompatibility();
-JsonObject InputLayouts(HWND foreground = nullptr);
+JsonObject InputLayouts(HWND foreground = nullptr, bool includeProfiles = false);
 JsonObject InputProfiles();
 JsonObject InputProfileSelect(JsonObject const &, Broker &);
 JsonObject InputSelect(JsonObject const &, Broker &);
 
 // Completion owns its event until WinRT releases the callback, including after
 // timeout/cancellation. A late completion never writes to a closed stack handle.
-template <typename T>
-T Await(winrt::Windows::Foundation::IAsyncOperation<T> const &operation, std::shared_ptr<ChangeState> const &state,
+template <typename Async>
+auto Await(Async const &operation, std::shared_ptr<ChangeState> const &state,
         ULONGLONG deadline)
 {
     auto done = std::make_shared<Handle>(CreateEventW(nullptr, TRUE, FALSE, nullptr));

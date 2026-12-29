@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace MagicCommunity;
 internal sealed partial class NativeWeather
 {
-    private sealed record WeatherFailure(string Code,string Message,int? HttpStatus=null,DateTimeOffset? RetryAfter=null);
+    private sealed record WeatherFailure(string Code,string Message,int? HttpStatus=null,DateTimeOffset? RetryAfter=null,int Attempts=1);
     private sealed class WeatherRequestFailure(WeatherFailure detail):IOException(detail.Message){internal WeatherFailure Detail=>detail;}
     private static WeatherFailure HttpFailure(int status,DateTimeOffset? retry)=>status switch{
         429=>new("rate_limited","天气服务返回限流（HTTP 429），请按提示的等待时间重试。",status,retry),

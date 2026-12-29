@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://magic-community.local/schemas/card.bilibili.following/v1.json",
+  "title": "card.bilibili.following/v1",
+  "description": "Magic 视界社区版 2 行 × 4 列 bilibili 卡片「关注」视图：关注 UP 主的真实头像与状态。头像来自登录成功后一次低频 x/relation/followings 拉取并缓存；status 由本地已同步的动态聚合，不额外请求 B 站。所有 href / avatar 均过域名白名单。",
+  "type": "object",
+  "required": ["schema", "source", "updatedText", "total", "remaining", "items", "moreUrl"],
+  "additionalProperties": true,
+  "properties": {
+    "schema": { "const": "card.bilibili.following/v1" },
+    "source": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "updatedText": { "type": "string", "maxLength": 64 },
+    "account": {
+      "type": "object",
+      "description": "登录账号状态（头像 + 昵称），与快照契约同构",
+      "properties": {
+        "loggedIn": { "type": "boolean" },
+        "name": { "type": ["string", "null"] },
+        "mid": { "type": ["string", "null"] },
+        "avatar": { "type": ["string", "null"] }
+      }
+    },
+    "total": { "type": "integer", "minimum": 0, "description": "已缓存的关注账号总数" },
+    "remaining": { "type": "integer", "minimum": 0, "description": "当前有界快照之外的剩余关注数" },
+    "moreUrl": { "type": "string", "description": "底部「查看全部关注」跳转地址" },
+    "moreLabel": { "type": "string", "maxLength": 64 },
+    "items": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 24,
+      "description": "最多 24 个关注账号，由原生卡片分组展示",
+      "items": { "$ref": "#/$defs/followingRow" }
+    }
+  },
+  "$defs": {
+    "followingRow": {
+      "type": "object",
+      "required": ["mid", "name", "avatar", "status", "statusLabel", "text", "when", "href"],
+      "properties": {
+        "mid": { "type": "string", "maxLength": 32 },
+        "name": { "type": "string", "maxLength": 64 },
+        "avatar": { "type": "string", "description": "真实头像；仅允许 hdslb.com / *.hdslb.com / *.bilibili.com 的 https 图片，空串表示回退首字" },
+        "sign": { "type": "string", "maxLength": 256, "description": "UP 主签名，无动态时作为副文本" },
+        "status": { "enum": ["live", "new", "idle"], "description": "直播中 / 有更新 / 暂无新动态" },
+        "statusLabel": { "type": "string", "maxLength": 16 },
+        "text": { "type": "string", "maxLength": 512, "description": "最新动态标题或签名" },
+        "when": { "type": "string", "maxLength": 32 },
+        "href": { "type": "string", "description": "行点击跳转地址，必须过白名单" }
+      }
+    }
+  }
+}

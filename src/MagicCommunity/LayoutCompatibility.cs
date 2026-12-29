@@ -9,10 +9,16 @@ public static class LayoutCompatibility
     public static string ExportV1(LayoutState state)
     {
         StateStore.Validate(state);
+        if(state.Boards.SelectMany(b=>b.Boxes).Any(b=>b.DirectoryLink is not null))throw new InvalidDataException("请先返回桌面收纳再导出旧版布局，不能丢弃目录关联及原成员。");
+        if(DesktopMonitorLayout.HasOpenLoans(state))throw new InvalidDataException("仍有暂放主屏的副屏文件图标；请先切回副屏内容收纳或恢复原屏，再导出旧版布局。");
         if(state.Boards.Any(board=>DesktopCards.Items(board).Any()))throw new InvalidDataException("旧版布局不支持桌面卡片；请先保留完整v5布局，不能静默丢弃卡片设置。");
         var boards=state.Boards.Select(board=>
         {
-            var boxes=board.Boxes.Select(box=>new {box.Id,box.Name,box.Collapsed,Items=box.Items.Select(Item).ToArray()}).ToList();
+            var boxes=board.Boxes.Select(box=>new
+            {
+                box.Id, box.Name, box.Collapsed,
+                Items = box.SourceShortcut is { } shortcut ? new[] { Item(shortcut) } : box.Items.Select(Item).ToArray()
+            }).ToList();
             if(board.RootItems.Count>0)
             {
                 if(boxes.Count>=100)throw new InvalidDataException("旧版每屏最多 100 个收纳盒，无法安全导出独立图标；请先减少一个文件夹。");

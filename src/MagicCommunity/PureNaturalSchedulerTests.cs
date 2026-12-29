@@ -31,7 +31,7 @@ internal static class PureNaturalSchedulerTests
             var policy = new PureNaturalPolicy { SystemMemoryClean = true, SystemCleanIntervalMs = 60_000 };
             using var scheduler = PureNaturalScheduler.Start(policy, Log, () => now,
                 () => { cleans++; return new CleanResult(true, new MemorySample(1, 100), new MemorySample(1, 200), [], 0, 0); },
-                () => [], _ => true, _ => true, () => null)!;
+                () => [], _ => true, _ => true, () => null, lowPower: () => false)!;
             scheduler.CleanTick();
             Expect(cleans == 1, "first scheduled clean skipped");
             scheduler.CleanTick();
@@ -70,9 +70,62 @@ internal static class PureNaturalSchedulerTests
             long now = 0L;
             var policy = new PureNaturalPolicy { SystemMemoryClean = true, SystemCleanIntervalMs = 60_000 };
             using var scheduler = PureNaturalScheduler.Start(policy, Log, () => now,
-                () => throw new IOException("boom"), () => [], _ => true, _ => true, () => null)!;
+                () => throw new IOException("boom"), () => [], _ => true, _ => true, () => null, lowPower: () => false)!;
             scheduler.CleanTick();
             Expect(logs.Contains("pure_natural_clean_failed"), "failure was not logged");
+        });
+        Check("battery-saver-skips-scheduled-clean", () =>
+        {
+            int before = logs.Count, cleans = 0, serviced = 0;
+            var policy = new PureNaturalPolicy { SystemMemoryClean = true };
+            using var scheduler = PureNaturalScheduler.Start(policy, Log, () => 0L,
+                () => { cleans++; return new CleanResult(true, new MemorySample(1, 1), new MemorySample(1, 1), [], 0, 0); },
+                () => [], _ => true, _ => true, () => { serviced++; return null; }, lowPower: () => true)!;
+            scheduler.CleanTick();
+            Expect(cleans == 0 && serviced == 0, "battery saver still cleaned: clean=" + cleans + " service=" + serviced);
+            var own = logs.Skip(before).ToList();
+            Expect(own.Contains("pure_natural_clean_skip") && !own.Contains("pure_natural_clean"), "skip/clean events differ: " + string.Join(",", own));
+        });
+        Check("service-clean-is-preferred", () =>
+        {
+            int cleans = 0, serviced = 0;
+            var policy = new PureNaturalPolicy { SystemMemoryClean = true };
+            using var scheduler = PureNaturalScheduler.Start(policy, Log, () => 0L,
+                () => { cleans++; return new CleanResult(true, new MemorySample(1, 1), new MemorySample(1, 1), [], 0, 0); },
+                () => [], _ => true, _ => true, () => { serviced++; return new MemoryServiceReceipt(true, 0, 0, true, 0, 100, 209715300); },
+                lowPower: () => false)!;
+            var outcome = scheduler.CleanOnce("manual", false);
+            Expect(outcome is { Source: "service", AvailableDeltaBytes: 209715200, Effective: true, Summary: "已释放 200 MB" }, "service path was not used: " + outcome);
+            Expect(serviced == 1 && cleans == 0, "in-process fallback ran although the service answered");
+        });
+        Check("manual-clean-ignores-interval-and-battery-saver", () =>
+        {
+            int before = logs.Count, cleans = 0, serviced = 0;
+            int notHeld = PureNaturalNative.StatusPrivilegeNotHeld;
+            var outcome = PureNaturalScheduler.CleanNow(Log, () => 0L,
+                () => { cleans++; return new CleanResult(true, new MemorySample(1, 100), new MemorySample(1, 250), [], notHeld, notHeld); },
+                () => { serviced++; return null; }, lowPower: () => true);
+            Expect(outcome is { Source: "in-process", PrivilegeNotHeld: true, Effective: false, Summary: "需要管理员权限或安装内存服务" }, "manual clean did not fall back in-process: " + outcome);
+            var own = logs.Skip(before).ToList();
+            Expect(cleans == 1 && serviced == 1 && own.Contains("pure_natural_clean") && !own.Contains("pure_natural_clean_skip"), "manual clean was skipped by battery saver: " + string.Join(",", own));
+            Expect(own.Contains("pure_natural_clean_own_trim"), "fallback own-process trim was not logged: " + string.Join(",", own));
+        });
+        Check("reload-restarts-from-the-policy-file", () =>
+        {
+            string home = Path.Combine(folder, "reload");
+            PureNaturalConfig.Save(home, new PureNaturalPolicy { SystemMemoryClean = true });
+            using var schedule = new PureNaturalSchedule(home, Log);
+            Expect(schedule.Current is not null, "enabled policy did not start a scheduler");
+            PureNaturalConfig.Save(home, new PureNaturalPolicy());
+            schedule.Reload().GetAwaiter().GetResult();
+            Expect(schedule.Current is null, "reload kept a scheduler for a disabled policy");
+            PureNaturalConfig.Save(home, new PureNaturalPolicy { OwnedProcessFreeze = true });
+            schedule.Reload().GetAwaiter().GetResult();
+            Expect(schedule.Current is not null, "reload did not start a scheduler for an enabled policy");
+            schedule.Dispose();
+            schedule.Reload().GetAwaiter().GetResult();
+            Expect(schedule.Current is null, "reload restarted a disposed schedule");
+            Expect(!logs.Contains("pure_natural_schedule_reload_failed"), "reload failed: " + string.Join(",", logs));
         });
         Check("default-policy-keeps-automation-off", () =>
         {
@@ -86,7 +139,74 @@ internal static class PureNaturalSchedulerTests
             var serialized = System.Text.Json.JsonSerializer.Serialize(plan);
             Expect(serialized.Contains("\"execute\":false"), "dry-run plan claimed execute");
         });
+        Check("fullscreen-skips-scheduled-clean-only", () =>
+        {
+            int cleans = 0;
+            var events = new List<string>();
+            void Trace(string name, object value) => events.Add(name + ":" + System.Text.Json.JsonSerializer.Serialize(value));
+            using var scheduler = PureNaturalScheduler.Start(new PureNaturalPolicy { SystemMemoryClean = true }, Trace, () => 0L,
+                () => { cleans++; return new CleanResult(true, new MemorySample(1, 1), new MemorySample(1, 1), [], 0, 0); },
+                () => [], _ => true, _ => true, () => null, lowPower: () => false, fullscreen: () => true)!;
+            scheduler.CleanTick();
+            Expect(cleans == 0, "full-screen scheduled clean ran");
+            Expect(events.Any(e => e.StartsWith("pure_natural_clean_skip:") && e.Contains("\"trigger\":\"schedule\"") && e.Contains("\"reason\":\"fullscreen\"")),
+                "full-screen skip not logged: " + string.Join(" | ", events));
+            Expect(scheduler.CleanOnce("manual", false) is { Source: "in-process" } && cleans == 1, "manual clean was blocked by full screen");
+        });
+        Check("takeover-clean-runs-once-and-ignores-the-interval", () =>
+        {
+            int cleans = 0;
+            var events = new List<string>();
+            using var fired = new ManualResetEventSlim();
+            // CleanOnce logs after the clean itself, so the log line is the reliable "done" signal.
+            using var scheduler = PureNaturalScheduler.Start(new PureNaturalPolicy { SystemMemoryClean = true },
+                (name, value) =>
+                {
+                    events.Add(name + ":" + System.Text.Json.JsonSerializer.Serialize(value));
+                    if (name == "pure_natural_clean" && events[^1].Contains("\"trigger\":\"desktop-takeover\"")) fired.Set();
+                }, () => 0L,
+                () => { cleans++; return new CleanResult(true, new MemorySample(1, 1), new MemorySample(1, 1), [], 0, 0); },
+                () => [], _ => true, _ => true, () => null, lowPower: () => false, fullscreen: () => false)!;
+            scheduler.CleanTick();
+            scheduler.ScheduleOneShotClean(20);
+            Expect(fired.Wait(TimeSpan.FromSeconds(5)), "takeover clean did not fire");
+            Expect(cleans == 2 && events.Any(e => e.StartsWith("pure_natural_clean:") && e.Contains("\"trigger\":\"desktop-takeover\"")),
+                "takeover clean not attributed: " + string.Join(" | ", events));
+            Expect(events.Any(e => e.StartsWith("pure_natural_clean_scheduled:") && e.Contains("\"delayMs\":20")), "armed clean was not logged");
+            Thread.Sleep(150);
+            Expect(cleans == 2, "takeover clean repeated");
+        });
+        Check("takeover-clean-obeys-avoidance-and-needs-the-timer-on", () =>
+        {
+            int cleans = 0;
+            var events = new List<string>();
+            void Trace(string name, object value) => events.Add(name + ":" + System.Text.Json.JsonSerializer.Serialize(value));
+            CleanResult Clean() { cleans++; return new CleanResult(true, new MemorySample(1, 1), new MemorySample(1, 1), [], 0, 0); }
+            using (var busy = PureNaturalScheduler.Start(new PureNaturalPolicy { SystemMemoryClean = true }, Trace, () => 0L, Clean,
+                () => [], _ => true, _ => true, () => null, lowPower: () => false, fullscreen: () => true)!)
+            {
+                busy.ScheduleOneShotClean(20);
+                Thread.Sleep(300);
+                Expect(cleans == 0 && events.Any(e => e.StartsWith("pure_natural_clean_skip:") && e.Contains("\"trigger\":\"desktop-takeover\"") && e.Contains("\"reason\":\"fullscreen\"")),
+                    "full-screen takeover clean not skipped: " + string.Join(" | ", events));
+            }
+            events.Clear();
+            using (var freezeOnly = PureNaturalScheduler.Start(new PureNaturalPolicy { OwnedProcessFreeze = true }, Trace, () => 0L, Clean,
+                () => [], _ => true, _ => true, () => null, lowPower: () => false, fullscreen: () => false)!)
+            {
+                freezeOnly.ScheduleOneShotClean(20);
+                Thread.Sleep(200);
+                Expect(cleans == 0 && !events.Contains("pure_natural_clean_scheduled"), "freeze-only policy armed a takeover clean: " + string.Join(" | ", events));
+            }
+            var late = PureNaturalScheduler.Start(new PureNaturalPolicy { SystemMemoryClean = true }, Trace, () => 0L, Clean,
+                () => [], _ => true, _ => true, () => null, lowPower: () => false, fullscreen: () => false)!;
+            late.ScheduleOneShotClean(150);
+            late.Dispose();
+            late.ScheduleOneShotClean(20);
+            Thread.Sleep(400);
+            Expect(cleans == 0, "disposed scheduler still cleaned: " + cleans);
+        });
 
-        return new { version = AppController.Version, at = DateTimeOffset.Now, allPass = true, checks, testDirectory = folder, scope = "Injected clock and fakes; no timer wait, service, process or file action." };
+        return new { version = AppController.Version, at = DateTimeOffset.Now, allPass = true, checks, testDirectory = folder, scope = "Injected clock and fakes; the only waits are the short takeover one-shot timers. No foreign process action. The manual check trims only the test process's own working set, and the reload check writes only its own policy fixture under the evidence folder." };
     }
 }

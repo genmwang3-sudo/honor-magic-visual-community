@@ -1,0 +1,6 @@
+# B 站关注动态卡片服务 · 运行依赖
+# Python 3.10+（已在 3.13 验证）
+fastapi>=0.110
+uvicorn>=0.27
+httpx>=0.27
+qrcode[pil]>=7.4

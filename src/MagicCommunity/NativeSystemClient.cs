@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
@@ -8,6 +9,36 @@ using System.Text;
 using System.Text.Json;
 
 namespace MagicCommunity;
+
+// One bounded scratch buffer shared by both native transports. A concurrent
+// read owns a different array, and no JsonElement escapes without a Clone().
+internal readonly struct NativeFrame : IDisposable
+{
+    private const int RetainLimit = 128 * 1024;
+    private static byte[]? spare;
+    private readonly byte[] buffer;
+    public Memory<byte> Data { get; }
+
+    internal NativeFrame(int size)
+    {
+        if (size > RetainLimit)
+            buffer = new byte[size];
+        else
+        {
+            var available = Interlocked.Exchange(ref spare, null);
+            buffer = available is not null && available.Length >= size
+                ? available : new byte[System.Numerics.BitOperations.RoundUpToPowerOf2((uint)size)];
+        }
+        Data = buffer.AsMemory(0, size);
+    }
+
+    public void Dispose()
+    {
+        if (buffer.Length > RetainLimit) return;
+        CryptographicOperations.ZeroMemory(Data.Span);
+        Interlocked.CompareExchange(ref spare, buffer, null);
+    }
+}
 
 // Explicit candidate only. Event waits have a separate authenticated transport
 // so a pending next request never queues ordinary actions behind its timeout.
@@ -28,13 +59,17 @@ internal sealed class NativeSystemClient : IAsyncDisposable
     private readonly SemaphoreSlim controlGate = new(1, 1), eventGate = new(1, 1);
     private readonly CancellationTokenSource lifetime = new();
     private readonly TaskCompletionSource disposed = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private int closing;
-    private volatile bool broken;
-    internal int ProcessId => child.Id;
+    private readonly Action<string, object>? diagnostics;
+    private int closing, sessionStopping;
+    private NativeSystemTransportFailure? firstTransportFailure;
+    internal NativeSystemTransportFailure? FirstTransportFailure => Volatile.Read(ref firstTransportFailure);
+    internal int ProcessId { get; }
     internal string PipeName { get; }
-    private NativeSystemClient(Process process, string name)
+    private bool ShutdownRequested => Volatile.Read(ref closing) != 0 || Volatile.Read(ref sessionStopping) != 0;
+    internal void ExpectShutdown() => Volatile.Write(ref sessionStopping, 1);
+    private NativeSystemClient(Process process, string name, Action<string, object>? diagnostics)
     {
-        child = process; PipeName = name;
+        child = process; ProcessId = process.Id; PipeName = name; this.diagnostics = diagnostics;
         control = new(".", name, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         events = new(".", name + "-events", PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         urgent = new(name + "-urgent");
@@ -54,7 +89,8 @@ internal sealed class NativeSystemClient : IAsyncDisposable
         }
         catch { stream.Dispose(); throw; }
     }
-    internal static async Task<NativeSystemClient> Start(string executable, string expectedSha256, CancellationToken cancellation, string? dataDirectory = null)
+    internal static async Task<NativeSystemClient> Start(string executable, string expectedSha256, CancellationToken cancellation,
+        string? dataDirectory = null, Action<string, object>? diagnostics = null)
     {
         executable = Path.GetFullPath(executable);
         using (var input = File.OpenRead(executable))
@@ -70,7 +106,7 @@ internal sealed class NativeSystemClient : IAsyncDisposable
             start.ArgumentList.Add(value);
         if (dataDirectory is not null) { start.ArgumentList.Add("--data"); start.ArgumentList.Add(Path.GetFullPath(dataDirectory)); }
         var child = Process.Start(start) ?? throw new IOException("Native system did not start.");
-        var client = new NativeSystemClient(child, name);
+        var client = new NativeSystemClient(child, name, diagnostics);
         try
         {
             foreach (var stream in new[] { client.control, client.events })
@@ -85,6 +121,7 @@ internal sealed class NativeSystemClient : IAsyncDisposable
             var health = await client.Request("health", new { }, cancellation);
             if (health.GetProperty("protocol").GetString() != Protocol || health.GetProperty("pid").GetInt32() != child.Id)
                 throw new InvalidDataException("Native system handshake differs.");
+            client.WatchBackendExit();
             return client;
         }
         catch (Exception failure)
@@ -97,34 +134,123 @@ internal sealed class NativeSystemClient : IAsyncDisposable
             throw new IOException("Native system startup failed: " + diagnostic, failure);
         }
     }
-    internal async Task<JsonElement> Request(string operation, object arguments, CancellationToken cancellation = default)
+    private void Record(string name, object detail)
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref closing) != 0, this);
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation, lifetime.Token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(operation == "notifications-request-access" ? 95 : 12)); cancellation = deadline.Token;
-        bool interactive = operation is "window-action" or "input-target" or "input-read" or "input-select" or "input-profile-select" or "health-fast";
-        var recoverable = interactive ? urgent : operation.StartsWith("wifi-", StringComparison.Ordinal) ? wifi : operation.StartsWith("bluetooth-", StringComparison.Ordinal) ? bluetooth : null;
-        var gate = recoverable?.Gate ?? (operation == "next" ? eventGate : controlGate);
-        try { await gate.WaitAsync(cancellation); }
-        catch (OperationCanceledException) when (recoverable is not null && !lifetime.IsCancellationRequested)
-        { throw new NativeSystemRequestException("上一次操作尚未返回，请稍后重试。", null, operation); }
+        try { diagnostics?.Invoke(name, detail); }
+        catch (Exception error) when (error is not OutOfMemoryException) { }
+    }
+
+    private sealed record BackendState(string State, int? ExitCode = null, DateTime? ExitedAtUtc = null);
+
+    private BackendState InspectBackend()
+    {
         try
         {
-            if (broken) throw new IOException("Native system connection is no longer usable.");
+            return child.HasExited ? new("exited", child.ExitCode, child.ExitTime.ToUniversalTime()) : new("running");
+        }
+        catch (Exception error) when (error is InvalidOperationException or Win32Exception or NotSupportedException)
+        {
+            return new("unknown");
+        }
+    }
+
+    private void WatchBackendExit()
+    {
+        if (diagnostics is null) return;
+        child.Exited += BackendExited;
+        try { child.EnableRaisingEvents = true; }
+        catch (Exception error) when (error is InvalidOperationException or Win32Exception or NotSupportedException)
+        {
+            child.Exited -= BackendExited;
+            Record("native_system_backend_exit_watch_failed", new { backendPid = ProcessId, type = error.GetType().Name, hresult = error.HResult });
+        }
+    }
+
+    private void BackendExited(object? sender, EventArgs args) =>
+        Record("native_system_backend_exited", new
+        {
+            adapterPid = Environment.ProcessId, backendPid = ProcessId, backend = InspectBackend(),
+            shutdownRequested = ShutdownRequested, firstFailureRequestId = FirstTransportFailure?.RequestId
+        });
+
+    private void RecordFailure(string name, NativeSystemTransportFailure failure, BackendState backend) =>
+        Record(name, new { adapterPid = Environment.ProcessId, backendPid = ProcessId, failure, backend });
+
+    internal async Task<JsonElement> Request(string operation, object arguments, CancellationToken cancellation = default,
+        CancellationToken cancelBeforeSend = default)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref closing) != 0, this);
+        var callerCancellation = cancellation;
+        long queuedAt = Stopwatch.GetTimestamp(), exchangeStarted = 0;
+        string? requestId = null;
+        int timeoutMs = operation == "notifications-request-access" ? 95_000 : 12_000;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation, lifetime.Token);
+        deadline.CancelAfter(timeoutMs); cancellation = deadline.Token;
+        using var queueDeadline = cancelBeforeSend.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellation, cancelBeforeSend)
+            : null;
+        bool interactive = operation is "window-action" or "input-target" or "input-read" or "input-select" or "input-profile-select" or "health-fast";
+        var recoverable = interactive ? urgent : operation.StartsWith("wifi-", StringComparison.Ordinal) ? wifi : operation.StartsWith("bluetooth-", StringComparison.Ordinal) ? bluetooth : null;
+        bool eventChannel = operation == "next";
+        var gate = recoverable?.Gate ?? (eventChannel ? eventGate : controlGate);
+
+        NativeSystemTransportFailure DescribeFailure(string phase, Exception error)
+        {
+            bool shutdown = ShutdownRequested;
+            string reason = error switch
+            {
+                OperationCanceledException when shutdown => "shutdown",
+                OperationCanceledException when callerCancellation.IsCancellationRequested => "caller-cancelled",
+                OperationCanceledException => "deadline",
+                EndOfStreamException => "end-of-stream",
+                _ => "transport-error"
+            };
+            long now = Stopwatch.GetTimestamp();
+            return new(operation, eventChannel ? "events" : "control", phase, reason, error.GetType().Name, error.HResult,
+                requestId, DateTimeOffset.UtcNow, timeoutMs,
+                Stopwatch.GetElapsedTime(queuedAt, exchangeStarted == 0 ? now : exchangeStarted).TotalMilliseconds,
+                exchangeStarted == 0 ? null : Stopwatch.GetElapsedTime(exchangeStarted, now).TotalMilliseconds, shutdown);
+        }
+
+        try { await gate.WaitAsync(queueDeadline?.Token ?? cancellation); }
+        catch (OperationCanceledException) when (cancelBeforeSend.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException) when (recoverable is not null && !lifetime.IsCancellationRequested)
+        { throw new NativeSystemRequestException("上一次操作尚未返回，请稍后重试。", null, operation); }
+        catch (OperationCanceledException error)
+        {
+            if (recoverable is null && diagnostics is not null && !callerCancellation.IsCancellationRequested && !ShutdownRequested)
+                RecordFailure("native_system_request_queue_timeout", DescribeFailure("wait-for-slot", error), InspectBackend());
+            throw;
+        }
+        try
+        {
+            // Once the request is committed to the pipe, finish the exchange even
+            // if the caller no longer needs its result. The next request needs an intact frame boundary.
+            cancelBeforeSend.ThrowIfCancellationRequested();
+            if (FirstTransportFailure is not null) throw new IOException("Native system connection is no longer usable.");
+            exchangeStarted = Stopwatch.GetTimestamp();
             string id = Guid.NewGuid().ToString("N");
+            requestId = id;
             byte[] body = JsonSerializer.SerializeToUtf8Bytes(new { protocol = Protocol, id, operation, arguments });
             if (body.Length > MaximumFrame) throw new InvalidDataException("Native system request exceeds bound.");
             byte[] length = new byte[4]; BinaryPrimitives.WriteInt32LittleEndian(length, body.Length);
             NamedPipeClientStream? stream = null;
+            string phase = "connect";
             try
             {
-                stream = recoverable is not null ? await ConnectChannel(recoverable, cancellation) : operation == "next" ? events : control;
+                stream = recoverable is not null ? await ConnectChannel(recoverable, cancellation) : eventChannel ? events : control;
+                phase = "write-request";
                 await stream.WriteAsync(length, cancellation); await stream.WriteAsync(body, cancellation); await stream.FlushAsync(cancellation);
+                phase = "read-header";
                 await stream.ReadExactlyAsync(length, cancellation);
+                phase = "validate-header";
                 int size = BinaryPrimitives.ReadInt32LittleEndian(length);
                 if (size is < 1 or > MaximumFrame) throw new InvalidDataException("Native system response exceeds bound.");
-                byte[] bytes = new byte[size]; await stream.ReadExactlyAsync(bytes, cancellation);
-                using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 32 });
+                phase = "read-body";
+                using var frame = new NativeFrame(size);
+                await stream.ReadExactlyAsync(frame.Data, cancellation);
+                phase = "validate-response";
+                using var document = JsonDocument.Parse(frame.Data, new JsonDocumentOptions { MaxDepth = 32 });
                 var value = document.RootElement;
                 if (value.GetProperty("protocol").GetString() != Protocol || value.GetProperty("id").GetString() != id)
                     throw new InvalidDataException("Native system response identity differs.");
@@ -138,7 +264,17 @@ internal sealed class NativeSystemClient : IAsyncDisposable
             // validation. Never replay an action whose outcome is uncertain.
             catch (Exception error) when(recoverable is not null && error is not OutOfMemoryException)
             { recoverable.Dispose(); throw new NativeSystemRequestException("操作超时或连接中断，可重新读取状态；上次操作不会自动重放。", null, operation); }
-            catch { broken = true; stream?.Dispose(); throw; }
+            catch (Exception error)
+            {
+                // The first fault survives follow-up requests rejected by the broken
+                // connection guard, even if the initiating caller discards its error.
+                var failure = DescribeFailure(phase, error);
+                bool first = Interlocked.CompareExchange(ref firstTransportFailure, failure, null) is null;
+                var status = first && !failure.ShutdownRequested && diagnostics is not null ? InspectBackend() : null;
+                try { stream?.Dispose(); }
+                finally { if (status is not null) RecordFailure("native_system_transport_failed", failure, status); }
+                throw;
+            }
         }
         finally { gate.Release(); }
     }
@@ -161,6 +297,7 @@ internal sealed class NativeSystemClient : IAsyncDisposable
         catch (Exception error) { disposed.TrySetException(error); throw; }
         finally
         {
+            child.Exited -= BackendExited;
             child.Dispose(); lifetime.Dispose();
             if (heldControl) controlGate.Dispose();
             if (heldEvents) eventGate.Dispose();
@@ -174,5 +311,9 @@ internal sealed class NativeSystemClient : IAsyncDisposable
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint pid);
 }
+internal sealed record NativeSystemTransportFailure(string Operation, string Channel, string Phase, string Reason,
+    string ExceptionType, int HResult, string? RequestId, DateTimeOffset AtUtc, int TimeoutMs, double QueueMs,
+    double? ExchangeMs, bool ShutdownRequested);
+
 internal sealed class NativeSystemRequestException(string message, int? code = null, string? operation = null) : Exception(message)
 { internal int? ErrorCode { get; } = code; internal string? Operation { get; } = operation; }

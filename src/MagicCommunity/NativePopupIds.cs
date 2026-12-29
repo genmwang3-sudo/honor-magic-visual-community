@@ -5,6 +5,9 @@ namespace MagicCommunity;
 // built-in aliases are translated; external plugin namespaces are untouched.
 internal static class NativePopupIds
 {
+    internal const string PowerMenu = "@magic/power-menu";
+    internal const string StageDisplay = "@magic/stage-display";
+    internal const string DockPinDisplay = "@magic/dock-pin-display";
     internal static readonly IReadOnlyDictionary<string,string> Aliases = new Dictionary<string,string>(StringComparer.Ordinal)
     {
         ["@seelen/calendar-popup"]="@magic/calendar-popup",
@@ -18,7 +21,7 @@ internal static class NativePopupIds
         ["@seelen/system-tray"]="@magic/system-tray",
         ["@seelen/apps-menu"]="@magic/apps-menu",
         ["@seelen/task-switcher"]="@magic/task-switcher",
-        ["@seelen/power-menu"]="@magic/power-menu",
+        ["@seelen/power-menu"]=PowerMenu,
         ["@seelen/flyouts"]="@magic/flyouts",
     };
     internal static readonly string[] Supported = Aliases.Values.Where(id=>id!="@magic/flyouts").ToArray();

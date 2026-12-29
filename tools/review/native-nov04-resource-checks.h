@@ -1,3 +1,28 @@
 #pragma once
-// Developer-only appearance gallery check. The original suite was never
-// committed to this repository and contributes no coverage here.
+#include <psapi.h>
+#include <tlhelp32.h>
+// Own GPU device and offscreen painters only. No HWND, input, power or clipboard action.
+inline int CheckNov04Resources(std::wstring const &output,bool platformCache=false){
+    std::filesystem::create_directories(output);App app;app.graphics.Start();if(!platformCache)app.graphics.d2d->SetMaximumTextureMemory(32ull*1024*1024);app.model.synthetic=true;app.model.preferences=JsonObject{};app.model.cardData=JsonObject{};app.model.todoData=JsonObject::Parse(LR"({"items":[{"id":"owned","text":"Review native resources","date":"2026-11-04","priority":"normal"}]})");app.model.honorData=JsonObject{};app.model.mediaData=JsonObject::Parse(LR"({"available":true,"hasSession":true,"id":"owned","trackId":"owned:1","title":"Owned fixture","artist":"No real source","status":5,"durationMs":180000,"positionMs":12000})");
+    app.model.handoffData=JsonArray::Parse(LR"([{"id":"owned","chars":20,"flow":[{"t":"text","v":"Ordered text and "},{"t":"file","name":"fixture.zip","ext":"ZIP","kind":"file","bytes":100},{"t":"text","v":" attachment."}]}])");
+    auto cpu=[](){FILETIME a{},b{},kernel{},user{};GetProcessTimes(GetCurrentProcess(),&a,&b,&kernel,&user);ULARGE_INTEGER k{},u{};k.LowPart=kernel.dwLowDateTime;k.HighPart=kernel.dwHighDateTime;u.LowPart=user.dwLowDateTime;u.HighPart=user.dwHighDateTime;return (k.QuadPart+u.QuadPart)/10000.;};
+    auto settled=[&](){com_ptr<ID3D11DeviceContext> device;app.graphics.d3d->GetImmediateContext(device.put());com_ptr<ID3D11Query> query;D3D11_QUERY_DESC info{D3D11_QUERY_EVENT,0};check_hresult(app.graphics.d3d->CreateQuery(&info,query.put()));device->End(query.get());device->Flush();ULONGLONG until=GetTickCount64()+2000;BOOL complete=FALSE;HRESULT hr=S_FALSE;while((hr=device->GetData(query.get(),&complete,sizeof(complete),0))==S_FALSE&&GetTickCount64()<until)Sleep(1);return hr==S_OK&&complete;};
+    JsonArray samples;auto record=[&](int cycles,wchar_t const *phase){
+        bool completed=settled();PROCESS_MEMORY_COUNTERS_EX memory{};memory.cb=sizeof(memory);check_bool(GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory),sizeof(memory)));DWORD handles=0;check_bool(GetProcessHandleCount(GetCurrentProcess(),&handles));DWORD threads=0;HANDLE snapshot=CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD,0);if(snapshot!=INVALID_HANDLE_VALUE){THREADENTRY32 item{};item.dwSize=sizeof(item);if(Thread32First(snapshot,&item))do{if(item.th32OwnerProcessID==GetCurrentProcessId())++threads;}while(Thread32Next(snapshot,&item));CloseHandle(snapshot);}
+        JsonObject point;point.Insert(L"gpuCompleted",JsonValue::CreateBooleanValue(completed));Put(point,L"cycles",cycles);Put(point,L"phase",std::wstring(phase));Put(point,L"workingSetBytes",static_cast<double>(memory.WorkingSetSize));Put(point,L"privateCommitBytes",static_cast<double>(memory.PrivateUsage));Put(point,L"handles",handles);Put(point,L"gdi",GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS));Put(point,L"user",GetGuiResources(GetCurrentProcess(),GR_USEROBJECTS));Put(point,L"threads",threads);Put(point,L"textFormats",static_cast<double>(app.graphics.formats.size()));point.Insert(L"gpu",app.graphics.Metrics());samples.Append(point);
+    };
+    double beforeCpu=cpu();long long before=Clock();record(0,L"graphics-initialized");
+    {
+        Window window(app,L"owned-resource-loop");window.materialPreview=true;
+        for(int cycle=1;cycle<=50;++cycle){
+            for(auto type:{L"system.clock",L"system.weather",L"system.todo",L"system.week",L"system.honor-service",L"system.media",L"system.handoff"}){
+                Tile tile;tile.key=L"card:owned";tile.card=JsonObject{};Put(tile.card,L"id",std::wstring(L"owned"));Put(tile.card,L"type",std::wstring(type));Put(tile.card,L"columns",4.);Put(tile.card,L"rows",2.);tile.card.Insert(L"settings",JsonObject{});
+                com_ptr<ID2D1DeviceContext> dc;check_hresult(app.graphics.d2d->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,dc.put()));auto properties=D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED),192,192);com_ptr<ID2D1Bitmap1> target;check_hresult(dc->CreateBitmap({752,368},nullptr,0,&properties,target.put()));dc->SetTarget(target.get());dc->SetDpi(192,192);dc->BeginDraw();dc->Clear(D2D1::ColorF(0,0));window.PaintCard(dc.get(),tile,{0,0,376,184});check_hresult(dc->EndDraw());dc->SetTarget(nullptr);
+            }
+            if(cycle%10==0){com_ptr<ID3D11DeviceContext> device;app.graphics.d3d->GetImmediateContext(device.put());device->Flush();record(cycle,L"offscreen-draw-release");}
+        }
+    }
+    double elapsed=Millis(before),cpuMs=cpu()-beforeCpu;app.graphics.Trim();record(50,L"after-explicit-dxgi-trim");
+    if(app.graphics.formats.size()>32)throw std::runtime_error("Shared text format bound");
+    JsonObject report;report.Insert(L"allPass",JsonValue::CreateBooleanValue(true));report.Insert(L"platformDefaultCache",JsonValue::CreateBooleanValue(platformCache));Put(report,L"cycles",50);Put(report,L"paints",350);Put(report,L"elapsedMs",elapsed);Put(report,L"cpuMs",cpuMs);report.Insert(L"samples",samples);Put(report,L"scope",std::wstring(L"Owned offscreen card painters and temporary render-target release. Private commit is not private working set; final trim is explicit. No formal desktop, AppBar, animations, monitor, input, media, clipboard or sleep acceptance. Long-term leak conclusion remains pending."));std::ofstream file(std::filesystem::path(output)/L"report.json");file<<to_string(report.Stringify());return 0;
+}

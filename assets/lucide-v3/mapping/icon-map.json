@@ -1,0 +1,1784 @@
+[
+  {
+    "page": "00_原模块选择器",
+    "control": "恢复默认值",
+    "key": "restore-default",
+    "icon": "rotate-ccw",
+    "alternates": "",
+    "notes": "仅表示重置，实际操作可考虑二次确认",
+    "official_url": "https://lucide.dev/icons/rotate-ccw"
+  },
+  {
+    "page": "00_原模块选择器",
+    "control": "CPU",
+    "key": "module.cpu",
+    "icon": "cpu",
+    "alternates": "",
+    "notes": "原样图标足够明确",
+    "official_url": "https://lucide.dev/icons/cpu"
+  },
+  {
+    "page": "00_原模块选择器",
+    "control": "GPU",
+    "key": "module.gpu",
+    "icon": "circuit-board",
+    "alternates": "",
+    "notes": "近似电路板；如需显卡形状应在Lucide基础上定制",
+    "official_url": "https://lucide.dev/icons/circuit-board"
+  },
+  {
+    "page": "00_原模块选择器",
+    "control": "窗口标题",
+    "key": "module.window-title",
+    "icon": "panel-top",
+    "alternates": "",
+    "notes": "对应窗口标题栏",
+    "official_url": "https://lucide.dev/icons/panel-top"
+  },
+  {
+    "page": "00_原模块选择器",
+    "control": "存储",
+    "key": "module.storage",
+    "icon": "hard-drive",
+    "alternates": "",
+    "notes": "简化硬盘外观",
+    "official_url": "https://lucide.dev/icons/hard-drive"
+  },
+  {
+    "page": "00_原模块选择器",
+    "control": "当前应用",
+    "key": "module.current-app",
+    "icon": "app-window",
+    "alternates": "",
+    "notes": "应用窗口",
+    "official_url": "https://lucide.dev/icons/app-window"
+  },
+  {
+    "page": "00_原模块选择器",
+    "control": "电池",
+    "key": "module.battery",
+    "icon": "battery-full",
+    "alternates": "",
+    "notes": "实际电量变化可叠加文本/状态",
+    "official_url": "https://lucide.dev/icons/battery-full"
+  },
+  {
+    "page": "00_原模块选择器",
+    "control": "电脑管家",
+    "key": "module.pc-manager",
+    "icon": "shield-check",
+    "alternates": "",
+    "notes": "若是特定品牌软件，优先考虑保留官方应用标识",
+    "official_url": "https://lucide.dev/icons/shield-check"
+  },
+  {
+    "page": "00_原模块选择器",
+    "control": "电源",
+    "key": "module.power",
+    "icon": "power",
+    "alternates": "",
+    "notes": "系统开关语义",
+    "official_url": "https://lucide.dev/icons/power"
+  },
+  {
+    "page": "00_原模块选择器",
+    "control": "回收站",
+    "key": "module.recycle",
+    "icon": "trash",
+    "alternates": "",
+    "notes": "回收站图标为近似表达",
+    "official_url": "https://lucide.dev/icons/trash"
+  },
+  {
+    "page": "00_原模块选择器",
+    "control": "开始",
+    "key": "module.start",
+    "icon": "grid-2x2",
+    "alternates": "",
+    "notes": "Lucide不收录Windows品牌标志，四格仅作近似",
+    "official_url": "https://lucide.dev/icons/grid-2x2"
+  },
+  {
+    "page": "00_原模块选择器",
+    "control": "快捷设置",
+    "key": "module.quick-settings",
+    "icon": "sliders-horizontal",
+    "alternates": "",
+    "notes": "控制中心/调节",
+    "official_url": "https://lucide.dev/icons/sliders-horizontal"
+  },
+  {
+    "page": "00_原模块选择器",
+    "control": "蓝牙",
+    "key": "module.bluetooth",
+    "icon": "bluetooth",
+    "alternates": "",
+    "notes": "入口/总开关",
+    "official_url": "https://lucide.dev/icons/bluetooth"
+  },
+  {
+    "page": "00_原模块选择器",
+    "control": "内存",
+    "key": "module.ram",
+    "icon": "memory-stick",
+    "alternates": "",
+    "notes": "内存条轮廓",
+    "official_url": "https://lucide.dev/icons/memory-stick"
+  },
+  {
+    "page": "00_原模块选择器",
+    "control": "时间",
+    "key": "module.clock",
+    "icon": "clock-3",
+    "alternates": "",
+    "notes": "去除混用的彩色时钟",
+    "official_url": "https://lucide.dev/icons/clock-3"
+  },
+  {
+    "page": "00_原模块选择器",
+    "control": "输入法",
+    "key": "module.ime",
+    "icon": "languages",
+    "alternates": "",
+    "notes": "语言切换更贴近输入法功能",
+    "official_url": "https://lucide.dev/icons/languages"
+  },
+  {
+    "page": "00_原模块选择器",
+    "control": "通知",
+    "key": "module.notifications",
+    "icon": "bell",
+    "alternates": "",
+    "notes": "未读数量另用独立角标",
+    "official_url": "https://lucide.dev/icons/bell"
+  },
+  {
+    "page": "00_原模块选择器",
+    "control": "网络",
+    "key": "module.network",
+    "icon": "network",
+    "alternates": "",
+    "notes": "若强调当前介质，动态用wifi/cable替代",
+    "official_url": "https://lucide.dev/icons/network"
+  },
+  {
+    "page": "00_原模块选择器",
+    "control": "网速",
+    "key": "module.net-speed",
+    "icon": "arrow-down-up",
+    "alternates": "",
+    "notes": "上下行传输",
+    "official_url": "https://lucide.dev/icons/arrow-down-up"
+  },
+  {
+    "page": "00_原模块选择器",
+    "control": "系统托盘",
+    "key": "module.system-tray",
+    "icon": "chevron-up",
+    "alternates": "",
+    "notes": "保留Windows交互记忆",
+    "official_url": "https://lucide.dev/icons/chevron-up"
+  },
+  {
+    "page": "00_原模块选择器",
+    "control": "显示桌面",
+    "key": "module.show-desktop",
+    "icon": "monitor",
+    "alternates": "",
+    "notes": "统一显示器轮廓",
+    "official_url": "https://lucide.dev/icons/monitor"
+  },
+  {
+    "page": "00_原模块选择器",
+    "control": "音乐",
+    "key": "module.music",
+    "icon": "eighth-note",
+    "alternates": "",
+    "notes": "单音符",
+    "official_url": "https://lucide.dev/icons/eighth-note"
+  },
+  {
+    "page": "00_原模块选择器",
+    "control": "音量",
+    "key": "module.volume",
+    "icon": "volume-2",
+    "alternates": "",
+    "notes": "依据当前静音/音量动态改变",
+    "official_url": "https://lucide.dev/icons/volume-2"
+  },
+  {
+    "page": "00_原模块选择器",
+    "control": "用户",
+    "key": "module.account",
+    "icon": "circle-user-round",
+    "alternates": "",
+    "notes": "账户标识",
+    "official_url": "https://lucide.dev/icons/circle-user-round"
+  },
+  {
+    "page": "00_原模块选择器",
+    "control": "选中勾选",
+    "key": "ui.selected",
+    "icon": "check",
+    "alternates": "",
+    "notes": "勾选是独立状态标记，应对齐在行尾",
+    "official_url": "https://lucide.dev/icons/check"
+  },
+  {
+    "page": "01_工具栏菜单",
+    "control": "模块",
+    "key": "toolbar.modules",
+    "icon": "blocks",
+    "alternates": "",
+    "notes": "总入口",
+    "official_url": "https://lucide.dev/icons/blocks"
+  },
+  {
+    "page": "01_工具栏菜单",
+    "control": "锁定工具栏",
+    "key": "toolbar.lock",
+    "icon": "lock",
+    "alternates": "",
+    "notes": "解锁时可考虑同一图形与状态提示",
+    "official_url": "https://lucide.dev/icons/lock"
+  },
+  {
+    "page": "01_工具栏菜单",
+    "control": "任务管理器",
+    "key": "toolbar.task-manager",
+    "icon": "square-activity",
+    "alternates": "",
+    "notes": "表达性能/进程监控，避免过密的折线",
+    "official_url": "https://lucide.dev/icons/square-activity"
+  },
+  {
+    "page": "01_工具栏菜单",
+    "control": "临时显示Windows任务栏",
+    "key": "toolbar.show-windows-taskbar",
+    "icon": "panel-bottom-open",
+    "alternates": "panel-bottom",
+    "notes": "与实际桌面/任务栏显示状态一致",
+    "official_url": "https://lucide.dev/icons/panel-bottom-open"
+  },
+  {
+    "page": "01_工具栏菜单",
+    "control": "Windows设置",
+    "key": "toolbar.windows-settings",
+    "icon": "settings",
+    "alternates": "",
+    "notes": "系统设置与程序设置需区分",
+    "official_url": "https://lucide.dev/icons/settings"
+  },
+  {
+    "page": "01_工具栏菜单",
+    "control": "magic视界设置",
+    "key": "toolbar.magicvision-settings",
+    "icon": "sliders-horizontal",
+    "alternates": "",
+    "notes": "本程序配置入口",
+    "official_url": "https://lucide.dev/icons/sliders-horizontal"
+  },
+  {
+    "page": "01_工具栏菜单",
+    "control": "右侧子菜单箭头",
+    "key": "toolbar.submenu",
+    "icon": "chevron-right",
+    "alternates": "",
+    "notes": "通常不应使用独立的大图标",
+    "official_url": "https://lucide.dev/icons/chevron-right"
+  },
+  {
+    "page": "02_移除模块",
+    "control": "移除模块",
+    "key": "module.remove",
+    "icon": "package-minus",
+    "alternates": "square-minus,blocks",
+    "notes": "明确这是移除可选模块；不要误作卸载程序或删除数据",
+    "official_url": "https://lucide.dev/icons/package-minus"
+  },
+  {
+    "page": "02_时间标签",
+    "control": "日期时间显示",
+    "key": "module.clock-badge",
+    "icon": "clock-3",
+    "alternates": "",
+    "notes": "一般可只显示文本，不强制加图标",
+    "official_url": "https://lucide.dev/icons/clock-3"
+  },
+  {
+    "page": "03_桌面右键",
+    "control": "刷新",
+    "key": "desktop.refresh",
+    "icon": "refresh-cw",
+    "alternates": "",
+    "notes": "在需要时显示",
+    "official_url": "https://lucide.dev/icons/refresh-cw"
+  },
+  {
+    "page": "03_桌面右键",
+    "control": "新建",
+    "key": "desktop.new",
+    "icon": "plus",
+    "alternates": "",
+    "notes": "展开更多类型",
+    "official_url": "https://lucide.dev/icons/plus"
+  },
+  {
+    "page": "03_桌面右键",
+    "control": "显示设置",
+    "key": "desktop.display-settings",
+    "icon": "monitor",
+    "alternates": "",
+    "notes": "打开Windows显示设置",
+    "official_url": "https://lucide.dev/icons/monitor"
+  },
+  {
+    "page": "03_桌面右键",
+    "control": "个性化",
+    "key": "desktop.personalize",
+    "icon": "palette",
+    "alternates": "",
+    "notes": "主系统个性化",
+    "official_url": "https://lucide.dev/icons/palette"
+  },
+  {
+    "page": "03_桌面右键",
+    "control": "粘贴",
+    "key": "desktop.paste",
+    "icon": "clipboard-paste",
+    "alternates": "",
+    "notes": "无可粘贴内容时禁用",
+    "official_url": "https://lucide.dev/icons/clipboard-paste"
+  },
+  {
+    "page": "03_桌面右键",
+    "control": "显示更多选项",
+    "key": "desktop.more",
+    "icon": "ellipsis",
+    "alternates": "",
+    "notes": "同时配右侧chevron-right",
+    "official_url": "https://lucide.dev/icons/ellipsis"
+  },
+  {
+    "page": "03_桌面右键",
+    "control": "桌面图标设置",
+    "key": "desktop.icon-settings",
+    "icon": "layout-grid",
+    "alternates": "sliders-horizontal",
+    "notes": "桌面图标布局，不等同于通用系统设置",
+    "official_url": "https://lucide.dev/icons/layout-grid"
+  },
+  {
+    "page": "03_桌面右键",
+    "control": "排序方式",
+    "key": "desktop.sort",
+    "icon": "list-ordered",
+    "alternates": "arrow-down-up",
+    "notes": "排序属性/方向由子菜单定义",
+    "official_url": "https://lucide.dev/icons/list-ordered"
+  },
+  {
+    "page": "03_桌面右键",
+    "control": "新建大文件夹",
+    "key": "desktop.new-large-folder",
+    "icon": "folder-plus",
+    "alternates": "",
+    "notes": "新建操作使用 plus 衍生",
+    "official_url": "https://lucide.dev/icons/folder-plus"
+  },
+  {
+    "page": "03_桌面右键",
+    "control": "新建卡片",
+    "key": "desktop.new-card",
+    "icon": "sticky-note",
+    "alternates": "",
+    "notes": "若产品卡片样式不同可后续微调",
+    "official_url": "https://lucide.dev/icons/sticky-note"
+  },
+  {
+    "page": "03_桌面右键",
+    "control": "桌面页面",
+    "key": "desktop.pages",
+    "icon": "layers",
+    "alternates": "panel-top",
+    "notes": "多页面概念",
+    "official_url": "https://lucide.dev/icons/layers"
+  },
+  {
+    "page": "03_桌面右键",
+    "control": "删除当前空页",
+    "key": "desktop.remove-empty-page",
+    "icon": "trash",
+    "alternates": "square-minus",
+    "notes": "谨慎：危险操作须确认、禁用态有解释",
+    "official_url": "https://lucide.dev/icons/trash"
+  },
+  {
+    "page": "03_桌面右键",
+    "control": "社区版设置",
+    "key": "desktop.magicvision-settings",
+    "icon": "sliders-horizontal",
+    "alternates": "",
+    "notes": "与Windows设置图标区别",
+    "official_url": "https://lucide.dev/icons/sliders-horizontal"
+  },
+  {
+    "page": "03_桌面右键",
+    "control": "反馈问题",
+    "key": "desktop.feedback",
+    "icon": "message-square-text",
+    "alternates": "",
+    "notes": "文字反馈",
+    "official_url": "https://lucide.dev/icons/message-square-text"
+  },
+  {
+    "page": "03_桌面右键",
+    "control": "子菜单展开",
+    "key": "desktop.chevron-right",
+    "icon": "chevron-right",
+    "alternates": "",
+    "notes": "固定用于向右展开",
+    "official_url": "https://lucide.dev/icons/chevron-right"
+  },
+  {
+    "page": "04_文件右键",
+    "control": "打开文件夹",
+    "key": "file.open-folder",
+    "icon": "folder-open",
+    "alternates": "",
+    "notes": "与文件类型上下文一致",
+    "official_url": "https://lucide.dev/icons/folder-open"
+  },
+  {
+    "page": "04_文件右键",
+    "control": "打开文件",
+    "key": "file.open-file",
+    "icon": "file",
+    "alternates": "",
+    "notes": "文件打开时建议优先保留文件关联应用图标",
+    "official_url": "https://lucide.dev/icons/file"
+  },
+  {
+    "page": "04_文件右键",
+    "control": "pin to home",
+    "key": "file.pin-home",
+    "icon": "pin",
+    "alternates": "",
+    "notes": "固定到首页",
+    "official_url": "https://lucide.dev/icons/pin"
+  },
+  {
+    "page": "04_文件右键",
+    "control": "压缩到",
+    "key": "file.compress",
+    "icon": "archive",
+    "alternates": "",
+    "notes": "代替彩色压缩文件图标",
+    "official_url": "https://lucide.dev/icons/archive"
+  },
+  {
+    "page": "04_文件右键",
+    "control": "复制文件地址",
+    "key": "file.copy-path",
+    "icon": "copy",
+    "alternates": "link",
+    "notes": "复制到剪贴板时使用copy，链接语义为备选",
+    "official_url": "https://lucide.dev/icons/copy"
+  },
+  {
+    "page": "04_文件右键",
+    "control": "剪切",
+    "key": "file.cut",
+    "icon": "scissors",
+    "alternates": "",
+    "notes": "统一描边，不混用彩色剪刀",
+    "official_url": "https://lucide.dev/icons/scissors"
+  },
+  {
+    "page": "04_文件右键",
+    "control": "复制",
+    "key": "file.copy",
+    "icon": "copy",
+    "alternates": "",
+    "notes": "统一描边",
+    "official_url": "https://lucide.dev/icons/copy"
+  },
+  {
+    "page": "04_文件右键",
+    "control": "重命名",
+    "key": "file.rename",
+    "icon": "pencil-line",
+    "alternates": "",
+    "notes": "强调修改名称",
+    "official_url": "https://lucide.dev/icons/pencil-line"
+  },
+  {
+    "page": "04_文件右键",
+    "control": "删除",
+    "key": "file.delete",
+    "icon": "trash",
+    "alternates": "",
+    "notes": "不要用X表示删除",
+    "official_url": "https://lucide.dev/icons/trash"
+  },
+  {
+    "page": "04_文件右键",
+    "control": "属性",
+    "key": "file.properties",
+    "icon": "info",
+    "alternates": "file",
+    "notes": "属性入口",
+    "official_url": "https://lucide.dev/icons/info"
+  },
+  {
+    "page": "04_文件右键",
+    "control": "显示更多选项",
+    "key": "file.more",
+    "icon": "ellipsis",
+    "alternates": "",
+    "notes": "扩展原生菜单",
+    "official_url": "https://lucide.dev/icons/ellipsis"
+  },
+  {
+    "page": "04_文件右键",
+    "control": "移入大文件夹",
+    "key": "file.move-to-large-folder",
+    "icon": "folder-input",
+    "alternates": "",
+    "notes": "进入文件夹",
+    "official_url": "https://lucide.dev/icons/folder-input"
+  },
+  {
+    "page": "04_文件右键",
+    "control": "移动到屏幕",
+    "key": "file.move-to-display",
+    "icon": "monitor",
+    "alternates": "",
+    "notes": "操作为移动至另一显示器需明确区别复制",
+    "official_url": "https://lucide.dev/icons/monitor"
+  },
+  {
+    "page": "04_文件右键",
+    "control": "子菜单展开",
+    "key": "file.chevron-right",
+    "icon": "chevron-right",
+    "alternates": "",
+    "notes": "箭头全部统一",
+    "official_url": "https://lucide.dev/icons/chevron-right"
+  },
+  {
+    "page": "05_电源菜单",
+    "control": "锁定",
+    "key": "power.lock",
+    "icon": "lock",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/lock"
+  },
+  {
+    "page": "05_电源菜单",
+    "control": "睡眠",
+    "key": "power.sleep",
+    "icon": "moon",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/moon"
+  },
+  {
+    "page": "05_电源菜单",
+    "control": "重新启动",
+    "key": "power.restart",
+    "icon": "rotate-cw",
+    "alternates": "",
+    "notes": "不要与refresh-cw混淆",
+    "official_url": "https://lucide.dev/icons/rotate-cw"
+  },
+  {
+    "page": "05_电源菜单",
+    "control": "关机",
+    "key": "power.shutdown",
+    "icon": "power",
+    "alternates": "",
+    "notes": "确认不会误触",
+    "official_url": "https://lucide.dev/icons/power"
+  },
+  {
+    "page": "05_电源菜单",
+    "control": "设置",
+    "key": "power.settings",
+    "icon": "sliders-horizontal",
+    "alternates": "",
+    "notes": "程序设置",
+    "official_url": "https://lucide.dev/icons/sliders-horizontal"
+  },
+  {
+    "page": "05_电源菜单",
+    "control": "退出社区版",
+    "key": "power.quit-app",
+    "icon": "log-out",
+    "alternates": "",
+    "notes": "关闭程序与系统关机清楚区分",
+    "official_url": "https://lucide.dev/icons/log-out"
+  },
+  {
+    "page": "05_电源菜单",
+    "control": "用户头像",
+    "key": "power.profile",
+    "icon": "circle-user-round",
+    "alternates": "",
+    "notes": "优先使用真实用户头像；通用图标仅回退",
+    "official_url": "https://lucide.dev/icons/circle-user-round"
+  },
+  {
+    "page": "06_蓝牙面板",
+    "control": "蓝牙总开关开启",
+    "key": "bluetooth.on",
+    "icon": "bluetooth",
+    "alternates": "",
+    "notes": "不以图标颜色替代开关状态",
+    "official_url": "https://lucide.dev/icons/bluetooth"
+  },
+  {
+    "page": "06_蓝牙面板",
+    "control": "蓝牙总开关关闭",
+    "key": "bluetooth.off",
+    "icon": "bluetooth-off",
+    "alternates": "",
+    "notes": "关闭状态",
+    "official_url": "https://lucide.dev/icons/bluetooth-off"
+  },
+  {
+    "page": "06_蓝牙面板",
+    "control": "蓝牙偏好设置",
+    "key": "bluetooth.preferences",
+    "icon": "settings",
+    "alternates": "sliders-horizontal",
+    "notes": "根据具体是Windows偏好设置还是本程序页面选择",
+    "official_url": "https://lucide.dev/icons/settings"
+  },
+  {
+    "page": "06_蓝牙面板",
+    "control": "查找新设备",
+    "key": "bluetooth.scan",
+    "icon": "bluetooth-searching",
+    "alternates": "search,refresh-cw",
+    "notes": "扫描中可用活动状态，禁止一直转圈假装扫描",
+    "official_url": "https://lucide.dev/icons/bluetooth-searching"
+  },
+  {
+    "page": "06_蓝牙面板",
+    "control": "设备已连接标志",
+    "key": "bluetooth.connected-state",
+    "icon": "bluetooth-connected",
+    "alternates": "check",
+    "notes": "设备类型图标保持不变；状态单独表示",
+    "official_url": "https://lucide.dev/icons/bluetooth-connected"
+  },
+  {
+    "page": "06_蓝牙面板",
+    "control": "Honor Mouse CRL-M",
+    "key": "bluetooth.device.honor-mouse",
+    "icon": "mouse",
+    "alternates": "bluetooth",
+    "notes": "名称提示鼠标，最终以Windows设备类别为准",
+    "official_url": "https://lucide.dev/icons/mouse"
+  },
+  {
+    "page": "06_蓝牙面板",
+    "control": "Furina Endless Solo of Solitude",
+    "key": "bluetooth.device.furina",
+    "icon": "headphones",
+    "alternates": "bluetooth",
+    "notes": "截图呈现耳机符号，但仍应从设备类别确认",
+    "official_url": "https://lucide.dev/icons/headphones"
+  },
+  {
+    "page": "06_蓝牙面板",
+    "control": "OPPO Find X8s",
+    "key": "bluetooth.device.oppo",
+    "icon": "smartphone",
+    "alternates": "bluetooth",
+    "notes": "同名重复设备可能代表不同端点/服务，不要仅按名称合并",
+    "official_url": "https://lucide.dev/icons/smartphone"
+  },
+  {
+    "page": "06_蓝牙面板",
+    "control": "HUAWEI FreeBuds Pro 2",
+    "key": "bluetooth.device.freebuds",
+    "icon": "headphones",
+    "alternates": "headset",
+    "notes": "耳机，麦克风功能可采用headset",
+    "official_url": "https://lucide.dev/icons/headphones"
+  },
+  {
+    "page": "06_蓝牙面板",
+    "control": "D1",
+    "key": "bluetooth.device.d1",
+    "icon": "bluetooth",
+    "alternates": "headphones",
+    "notes": "设备类型未知时使用通用蓝牙，不应按名称猜测",
+    "official_url": "https://lucide.dev/icons/bluetooth"
+  },
+  {
+    "page": "06_蓝牙面板",
+    "control": "HUAWEI MatePad Paper",
+    "key": "bluetooth.device.matepad",
+    "icon": "tablet",
+    "alternates": "bluetooth",
+    "notes": "平板",
+    "official_url": "https://lucide.dev/icons/tablet"
+  },
+  {
+    "page": "06_蓝牙面板",
+    "control": "设备类别：鼠标",
+    "key": "bluetooth.class.mouse",
+    "icon": "mouse",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/mouse"
+  },
+  {
+    "page": "06_蓝牙面板",
+    "control": "设备类别：耳机",
+    "key": "bluetooth.class.headphones",
+    "icon": "headphones",
+    "alternates": "headset",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/headphones"
+  },
+  {
+    "page": "06_蓝牙面板",
+    "control": "设备类别：手机",
+    "key": "bluetooth.class.phone",
+    "icon": "smartphone",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/smartphone"
+  },
+  {
+    "page": "06_蓝牙面板",
+    "control": "设备类别：平板",
+    "key": "bluetooth.class.tablet",
+    "icon": "tablet",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/tablet"
+  },
+  {
+    "page": "06_蓝牙面板",
+    "control": "设备类别：电脑",
+    "key": "bluetooth.class.computer",
+    "icon": "laptop",
+    "alternates": "monitor",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/laptop"
+  },
+  {
+    "page": "06_蓝牙面板",
+    "control": "设备类别：键盘",
+    "key": "bluetooth.class.keyboard",
+    "icon": "keyboard",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/keyboard"
+  },
+  {
+    "page": "06_蓝牙面板",
+    "control": "设备类别：扬声器",
+    "key": "bluetooth.class.speaker",
+    "icon": "speaker",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/speaker"
+  },
+  {
+    "page": "06_蓝牙面板",
+    "control": "设备类别：游戏手柄",
+    "key": "bluetooth.class.gamepad",
+    "icon": "gamepad-2",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/gamepad-2"
+  },
+  {
+    "page": "06_蓝牙面板",
+    "control": "设备类别：手表",
+    "key": "bluetooth.class.watch",
+    "icon": "watch",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/watch"
+  },
+  {
+    "page": "06_蓝牙面板",
+    "control": "设备类别：打印机",
+    "key": "bluetooth.class.printer",
+    "icon": "printer",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/printer"
+  },
+  {
+    "page": "06_蓝牙面板",
+    "control": "设备类别：未知",
+    "key": "bluetooth.class.unknown",
+    "icon": "bluetooth",
+    "alternates": "",
+    "notes": "无类别时保守回退",
+    "official_url": "https://lucide.dev/icons/bluetooth"
+  },
+  {
+    "page": "07_声音面板",
+    "control": "主音量",
+    "key": "audio.master-volume",
+    "icon": "volume-2",
+    "alternates": "volume-1,volume-x",
+    "notes": "随音量值/静音状态改变",
+    "official_url": "https://lucide.dev/icons/volume-2"
+  },
+  {
+    "page": "07_声音面板",
+    "control": "主音量静音",
+    "key": "audio.master-muted",
+    "icon": "volume-x",
+    "alternates": "",
+    "notes": "静音不等价0%但都可用同个图标",
+    "official_url": "https://lucide.dev/icons/volume-x"
+  },
+  {
+    "page": "07_声音面板",
+    "control": "系统声音",
+    "key": "audio.system-sounds",
+    "icon": "volume-2",
+    "alternates": "",
+    "notes": "优先解析本地化系统名称",
+    "official_url": "https://lucide.dev/icons/volume-2"
+  },
+  {
+    "page": "07_声音面板",
+    "control": "麦克风音量",
+    "key": "audio.microphone",
+    "icon": "mic",
+    "alternates": "mic-off",
+    "notes": "按照实际麦克风静音状态动态变化",
+    "official_url": "https://lucide.dev/icons/mic"
+  },
+  {
+    "page": "07_声音面板",
+    "control": "麦克风静音",
+    "key": "audio.microphone-muted",
+    "icon": "mic-off",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/mic-off"
+  },
+  {
+    "page": "07_声音面板",
+    "control": "应用音量",
+    "key": "audio.app-session",
+    "icon": "app-window",
+    "alternates": "volume-2",
+    "notes": "可获取时优先使用实际应用exe图标；通用回退",
+    "official_url": "https://lucide.dev/icons/app-window"
+  },
+  {
+    "page": "07_声音面板",
+    "control": "Realtek 扬声器",
+    "key": "audio.realtek-speaker",
+    "icon": "speaker",
+    "alternates": "volume-2",
+    "notes": "通过音频设备端点类型确认",
+    "official_url": "https://lucide.dev/icons/speaker"
+  },
+  {
+    "page": "07_声音面板",
+    "control": "Steam Streaming Speakers",
+    "key": "audio.steam-stream",
+    "icon": "speaker",
+    "alternates": "monitor-speaker",
+    "notes": "虚拟设备请根据设备属性判断，不要只按名字推断",
+    "official_url": "https://lucide.dev/icons/speaker"
+  },
+  {
+    "page": "07_声音面板",
+    "control": "TYPE-C显示器音频",
+    "key": "audio.display-audio",
+    "icon": "monitor",
+    "alternates": "monitor-speaker",
+    "notes": "如果来自显示器播放设备可用monitor",
+    "official_url": "https://lucide.dev/icons/monitor"
+  },
+  {
+    "page": "07_声音面板",
+    "control": "蓝牙耳机输出",
+    "key": "audio.bluetooth-headphones",
+    "icon": "headphones",
+    "alternates": "headset",
+    "notes": "耳机通常为双用途，输出/输入端点要分别列出",
+    "official_url": "https://lucide.dev/icons/headphones"
+  },
+  {
+    "page": "07_声音面板",
+    "control": "声音偏好设置",
+    "key": "audio.preferences",
+    "icon": "settings",
+    "alternates": "sliders-horizontal",
+    "notes": "如果跳转Windows设置就用settings",
+    "official_url": "https://lucide.dev/icons/settings"
+  },
+  {
+    "page": "07_声音面板",
+    "control": "输出设备选中",
+    "key": "audio.output-selected",
+    "icon": "check",
+    "alternates": "",
+    "notes": "在行尾/边框表现状态，不能只靠颜色",
+    "official_url": "https://lucide.dev/icons/check"
+  },
+  {
+    "page": "07_声音面板",
+    "control": "折叠/展开",
+    "key": "audio.expand-collapse",
+    "icon": "chevron-up",
+    "alternates": "chevron-right",
+    "notes": "跟随界面展开方向/状态",
+    "official_url": "https://lucide.dev/icons/chevron-up"
+  },
+  {
+    "page": "08_网络面板",
+    "control": "网络总体入口（混合）",
+    "key": "network.root",
+    "icon": "network",
+    "alternates": "wifi,cable",
+    "notes": "仅对混合/未知网络类型用network",
+    "official_url": "https://lucide.dev/icons/network"
+  },
+  {
+    "page": "08_网络面板",
+    "control": "当前Wi-Fi连接",
+    "key": "network.wifi-connected",
+    "icon": "wifi",
+    "alternates": "",
+    "notes": "配合高亮/连接文字",
+    "official_url": "https://lucide.dev/icons/wifi"
+  },
+  {
+    "page": "08_网络面板",
+    "control": "Wi-Fi高强度",
+    "key": "network.wifi-high",
+    "icon": "wifi",
+    "alternates": "",
+    "notes": "Lucide wifi含完整3段信号弧",
+    "official_url": "https://lucide.dev/icons/wifi"
+  },
+  {
+    "page": "08_网络面板",
+    "control": "Wi-Fi中等强度",
+    "key": "network.wifi-mid",
+    "icon": "wifi-high",
+    "alternates": "",
+    "notes": "信号段应基于真实RSSI/系统分档",
+    "official_url": "https://lucide.dev/icons/wifi-high"
+  },
+  {
+    "page": "08_网络面板",
+    "control": "Wi-Fi低强度",
+    "key": "network.wifi-low",
+    "icon": "wifi-low",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/wifi-low"
+  },
+  {
+    "page": "08_网络面板",
+    "control": "Wi-Fi近无信号",
+    "key": "network.wifi-zero",
+    "icon": "wifi-zero",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/wifi-zero"
+  },
+  {
+    "page": "08_网络面板",
+    "control": "Wi-Fi已关闭/断开",
+    "key": "network.wifi-off",
+    "icon": "wifi-off",
+    "alternates": "",
+    "notes": "连接状态和无线开关状态不要混同",
+    "official_url": "https://lucide.dev/icons/wifi-off"
+  },
+  {
+    "page": "08_网络面板",
+    "control": "有线以太网",
+    "key": "network.ethernet",
+    "icon": "cable",
+    "alternates": "network",
+    "notes": "官方目录中无ethernet.svg，使用cable",
+    "official_url": "https://lucide.dev/icons/cable"
+  },
+  {
+    "page": "08_网络面板",
+    "control": "路由器/网关",
+    "key": "network.router",
+    "icon": "router",
+    "alternates": "",
+    "notes": "不用于代替有线网络连接图标",
+    "official_url": "https://lucide.dev/icons/router"
+  },
+  {
+    "page": "08_网络面板",
+    "control": "VPN状态",
+    "key": "network.vpn",
+    "icon": "shield",
+    "alternates": "",
+    "notes": "可选未来状态类型",
+    "official_url": "https://lucide.dev/icons/shield"
+  },
+  {
+    "page": "08_网络面板",
+    "control": "重新扫描网络",
+    "key": "network.rescan",
+    "icon": "refresh-cw",
+    "alternates": "",
+    "notes": "扫描进行中可增加动画，但运行状态以真实结果为准",
+    "official_url": "https://lucide.dev/icons/refresh-cw"
+  },
+  {
+    "page": "08_网络面板",
+    "control": "网络设置",
+    "key": "network.settings",
+    "icon": "settings",
+    "alternates": "sliders-horizontal",
+    "notes": "Windows设置入口用settings",
+    "official_url": "https://lucide.dev/icons/settings"
+  },
+  {
+    "page": "08_网络面板",
+    "control": "荣耀畅玩40 SSID",
+    "key": "network.ssid.honor40",
+    "icon": "wifi",
+    "alternates": "wifi-high,wifi-low",
+    "notes": "仅SSIDs时无法确认热点设备类型",
+    "official_url": "https://lucide.dev/icons/wifi"
+  },
+  {
+    "page": "08_网络面板",
+    "control": "HITWH-WEB SSID",
+    "key": "network.ssid.hitwh-web",
+    "icon": "wifi",
+    "alternates": "wifi-high,wifi-low",
+    "notes": "信号强度以实际扫描值为准",
+    "official_url": "https://lucide.dev/icons/wifi"
+  },
+  {
+    "page": "08_网络面板",
+    "control": "HITWH-1X SSID",
+    "key": "network.ssid.hitwh-1x",
+    "icon": "wifi",
+    "alternates": "wifi-high,wifi-low",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/wifi"
+  },
+  {
+    "page": "08_网络面板",
+    "control": "xxxxmmmm SSID",
+    "key": "network.ssid.example",
+    "icon": "wifi",
+    "alternates": "wifi-high,wifi-low",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/wifi"
+  },
+  {
+    "page": "08_网络面板",
+    "control": "DY-099734 SSID",
+    "key": "network.ssid.dy",
+    "icon": "wifi",
+    "alternates": "wifi-high,wifi-low",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/wifi"
+  },
+  {
+    "page": "09_统一动态/基础组件",
+    "control": "电池低电量",
+    "key": "battery.low",
+    "icon": "battery-low",
+    "alternates": "battery-full",
+    "notes": "电量百分比独立标记",
+    "official_url": "https://lucide.dev/icons/battery-low"
+  },
+  {
+    "page": "09_统一动态/基础组件",
+    "control": "设备一般连接图标",
+    "key": "device.generic",
+    "icon": "bluetooth",
+    "alternates": "network",
+    "notes": "未知设备类型不推断",
+    "official_url": "https://lucide.dev/icons/bluetooth"
+  },
+  {
+    "page": "09_统一动态/基础组件",
+    "control": "应用/文件类型未识别",
+    "key": "file.generic",
+    "icon": "file",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/file"
+  },
+  {
+    "page": "09_统一动态/基础组件",
+    "control": "文件夹类型未识别",
+    "key": "folder.generic",
+    "icon": "folder",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/folder"
+  },
+  {
+    "page": "09_统一动态/基础组件",
+    "control": "锁定状态图标",
+    "key": "ui.locked",
+    "icon": "lock",
+    "alternates": "",
+    "notes": "状态要与无障碍描述一致",
+    "official_url": "https://lucide.dev/icons/lock"
+  },
+  {
+    "page": "09_统一动态/基础组件",
+    "control": "更多菜单",
+    "key": "ui.more",
+    "icon": "ellipsis",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/ellipsis"
+  },
+  {
+    "page": "09_统一动态/基础组件",
+    "control": "上下文展开",
+    "key": "ui.submenu",
+    "icon": "chevron-right",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/chevron-right"
+  },
+  {
+    "page": "09_统一动态/基础组件",
+    "control": "提示信息",
+    "key": "ui.info",
+    "icon": "info",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/info"
+  },
+  {
+    "page": "09_统一动态/基础组件",
+    "control": "恢复默认设置",
+    "key": "ui.reset",
+    "icon": "rotate-ccw",
+    "alternates": "",
+    "notes": "慎用：非刷新",
+    "official_url": "https://lucide.dev/icons/rotate-ccw"
+  },
+  {
+    "page": "10_账户与电源右键",
+    "control": "荣耀账号",
+    "key": "account.honor",
+    "icon": "circle-user-round",
+    "alternates": "",
+    "notes": "优先显示真实账户头像",
+    "official_url": "https://lucide.dev/icons/circle-user-round"
+  },
+  {
+    "page": "10_账户与电源右键",
+    "control": "检查更新",
+    "key": "account.check-updates",
+    "icon": "refresh-cw",
+    "alternates": "",
+    "notes": "仅在实际执行检查时显示动画或加载状态",
+    "official_url": "https://lucide.dev/icons/refresh-cw"
+  },
+  {
+    "page": "10_账户与电源右键",
+    "control": "关于",
+    "key": "account.about",
+    "icon": "info",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/info"
+  },
+  {
+    "page": "10_账户与电源右键",
+    "control": "退出社区版",
+    "key": "account.quit",
+    "icon": "log-out",
+    "alternates": "",
+    "notes": "不要与Windows关机混淆",
+    "official_url": "https://lucide.dev/icons/log-out"
+  },
+  {
+    "page": "10_账户与电源右键",
+    "control": "账户设置",
+    "key": "account.settings",
+    "icon": "settings",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/settings"
+  },
+  {
+    "page": "11_EncoDeck",
+    "control": "EncoDeck 打开外部程序",
+    "key": "enc.open-application",
+    "icon": "external-link",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/external-link"
+  },
+  {
+    "page": "11_EncoDeck",
+    "control": "EncoDeck 左耳电池",
+    "key": "enc.battery.left",
+    "icon": "battery",
+    "alternates": "",
+    "notes": "按实时电量另外显示数字或填充",
+    "official_url": "https://lucide.dev/icons/battery"
+  },
+  {
+    "page": "11_EncoDeck",
+    "control": "EncoDeck 右耳电池",
+    "key": "enc.battery.right",
+    "icon": "battery",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/battery"
+  },
+  {
+    "page": "11_EncoDeck",
+    "control": "EncoDeck 充电盒电池",
+    "key": "enc.battery.case",
+    "icon": "battery",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/battery"
+  },
+  {
+    "page": "11_EncoDeck",
+    "control": "EncoDeck 降噪切换",
+    "key": "enc.noise-cancel",
+    "icon": "headphones",
+    "alternates": "",
+    "notes": "若功能增加，需要再补充耳朵/声波语义图标",
+    "official_url": "https://lucide.dev/icons/headphones"
+  },
+  {
+    "page": "11_EncoDeck",
+    "control": "EncoDeck 连接",
+    "key": "enc.connect",
+    "icon": "bluetooth-connected",
+    "alternates": "",
+    "notes": "只有真正连接成功后才显示已连接态",
+    "official_url": "https://lucide.dev/icons/bluetooth-connected"
+  },
+  {
+    "page": "11_EncoDeck",
+    "control": "EncoDeck 安装目录",
+    "key": "enc.install-directory",
+    "icon": "folder-open",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/folder-open"
+  },
+  {
+    "page": "11_EncoDeck",
+    "control": "EncoDeck 启动/重启",
+    "key": "enc.restart",
+    "icon": "rotate-cw",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/rotate-cw"
+  },
+  {
+    "page": "11_EncoDeck",
+    "control": "EncoDeck 卡片布局放大",
+    "key": "enc.layout-expand",
+    "icon": "maximize-2",
+    "alternates": "",
+    "notes": "布局选中独立使用 check",
+    "official_url": "https://lucide.dev/icons/maximize-2"
+  },
+  {
+    "page": "11_EncoDeck",
+    "control": "EncoDeck 卡片设置",
+    "key": "enc.configure",
+    "icon": "sliders-horizontal",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/sliders-horizontal"
+  },
+  {
+    "page": "12_服务中心",
+    "control": "服务中心布局2行4列",
+    "key": "services.layout.large",
+    "icon": "maximize-2",
+    "alternates": "",
+    "notes": "根据实际尺寸指示，不必每种网格都单独绘制",
+    "official_url": "https://lucide.dev/icons/maximize-2"
+  },
+  {
+    "page": "12_服务中心",
+    "control": "服务中心布局2行2列",
+    "key": "services.layout.small",
+    "icon": "minimize-2",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/minimize-2"
+  },
+  {
+    "page": "12_服务中心",
+    "control": "服务中心上一页",
+    "key": "services.previous-page",
+    "icon": "chevron-left",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/chevron-left"
+  },
+  {
+    "page": "12_服务中心",
+    "control": "服务中心下一页",
+    "key": "services.next-page",
+    "icon": "chevron-right",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/chevron-right"
+  },
+  {
+    "page": "12_服务中心",
+    "control": "服务中心恢复全部",
+    "key": "services.restore-all",
+    "icon": "rotate-ccw",
+    "alternates": "",
+    "notes": "非彻底删除",
+    "official_url": "https://lucide.dev/icons/rotate-ccw"
+  },
+  {
+    "page": "12_服务中心",
+    "control": "服务中心刷新状态",
+    "key": "services.refresh-status",
+    "icon": "refresh-cw",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/refresh-cw"
+  },
+  {
+    "page": "12_服务中心",
+    "control": "从卡片删除一个服务入口",
+    "key": "services.remove-entry",
+    "icon": "square-minus",
+    "alternates": "",
+    "notes": "仅移除入口，避免用户理解成卸载应用",
+    "official_url": "https://lucide.dev/icons/square-minus"
+  },
+  {
+    "page": "12_服务中心",
+    "control": "服务中心通用应用图标",
+    "key": "services.app-fallback",
+    "icon": "app-window",
+    "alternates": "",
+    "notes": "可获取时使用实际应用图标",
+    "official_url": "https://lucide.dev/icons/app-window"
+  },
+  {
+    "page": "13_时间卡片",
+    "control": "极小时间",
+    "key": "clock.type.tiny",
+    "icon": "type",
+    "alternates": "",
+    "notes": "字号选项共用type，大小在文字/样例上体现",
+    "official_url": "https://lucide.dev/icons/type"
+  },
+  {
+    "page": "13_时间卡片",
+    "control": "小号时间",
+    "key": "clock.type.small",
+    "icon": "type",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/type"
+  },
+  {
+    "page": "13_时间卡片",
+    "control": "中号时间",
+    "key": "clock.type.medium",
+    "icon": "type",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/type"
+  },
+  {
+    "page": "13_时间卡片",
+    "control": "大号时间",
+    "key": "clock.type.large",
+    "icon": "type",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/type"
+  },
+  {
+    "page": "13_时间卡片",
+    "control": "特大时间",
+    "key": "clock.type.xl",
+    "icon": "type",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/type"
+  },
+  {
+    "page": "13_时间卡片",
+    "control": "细体",
+    "key": "clock.weight.light",
+    "icon": "type",
+    "alternates": "",
+    "notes": "勾选当前状态；粗体选项可单独使用bold",
+    "official_url": "https://lucide.dev/icons/type"
+  },
+  {
+    "page": "13_时间卡片",
+    "control": "粗体",
+    "key": "clock.weight.bold",
+    "icon": "bold",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/bold"
+  },
+  {
+    "page": "13_时间卡片",
+    "control": "时间卡片布局",
+    "key": "clock.layout",
+    "icon": "maximize-2",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/maximize-2"
+  },
+  {
+    "page": "14_天气卡片",
+    "control": "还没选城市",
+    "key": "weather.city-unset",
+    "icon": "map-pin",
+    "alternates": "",
+    "notes": "空状态也用map-pin，不需要单独空状态图标",
+    "official_url": "https://lucide.dev/icons/map-pin"
+  },
+  {
+    "page": "14_天气卡片",
+    "control": "今日天气",
+    "key": "weather.today",
+    "icon": "cloud-sun",
+    "alternates": "",
+    "notes": "代表天气页面入口，不代表真实当天的天气状况",
+    "official_url": "https://lucide.dev/icons/cloud-sun"
+  },
+  {
+    "page": "14_天气卡片",
+    "control": "多日天气",
+    "key": "weather.multi-day",
+    "icon": "calendar-range",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/calendar-range"
+  },
+  {
+    "page": "14_天气卡片",
+    "control": "设置城市",
+    "key": "weather.set-city",
+    "icon": "map-pin",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/map-pin"
+  },
+  {
+    "page": "14_天气卡片",
+    "control": "定位信息",
+    "key": "weather.location-info",
+    "icon": "locate-fixed",
+    "alternates": "",
+    "notes": "定位开关需根据权限状态变化",
+    "official_url": "https://lucide.dev/icons/locate-fixed"
+  },
+  {
+    "page": "14_天气卡片",
+    "control": "天气立即刷新",
+    "key": "weather.refresh",
+    "icon": "refresh-cw",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/refresh-cw"
+  },
+  {
+    "page": "15_图片剪贴板与文本交接台",
+    "control": "图片卡片空占位",
+    "key": "clipboard.image-placeholder",
+    "icon": "image",
+    "alternates": "",
+    "notes": "保留真实缩略图优先",
+    "official_url": "https://lucide.dev/icons/image"
+  },
+  {
+    "page": "15_图片剪贴板与文本交接台",
+    "control": "复制图片",
+    "key": "clipboard.copy-image",
+    "icon": "copy",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/copy"
+  },
+  {
+    "page": "15_图片剪贴板与文本交接台",
+    "control": "另存为",
+    "key": "clipboard.save-as",
+    "icon": "save",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/save"
+  },
+  {
+    "page": "15_图片剪贴板与文本交接台",
+    "control": "清除剪贴板",
+    "key": "clipboard.clear",
+    "icon": "clipboard-x",
+    "alternates": "",
+    "notes": "应确认作用于应用剪贴板或系统剪贴板",
+    "official_url": "https://lucide.dev/icons/clipboard-x"
+  },
+  {
+    "page": "15_图片剪贴板与文本交接台",
+    "control": "编辑交接台内容",
+    "key": "text-handoff.edit",
+    "icon": "pencil-line",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/pencil-line"
+  },
+  {
+    "page": "15_图片剪贴板与文本交接台",
+    "control": "仅复制文本",
+    "key": "text-handoff.copy-text",
+    "icon": "copy",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/copy"
+  },
+  {
+    "page": "16_系统状态CPU_GPU与内存",
+    "control": "RAM使用率圆环",
+    "key": "system.ram-gauge",
+    "icon": "gauge",
+    "alternates": "",
+    "notes": "百分比圆环建议动态绘制而非静态SVG",
+    "official_url": "https://lucide.dev/icons/gauge"
+  },
+  {
+    "page": "16_系统状态CPU_GPU与内存",
+    "control": "磁盘使用率圆环",
+    "key": "system.disk-gauge",
+    "icon": "gauge",
+    "alternates": "",
+    "notes": "百分比与颜色需由实时数值驱动",
+    "official_url": "https://lucide.dev/icons/gauge"
+  },
+  {
+    "page": "16_系统状态CPU_GPU与内存",
+    "control": "CPU使用率",
+    "key": "system.cpu-utilization",
+    "icon": "gauge",
+    "alternates": "",
+    "notes": "本次新增；截图为11%，不要把数值写死在SVG",
+    "official_url": "https://lucide.dev/icons/gauge"
+  },
+  {
+    "page": "16_系统状态CPU_GPU与内存",
+    "control": "GPU使用率",
+    "key": "system.gpu-utilization",
+    "icon": "gauge",
+    "alternates": "",
+    "notes": "本次新增；截图为25%，实时读取",
+    "official_url": "https://lucide.dev/icons/gauge"
+  },
+  {
+    "page": "16_系统状态CPU_GPU与内存",
+    "control": "CPU温度",
+    "key": "system.cpu-temperature",
+    "icon": "thermometer",
+    "alternates": "",
+    "notes": "数据不可读时显示—，不要用0℃冒充",
+    "official_url": "https://lucide.dev/icons/thermometer"
+  },
+  {
+    "page": "16_系统状态CPU_GPU与内存",
+    "control": "GPU温度",
+    "key": "system.gpu-temperature",
+    "icon": "thermometer",
+    "alternates": "",
+    "notes": "温度缺失时显示—",
+    "official_url": "https://lucide.dev/icons/thermometer"
+  },
+  {
+    "page": "16_系统状态CPU_GPU与内存",
+    "control": "打开管家清理",
+    "key": "system.cleanup",
+    "icon": "hard-drive",
+    "alternates": "",
+    "notes": "如需强调清理，也可以使用更贴切的后续专用图标",
+    "official_url": "https://lucide.dev/icons/hard-drive"
+  },
+  {
+    "page": "17_日历待办",
+    "control": "日历回到今天",
+    "key": "todo.today",
+    "icon": "calendar-days",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/calendar-days"
+  },
+  {
+    "page": "17_日历待办",
+    "control": "编辑一天的待办",
+    "key": "todo.edit-day",
+    "icon": "pencil-line",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/pencil-line"
+  },
+  {
+    "page": "17_日历待办",
+    "control": "查看已完成",
+    "key": "todo.show-completed",
+    "icon": "list-check",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/list-check"
+  },
+  {
+    "page": "17_日历待办",
+    "control": "清除已完成",
+    "key": "todo.clear-completed",
+    "icon": "list-x",
+    "alternates": "",
+    "notes": "危险操作应有确认或可撤销",
+    "official_url": "https://lucide.dev/icons/list-x"
+  },
+  {
+    "page": "17_日历待办",
+    "control": "撤销待办操作",
+    "key": "todo.undo",
+    "icon": "undo-2",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/undo-2"
+  },
+  {
+    "page": "17_日历待办",
+    "control": "卡片删除确认",
+    "key": "card.remove-confirm",
+    "icon": "trash",
+    "alternates": "",
+    "notes": "和单项删除区分",
+    "official_url": "https://lucide.dev/icons/trash"
+  },
+  {
+    "page": "17_日历待办",
+    "control": "取消",
+    "key": "card.cancel",
+    "icon": "x",
+    "alternates": "",
+    "notes": "次级动作不一定需要图标",
+    "official_url": "https://lucide.dev/icons/x"
+  },
+  {
+    "page": "18_大文件夹_卡片目录_桌面页面",
+    "control": "解散大文件夹保留文件",
+    "key": "folder.dissolve-preserve-files",
+    "icon": "folder-minus",
+    "alternates": "",
+    "notes": "这不同于删除文件/文件夹",
+    "official_url": "https://lucide.dev/icons/folder-minus"
+  },
+  {
+    "page": "18_大文件夹_卡片目录_桌面页面",
+    "control": "显示文件数量标识",
+    "key": "folder.show-count",
+    "icon": "hash",
+    "alternates": "",
+    "notes": "菜单项可使用hash；文件夹内建议直接数字角标",
+    "official_url": "https://lucide.dev/icons/hash"
+  },
+  {
+    "page": "18_大文件夹_卡片目录_桌面页面",
+    "control": "新建卡片窗口关闭",
+    "key": "card.gallery.close",
+    "icon": "x",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/x"
+  },
+  {
+    "page": "18_大文件夹_卡片目录_桌面页面",
+    "control": "大文件夹布局变大",
+    "key": "folder.layout-enlarge",
+    "icon": "maximize-2",
+    "alternates": "",
+    "notes": "保留具体网格尺寸文字",
+    "official_url": "https://lucide.dev/icons/maximize-2"
+  },
+  {
+    "page": "18_大文件夹_卡片目录_桌面页面",
+    "control": "大文件夹布局变小",
+    "key": "folder.layout-shrink",
+    "icon": "minimize-2",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/minimize-2"
+  },
+  {
+    "page": "18_大文件夹_卡片目录_桌面页面",
+    "control": "添加到桌面",
+    "key": "card.gallery.add",
+    "icon": "plus",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/plus"
+  },
+  {
+    "page": "18_大文件夹_卡片目录_桌面页面",
+    "control": "打开卡片目录",
+    "key": "card.gallery.open-directory",
+    "icon": "folder-open",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/folder-open"
+  },
+  {
+    "page": "18_大文件夹_卡片目录_桌面页面",
+    "control": "在前面新建页面",
+    "key": "desktop.page.create-before",
+    "icon": "plus",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/plus"
+  },
+  {
+    "page": "18_大文件夹_卡片目录_桌面页面",
+    "control": "在后面新建页面",
+    "key": "desktop.page.create-after",
+    "icon": "plus",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/plus"
+  },
+  {
+    "page": "18_大文件夹_卡片目录_桌面页面",
+    "control": "当前页面",
+    "key": "desktop.page.current",
+    "icon": "check",
+    "alternates": "",
+    "notes": "",
+    "official_url": "https://lucide.dev/icons/check"
+  }
+]

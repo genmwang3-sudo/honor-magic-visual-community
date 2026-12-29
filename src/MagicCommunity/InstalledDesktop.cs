@@ -93,21 +93,56 @@ internal static class InstalledDesktop
     {
         if (!IsCurrent(root)) throw new InvalidDataException("安装入口未确认。");
         var manifest = Read(Path.Combine(AppContext.BaseDirectory, "installed-desktop.json"), 65536);
+        var files = VerifyFiles(AppContext.BaseDirectory, manifest, out var missing);
+        return new NativeSystemDeployment { Root=root, CodeDirectory=AppContext.BaseDirectory, DataDirectory=Path.Combine(root,"data","native-system"),
+            PackageFamily=family!, Nonce=installId!, Files=files, MissingOptional=missing, Continuous=true, Installed=true };
+    }
+    internal const string Repair = "请使用同版本安装包覆盖安装后重启社区版。";
+    private static bool Optional(string name)
+    {
+        const string tap = "MagicWindowsStartStyleTap-";
+        return name is "MagicEarlyStartupService.exe" or "MagicNotificationPermission.exe" or "MagicTrayCapture.dll"
+            or "MagicWindowAction.exe" or "MagicMotionR1Target.exe" or "MagicWindowMotionR1.dll" or "MagicStartStyleInjector.exe"
+            || (name.Length == tap.Length + 44 && name.StartsWith(tap, StringComparison.Ordinal) &&
+                name.EndsWith(".dll", StringComparison.Ordinal) && !name.AsSpan(tap.Length, 40).ContainsAnyExcept("0123456789abcdef"));
+    }
+    internal static Dictionary<string,string> VerifyFiles(string directory, JsonElement manifest, out string[] missing)
+    {
         if (manifest.GetProperty("protocol").GetString() != Protocol) throw new InvalidDataException("安装包缺少桌面清单。");
+        var declared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var absent = new List<string>();
         var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in manifest.GetProperty("files").EnumerateObject())
         {
-            if (entry.Name != Path.GetFileName(entry.Name) || entry.Name.Contains(':') || files.Count >= 128) throw new InvalidDataException("安装清单文件名无效。");
-            string path = Path.Combine(AppContext.BaseDirectory, entry.Name);
-            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("安装文件不能是链接。");
+            if (entry.Name != Path.GetFileName(entry.Name) || entry.Name.Contains(':') || declared.Count >= 128 || !declared.Add(entry.Name))
+                throw new InvalidDataException("安装清单文件名无效。");
+            string? hash = entry.Value.GetString();
+            if (hash is not { Length: 64 } || hash.Any(c => !Uri.IsHexDigit(c))) throw new InvalidDataException("安装清单摘要无效：" + entry.Name);
+            string path = Path.Combine(directory, entry.Name);
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(path); }
+            catch (FileNotFoundException e)
+            {
+                // Only a missing leaf may degrade. An open/hash failure after
+                // this point, a link, or denied access still blocks startup.
+                if (!Optional(entry.Name)) throw new InvalidDataException("缺少安装文件：" + entry.Name + "。" + Repair, e);
+                absent.Add(entry.Name);
+                continue;
+            }
+            if ((attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0) throw new InvalidDataException("安装文件不能是链接或目录。");
             using var stream = File.OpenRead(path);
-            if (!string.Equals(Convert.ToHexString(SHA256.HashData(stream)), entry.Value.GetString(), StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("安装文件校验失败：" + entry.Name);
-            files.Add(entry.Name, entry.Value.GetString()!);
+            if (!string.Equals(Convert.ToHexString(SHA256.HashData(stream)), hash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("安装文件校验失败：" + entry.Name + "。" + Repair);
+            files.Add(entry.Name, hash);
         }
-        foreach (string name in new[] { "MagicWindowAction.exe", "MagicSystemNative.exe", "MagicTrayCapture.dll", "MagicTaskbarGuard.exe", "MagicDesktopComposition.exe", "MagicCommunity.dll" })
-            if (!files.ContainsKey(name)) throw new InvalidDataException("安装文件不完整：" + name);
-        return new NativeSystemDeployment { Root=root, CodeDirectory=AppContext.BaseDirectory, DataDirectory=Path.Combine(root,"data","native-system"),
-            PackageFamily=family!, Nonce=installId!, Files=files, Continuous=true, Installed=true };
+        // Keep the original manifest requirements even for optional assets.
+        foreach (string name in new[] { "MagicWindowAction.exe", "MagicTrayCapture.dll", "MagicSystemNative.exe", "MagicTaskbarGuard.exe",
+            "MagicDesktopComposition.exe", "MagicCommunity.dll", "MagicCommunity.exe", "MagicDesktopGuard.exe", "MagicNativeEntry.exe",
+            "msvcp140.dll", "msvcp140_atomic_wait.dll", "vcruntime140.dll", "vcruntime140_1.dll" })
+            if (!declared.Contains(name)) throw new InvalidDataException("安装清单缺少文件：" + name + "。" + Repair);
+        if (declared.Count(name => name.StartsWith("MagicWindowsStartStyleTap", StringComparison.OrdinalIgnoreCase)) > 1)
+            throw new InvalidDataException("安装清单包含多个开始菜单样式模块。");
+        missing = absent.ToArray();
+        return files;
     }
     internal static JsonObject Authorization(string root) => IsCurrent(root)
         ? new JsonObject { ["protocol"]=NativeSystemClient.Protocol, ["nonce"]=installId, ["userSid"]=WindowsIdentity.GetCurrent().User!.Value, ["acceptanceMode"]="continuous", ["durationSeconds"]=null, ["expiresUtc"]=null }

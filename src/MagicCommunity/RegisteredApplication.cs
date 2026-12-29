@@ -10,7 +10,7 @@ namespace MagicCommunity;
 // or executable basename: a PWA with the same name is a different application.
 internal static class RegisteredApplication
 {
-    internal sealed record Identity(string Aumid, string Executable);
+    internal sealed record Identity(string Aumid, string Executable, bool Registered = true);
     private static readonly SemaphoreSlim gate = new(1, 1);
     internal static async Task<Identity> ResolveAsync(string aumid, CancellationToken cancellation)
     {
@@ -61,7 +61,9 @@ internal static class RegisteredApplication
             shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!);
             folder = ((dynamic)shell!).NameSpace("shell:AppsFolder");
             original = ((dynamic)folder!).ParseName(aumid);
-            string target = original is null ? "" : Property(original, "System.Link.TargetParsingPath");
+            if (original is null || !Property(original, "System.AppUserModel.ID").Equals(aumid, StringComparison.OrdinalIgnoreCase))
+                return new(aumid, "", Registered: false);
+            string target = Property(original, "System.Link.TargetParsingPath");
             if (!PackagedTarget(target, out string family, out string relative)) return new(aumid, target);
             items = ((dynamic)folder!).Items();
             var candidates = new HashSet<Identity>();

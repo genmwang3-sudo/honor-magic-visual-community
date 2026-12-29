@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>互联 · 投屏</title>
+  <link rel="stylesheet" href="/cast-window.css">
+  <script src="/cast-video.js" defer></script>
+  <script src="/cast-feed.js" defer></script>
+  <script src="/cast-window.js" defer></script>
+</head>
+<body>
+  <img id="frame" alt="手机投屏画面" draggable="false" hidden>
+  <textarea id="keyboard" aria-label="向手机输入文字" tabindex="-1" maxlength="256" autocomplete="off" spellcheck="false"></textarea>
+  <div id="empty" role="status">
+    <img src="/icons/cast.svg" alt="">
+    <span>在手机上开始投屏</span>
+  </div>
+</body>
+</html>

@@ -16,11 +16,28 @@ internal sealed class EncoDeckCardSource : IDisposable
     private EventWaitHandle? signal;
     private RegisteredWaitHandle? registration;
     private bool demanded, disposed;
+    private sealed record Published(JsonElement Value);private Published latest=new(default);
+    internal JsonElement Latest=>Volatile.Read(ref latest).Value;
 
     internal EncoDeckCardSource(EncoDeckIntegration app, Func<JsonElement,Task> publish)
     {
         this.publish=publish;
-        live=new(OnLive,acceptPeer:pid=>app.Locate().ProcessId==pid);
+        EncoDeckIntegration.Location? peer = null;
+        live = new(state =>
+        {
+            // Only the first valid state can make the verified endpoint a saved launch target.
+            if (peer is { } active && state.TryGetProperty("available", out var flag) && flag.ValueKind == JsonValueKind.True)
+            {
+                peer = null;
+                app.RememberConnected(active);
+            }
+            return OnLive(state);
+        }, acceptPeer: pid =>
+        {
+            var location = app.Locate();
+            peer = location.Running && location.ProcessId == pid ? location : null;
+            return peer is not null;
+        });
         original=new(app,state=>Deliver(state,false));
     }
     internal bool IsProgramRunning => live.IsConnected || original.IsProgramRunning;
@@ -58,7 +75,7 @@ internal sealed class EncoDeckCardSource : IDisposable
         await delivery.WaitAsync().ConfigureAwait(false);
         try {
             lock(gate)if(!demanded||disposed||fromPipe!=live.IsConnected)return;
-            await publish(state).ConfigureAwait(false);
+            Volatile.Write(ref latest,new(state));await publish(state).ConfigureAwait(false);
         } finally {delivery.Release();}
     }
     internal void SelectionChanged()

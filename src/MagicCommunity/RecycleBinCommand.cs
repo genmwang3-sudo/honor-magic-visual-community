@@ -25,7 +25,7 @@ internal sealed class RecycleBinCommand
         catch (Exception error) when (error is not OutOfMemoryException) { await notice(error); }
     }
 
-    private static async Task Execute()
+    internal static async Task Execute()
     {
         var start = new ProcessStartInfo(Environment.ProcessPath!) {
             UseShellExecute = false, CreateNoWindow = true,
@@ -45,6 +45,20 @@ internal sealed class RecycleBinCommand
         await child.WaitForExitAsync();
         string detail = (await error).Trim();
         if (child.ExitCode != 0) throw new IOException(detail.Length is > 0 and <= 2048 ? detail : "Windows 未能完成清空回收站。");
+    }
+
+    internal static void EmptyIfNeeded(Func<bool?> queryFull, Func<int> emptyWithConfirmation)
+    {
+        if (queryFull() == false) return;
+
+        const int cancelled = unchecked((int)0x800704C7);
+        const int unexpected = unchecked((int)0x8000FFFF);
+        int hr = emptyWithConfirmation();
+        if (hr == cancelled) return;
+
+        // Another Shell client can empty the bin after the initial query.
+        if (hr == unexpected && queryFull() == false) return;
+        Marshal.ThrowExceptionForHR(hr);
     }
 
     private static async Task<string> ReadError(StreamReader stream)

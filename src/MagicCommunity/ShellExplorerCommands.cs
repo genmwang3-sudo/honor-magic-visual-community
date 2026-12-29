@@ -85,7 +85,7 @@ internal sealed class ShellExplorerCommands : IDisposable
                 if(providerClock.ElapsedMilliseconds>=1200){DesktopContextMenu.Trace?.Invoke("packaged-query-budget-reached");break;}
                 if(!Failures.Allows(provider.Clsid)){DesktopContextMenu.Trace?.Invoke("packaged-activation-backoff "+provider.Clsid);continue;}
                 Command? command=null;bool activated=false;
-                try{using var budget=new QueryCallBudget();DesktopContextMenu.Trace?.Invoke("packaged-activate "+provider.Clsid);command=(Command)Activator.CreateInstance(Type.GetTypeFromCLSID(provider.Clsid)!)!;activated=true;Failures.Succeeded(provider.Clsid);DesktopContextMenu.Trace?.Invoke("packaged-state "+provider.Clsid);var row=Add(command,0,"modern");if(row is not null){roots.Add(row);command=null;}}
+                try{using var budget=new QueryCallBudget();DesktopContextMenu.Trace?.Invoke("packaged-activate "+provider.Clsid);command=(Command)Activator.CreateInstance(Type.GetTypeFromCLSID(provider.Clsid)!)!;activated=true;Failures.Succeeded(provider.Clsid);DesktopContextMenu.Trace?.Invoke("packaged-state "+provider.Clsid);var row=Add(command,0,"modern");if(row is not null){roots.Add(row with{ExplorerProvider=provider.Clsid});command=null;}}
                 catch(Exception error)when(ProviderUnavailable(error)){
                     // A state/title error can depend on this selection. Only a
                     // failed activation is eligible for cross-selection backoff.

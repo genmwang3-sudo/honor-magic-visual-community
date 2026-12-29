@@ -4,10 +4,6 @@ internal sealed partial class NativeSystemUiSession
 {
     private void ProjectPcManager(JsonObject projected)
     {
-        foreach(string catalog in new[]{"toolbarModules","dockModules"})
-            if(projected[catalog] is JsonArray modules)
-                for(int i=modules.Count-1;i>=0;i--)
-                    if(modules[i]?["id"]?.GetValue<string>()=="magic.pc-manager" && (pcManager is null || catalog=="dockModules"))modules.RemoveAt(i);
         foreach(string surface in new[]{"toolbar","dock"})foreach(string group in new[]{"left","center","right"})
             if(projected[surface]?[group] is JsonArray rows)
                 for(int i=rows.Count-1;i>=0;i--)

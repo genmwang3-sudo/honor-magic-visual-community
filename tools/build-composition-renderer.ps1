@@ -2,8 +2,9 @@ param([Parameter(Mandatory=$true)][string]$OutputDirectory)
 $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $output=[IO.Path]::GetFullPath($OutputDirectory)
+. (Join-Path $root 'tools/dev/owned-build-path.ps1')
+if(-not(Test-MagicOwnedBuildPath -SourceRoot $root -Path $output -LegacyRoot $root)){throw 'Renderer output escaped its real owned build area.'}
 & (Join-Path $PSScriptRoot 'copy-honor-fonts.ps1') -OutputDirectory $output
-if(-not $output.StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Renderer output escaped project.'}
 [void][IO.Directory]::CreateDirectory($output)
 $vswhere=Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
 $vs=(& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath).Trim()
@@ -18,7 +19,7 @@ try{
     $native=Join-Path $output 'MagicDesktopComposition.exe'
     & (Join-Path $msvc 'bin/Hostx64/x64/cl.exe') /nologo /std:c++20 /EHsc /bigobj /O2 /MD /W4 /utf-8 /permissive- /DUNICODE /D_UNICODE ("/Fo"+(Join-Path $output 'composition.obj')) ("/Fe"+$native) (Join-Path $root 'src/composition-trial/composition-trial.cpp') /link /SUBSYSTEM:WINDOWS /MANIFEST:EMBED ("/MANIFESTINPUT:"+(Join-Path $root 'src/MagicCommunity/app.manifest')) windowsapp.lib d3d11.lib d2d1.lib dwrite.lib dxgi.lib user32.lib gdi32.lib ole32.lib oleaut32.lib shell32.lib shlwapi.lib comctl32.lib imm32.lib windowscodecs.lib crypt32.lib uiautomationcore.lib wtsapi32.lib dwmapi.lib
     if($LASTEXITCODE -ne 0){throw 'Composition renderer build failed.'}
-    @{schemaVersion=1;sha256=(Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash;sourceCommit=(& git -C $root rev-parse HEAD).Trim()}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $output 'composition-renderer.json') -Encoding UTF8
+    @{schemaVersion=1;desktopTransition='black-v1';sha256=(Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash;sourceCommit=(& git -C $root rev-parse HEAD).Trim()}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $output 'composition-renderer.json') -Encoding UTF8
 }finally{$env:INCLUDE=$oldInclude;$env:LIB=$oldLib;$env:PATH=$oldPath}
 
 # Copy only the runtime PNG manifest; the source library remains independently auditable.

@@ -8,6 +8,8 @@ namespace MagicCommunity;
 public static class ShellFileMove
 {
     private const uint RecycleFlags=0x40u|0x20000000u|0x80000u|0x4000u;
+    private const uint ClipboardFlags = 0x40u | 0x20000000u; // FOF_ALLOWUNDO | FOFX_ADDUNDORECORD
+    private const uint CopyCollisionFlags = 0x8u | 0x200000u; // FOF_RENAMEONCOLLISION | FOFX_PRESERVEFILEEXTENSIONS
     // Only suppress Shell's progress window for a bounded, cheap local batch.
     // Keep its confirmation/error/elevation UI and undo/recycle semantics.
     internal static uint RecycleOperationFlags(IReadOnlyList<string> sources)
@@ -66,28 +68,30 @@ public static class ShellFileMove
         finally{if(sinkPointer!=IntPtr.Zero)Marshal.Release(sinkPointer);if(parent!=IntPtr.Zero)Marshal.Release(parent);if(instance is not null)Marshal.ReleaseComObject(instance);}
     }
     public static void Recycle(string source)=>Perform(source,null,true);
-    public static void RecycleMany(IEnumerable<string> values)
+    public static void RecycleMany(IEnumerable<string> values)=>DeleteMany(values,permanent:false);
+    internal static uint DeleteOperationFlags(IReadOnlyList<string> sources,bool permanent)
+        =>permanent?0x4000u:RecycleOperationFlags(sources); // WANTNUKEWARNING; no undo/recycle/suppress-confirm flags.
+    public static void DeleteMany(IEnumerable<string> values,bool permanent)
     {
         if(Thread.CurrentThread.GetApartmentState()!=ApartmentState.STA)throw new InvalidOperationException("Shell 文件操作需要 STA 线程。");
         string[] sources=ShellDesktop.ValidateSelection(values);
         foreach(string source in sources)
         {
-            if(source.StartsWith("::",StringComparison.Ordinal)||(!File.Exists(source)&&!Directory.Exists(source)))throw new LayoutEditException("所选项目含系统入口或已不存在，未开始回收操作。");
+            if(source.StartsWith("::",StringComparison.Ordinal)||(!File.Exists(source)&&!Directory.Exists(source)))throw new LayoutEditException("所选项目含系统入口或已不存在，未开始删除操作。");
             if(Directory.Exists(source))
             {
                 string folder=Path.TrimEndingDirectorySeparator(source),prefix=Path.EndsInDirectorySeparator(folder)?folder:folder+Path.DirectorySeparatorChar;
-                if(sources.Any(other=>!StringComparer.OrdinalIgnoreCase.Equals(other,source)&&other.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)))throw new LayoutEditException("选择同时包含文件夹和其内部项目，请分开回收。");
+                if(sources.Any(other=>!StringComparer.OrdinalIgnoreCase.Equals(other,source)&&other.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)))throw new LayoutEditException("选择同时包含文件夹和其内部项目，请分开删除。");
             }
         }
         object? instance=null;var items=new List<IntPtr>();
         try
         {
             instance=Activator.CreateInstance(Type.GetTypeFromCLSID(new("3AD05575-8857-4850-9277-11B85BDB8E09"))!);var operation=(IFileOperation)instance!;
-            // ALLOWUNDO | ADDUNDORECORD | RECYCLEONDELETE | WANTNUKEWARNING.
-            // Request recycling explicitly, without a context-menu extension
-            // interpreting the current physical Shift state. Keep Windows'
-            // confirmation when a source cannot be recycled.
-            Marshal.ThrowExceptionForHR(operation.SetOperationFlags(RecycleOperationFlags(sources)));
+            // Capture intent at the original keydown, not the worker's physical
+            // key state. Windows owns the permanent-delete warning and Y/N/Esc.
+            // Ordinary delete keeps explicit undo/recycle and nuke warnings.
+            Marshal.ThrowExceptionForHR(operation.SetOperationFlags(DeleteOperationFlags(sources,permanent)));
             Marshal.ThrowExceptionForHR(operation.SetOwnerWindow(NativeDesktop.FindDesktopListView()));
             var iid=new Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE");
             foreach(string source in sources){Marshal.ThrowExceptionForHR(SHCreateItemFromParsingName(source,IntPtr.Zero,ref iid,out var item));items.Add(item);}
@@ -95,7 +99,7 @@ public static class ShellFileMove
             // failure releases it without starting any physical operation.
             foreach(IntPtr item in items)Marshal.ThrowExceptionForHR(operation.DeleteItem(item,IntPtr.Zero));
             Marshal.ThrowExceptionForHR(operation.PerformOperations());Marshal.ThrowExceptionForHR(operation.GetAnyOperationsAborted(out bool aborted));
-            if(aborted||sources.Any(source=>File.Exists(source)||Directory.Exists(source)))throw new OperationCanceledException("Windows 未回收全部选中项目；未完成的项目仍在原处。");
+            if(aborted||sources.Any(source=>File.Exists(source)||Directory.Exists(source)))throw new OperationCanceledException("Windows 未删除全部选中项目；未完成的项目仍在原处。");
         }
         finally{foreach(IntPtr item in items)if(item!=IntPtr.Zero)Marshal.Release(item);if(instance is not null)Marshal.ReleaseComObject(instance);}
     }
@@ -104,23 +108,111 @@ public static class ShellFileMove
     {
         if(Thread.CurrentThread.GetApartmentState()!=ApartmentState.STA)throw new InvalidOperationException("Shell 文件操作需要 STA 线程。");
         if(!Path.IsPathFullyQualified(destination)||!Directory.Exists(destination))throw new LayoutEditException("粘贴目标不是有效文件夹。");
-        object? instance=null;IntPtr selection=IntPtr.Zero,folder=IntPtr.Zero,sinkPointer=IntPtr.Zero;uint cookie=0;var sink=new CreationProgressSink();
+        destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
+        IntPtr selection = IntPtr.Zero, folder = IntPtr.Zero, sinkPointer = IntPtr.Zero;
+        var sink = new CreationProgressSink();
+        var copies = new List<(IntPtr Item, string? Name)>();
         try
         {
-            instance=Activator.CreateInstance(Type.GetTypeFromCLSID(new("3AD05575-8857-4850-9277-11B85BDB8E09"))!);var operation=(IFileOperation)instance!;
-            Marshal.ThrowExceptionForHR(operation.SetOperationFlags(0x40u|0x20000000u));
-            Marshal.ThrowExceptionForHR(operation.SetOwnerWindow(NativeDesktop.FindDesktopListView()));
             var iid=new Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE");Marshal.ThrowExceptionForHR(SHCreateItemFromParsingName(destination,IntPtr.Zero,ref iid,out folder));
-            // IFileOperation accepts the original IDataObject. Do not turn an
-            // Explorer cut into a simulated drag or reconstruct only item 1.
             selection=Marshal.GetIUnknownForObject(data);
-            sinkPointer=Marshal.GetComInterfaceForObject<CreationProgressSink,ICreationProgressSink>(sink);Marshal.ThrowExceptionForHR(operation.Advise(sinkPointer,out cookie));
-            Marshal.ThrowExceptionForHR(move?operation.MoveItems(selection,folder):operation.CopyItems(selection,folder));
-            Marshal.ThrowExceptionForHR(operation.PerformOperations());Marshal.ThrowExceptionForHR(operation.GetAnyOperationsAborted(out bool aborted));
-            if(aborted)throw new OperationCanceledException("Windows 未完成全部粘贴；未完成的项目仍在原处。");
+            sinkPointer = Marshal.GetComInterfaceForObject<CreationProgressSink, ICreationProgressSink>(sink);
+            if (!move && GetNumberedCopies(data, destination, copies))
+            {
+                // Cross-folder collisions still use the Explorer prompt.
+                if (copies.Any(copy => copy.Name is null))
+                    Perform(ClipboardFlags, operation => QueueCopies(operation, numbered: false));
+                Perform(ClipboardFlags | CopyCollisionFlags, operation => QueueCopies(operation, numbered: true));
+            }
+            else
+            {
+                // Keep the original Shell data object for cuts and normal copies.
+                Perform(ClipboardFlags, operation =>
+                    Marshal.ThrowExceptionForHR(move ? operation.MoveItems(selection, folder) : operation.CopyItems(selection, folder)));
+            }
             return sink.CreatedPaths.ToArray();
         }
-        finally{if(cookie!=0&&instance is not null)((IFileOperation)instance).Unadvise(cookie);if(sinkPointer!=IntPtr.Zero)Marshal.Release(sinkPointer);if(selection!=IntPtr.Zero)Marshal.Release(selection);if(folder!=IntPtr.Zero)Marshal.Release(folder);if(instance is not null)Marshal.ReleaseComObject(instance);}
+        finally
+        {
+            foreach (var copy in copies) Marshal.Release(copy.Item);
+            if (sinkPointer != IntPtr.Zero) Marshal.Release(sinkPointer);
+            if (selection != IntPtr.Zero) Marshal.Release(selection);
+            if (folder != IntPtr.Zero) Marshal.Release(folder);
+        }
+
+        void QueueCopies(IFileOperation operation, bool numbered)
+        {
+            foreach (var copy in copies)
+                if ((copy.Name is not null) == numbered)
+                    Marshal.ThrowExceptionForHR(operation.CopyItem(copy.Item, folder, copy.Name, IntPtr.Zero));
+        }
+        void Perform(uint flags, Action<IFileOperation> queue)
+        {
+            var operation = (IFileOperation)Activator.CreateInstance(Type.GetTypeFromCLSID(new("3AD05575-8857-4850-9277-11B85BDB8E09"))!)!;
+            uint cookie = 0;
+            try
+            {
+                Marshal.ThrowExceptionForHR(operation.SetOperationFlags(flags));
+                Marshal.ThrowExceptionForHR(operation.SetOwnerWindow(NativeDesktop.FindDesktopListView()));
+                Marshal.ThrowExceptionForHR(operation.Advise(sinkPointer, out cookie));
+                queue(operation);
+                Marshal.ThrowExceptionForHR(operation.PerformOperations());
+                Marshal.ThrowExceptionForHR(operation.GetAnyOperationsAborted(out bool aborted));
+                if (aborted) throw new OperationCanceledException("Windows 未完成全部粘贴；未完成的项目仍在原处。");
+            }
+            finally
+            {
+                if (cookie != 0) operation.Unadvise(cookie);
+                Marshal.ReleaseComObject(operation);
+            }
+        }
+    }
+    private static bool GetNumberedCopies(System.Runtime.InteropServices.ComTypes.IDataObject data, string destination,
+        List<(IntPtr Item, string? Name)> copies)
+    {
+        var iid = typeof(IShellItemArray).GUID;
+        if (SHCreateShellItemArrayFromDataObject(data, ref iid, out var items) < 0 || items is null) return false;
+        try
+        {
+            if (items.GetCount(out uint count) < 0) return false;
+            var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (uint i = 0; i < count; i++)
+            {
+                if (items.GetItemAt(i, out IntPtr item) < 0 || item == IntPtr.Zero) return false;
+                string? name = null;
+                copies.Add((item, null));
+                string? path = FileSystemPath(item);
+                if (path is null || !StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(path), destination)) continue;
+                string fileName = Path.GetFileName(path);
+                string extension = Directory.Exists(path) ? "" : Path.GetExtension(fileName);
+                if (extension.Length == fileName.Length) extension = "";
+                string stem = fileName[..(fileName.Length - extension.Length)];
+                for (int number = 2; ; number++)
+                {
+                    name = FormattableString.Invariant($"{stem} ({number}){extension}");
+                    string candidate = Path.Combine(destination, name);
+                    if (!File.Exists(candidate) && !Directory.Exists(candidate) && reserved.Add(name)) break;
+                }
+                copies[^1] = (item, name);
+            }
+            return reserved.Count > 0;
+        }
+        finally { Marshal.ReleaseComObject(items); }
+    }
+    private static string? FileSystemPath(IntPtr item)
+    {
+        IntPtr pidl = IntPtr.Zero, path = IntPtr.Zero;
+        try
+        {
+            return SHGetIDListFromObject(item, out pidl) >= 0 && SHGetNameFromIDList(pidl, 0x80058000, out path) >= 0
+                ? Marshal.PtrToStringUni(path)
+                : null;
+        }
+        finally
+        {
+            if (path != IntPtr.Zero) Marshal.FreeCoTaskMem(path);
+            if (pidl != IntPtr.Zero) Marshal.FreeCoTaskMem(pidl);
+        }
     }
     private static void Perform(string source,string? name,bool recycle)
     {
@@ -171,7 +263,7 @@ public static class ShellFileMove
     {
         public string? CreatedPath{get;private set;}
         public List<string> CreatedPaths{get;}=[];
-        private void Capture(int result,IntPtr created){if(result<0||created==IntPtr.Zero)return;IntPtr pidl=IntPtr.Zero,path=IntPtr.Zero;try{if(SHGetIDListFromObject(created,out pidl)>=0&&SHGetNameFromIDList(pidl,0x80058000,out path)>=0&&Marshal.PtrToStringUni(path) is { } value)CreatedPaths.Add(value);}finally{if(path!=IntPtr.Zero)Marshal.FreeCoTaskMem(path);if(pidl!=IntPtr.Zero)Marshal.FreeCoTaskMem(pidl);}}
+        private void Capture(int result,IntPtr created){if(result>=0&&created!=IntPtr.Zero&&FileSystemPath(created) is { } path)CreatedPaths.Add(path);}
         public int? Result{get;private set;}
         public int StartOperations()=>0;public int FinishOperations(int result)=>0;
         public int PreRenameItem(uint flags,IntPtr item,IntPtr name)=>0;
@@ -217,6 +309,19 @@ public static class ShellFileMove
     }
     [DllImport("shell32.dll")]private static extern int SHGetIDListFromObject(IntPtr item,out IntPtr pidl);
     [DllImport("shell32.dll")]private static extern int SHGetNameFromIDList(IntPtr pidl,uint name,out IntPtr path);
+    [DllImport("shell32.dll")]
+    private static extern int SHCreateShellItemArrayFromDataObject(
+        [MarshalAs(UnmanagedType.Interface)] System.Runtime.InteropServices.ComTypes.IDataObject data, ref Guid iid, out IShellItemArray? items);
+    [ComImport, Guid("b63ea76d-1f85-456f-a19c-48159efa858b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellItemArray
+    {
+        [PreserveSig] int BindToHandler(IntPtr context, ref Guid handler, ref Guid iid, out IntPtr value);
+        [PreserveSig] int GetPropertyStore(uint flags, ref Guid iid, out IntPtr value);
+        [PreserveSig] int GetPropertyDescriptionList(IntPtr key, ref Guid iid, out IntPtr value);
+        [PreserveSig] int GetAttributes(uint flags, uint mask, out uint attributes);
+        [PreserveSig] int GetCount(out uint count);
+        [PreserveSig] int GetItemAt(uint index, out IntPtr item);
+    }
     [DllImport("shell32.dll",CharSet=CharSet.Unicode,PreserveSig=true)]private static extern int SHCreateItemFromParsingName(string path,IntPtr context,ref Guid iid,out IntPtr item);
     [ComImport,Guid("947AAB5F-0A5C-4C13-B4D6-4BF7836FC9F8"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]private interface IFileOperation
     {
@@ -226,7 +331,7 @@ public static class ShellFileMove
         [PreserveSig]int ApplyPropertiesToItem(IntPtr item);[PreserveSig]int ApplyPropertiesToItems(IntPtr items);
         [PreserveSig]int RenameItem(IntPtr item,[MarshalAs(UnmanagedType.LPWStr)]string name,IntPtr sink);[PreserveSig]int RenameItems(IntPtr items,[MarshalAs(UnmanagedType.LPWStr)]string name);
         [PreserveSig]int MoveItem(IntPtr item,IntPtr folder,[MarshalAs(UnmanagedType.LPWStr)]string name,IntPtr sink);[PreserveSig]int MoveItems(IntPtr items,IntPtr folder);
-        [PreserveSig]int CopyItem(IntPtr item,IntPtr folder,[MarshalAs(UnmanagedType.LPWStr)]string name,IntPtr sink);[PreserveSig]int CopyItems(IntPtr items,IntPtr folder);
+        [PreserveSig]int CopyItem(IntPtr item,IntPtr folder,[MarshalAs(UnmanagedType.LPWStr)]string? name,IntPtr sink);[PreserveSig]int CopyItems(IntPtr items,IntPtr folder);
         [PreserveSig]int DeleteItem(IntPtr item,IntPtr sink);[PreserveSig]int DeleteItems(IntPtr items);
         [PreserveSig]int NewItem(IntPtr folder,uint attributes,[MarshalAs(UnmanagedType.LPWStr)]string name,[MarshalAs(UnmanagedType.LPWStr)]string template,IntPtr sink);
         [PreserveSig]int PerformOperations();[PreserveSig]int GetAnyOperationsAborted([MarshalAs(UnmanagedType.Bool)]out bool aborted);

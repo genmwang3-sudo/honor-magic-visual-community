@@ -1,0 +1,159 @@
+/*
+ * Copyright 2025 Kyant
+ * Licensed under the Apache License, Version 2.0.
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Modified for Interconnect, 2026-12-01.
+ * Rounded-rectangle distance, circular refraction, dispersion and directional
+ * highlights adapted from Kyant0/AndroidLiquidGlass, commit eb4a0ea2.
+ * This version combines a Dock and its draggable lens, preserves the clear
+ * central face, guards zero-length normals and emits premultiplied coverage.
+ * Full license and source attribution are included in the APK assets.
+ */
+uniform shader backdrop;
+uniform float2 sourceSize;
+uniform float2 origin;
+uniform float4 bar;
+uniform float corner;
+uniform float pane;
+uniform float captureScale;
+uniform float margin;
+uniform float2 sourceOffset;
+uniform float density;
+uniform float4 lens;
+uniform float lift;
+uniform float night;
+uniform float passMode;
+uniform float materialOn;
+uniform float4 materialTint;
+uniform float materialOpacity;
+uniform float materialLift;
+
+float sdRoundedRect(float2 coord, float2 halfSize, float radius) {
+    float2 q = abs(coord) - (halfSize - float2(radius));
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+}
+
+float2 safeNormal(float2 vector) {
+    return vector / max(length(vector), 0.0001);
+}
+
+float2 gradSdRoundedRect(float2 coord, float2 halfSize, float radius) {
+    float2 q = abs(coord) - (halfSize - float2(radius));
+    if (q.x >= 0.0 || q.y >= 0.0) {
+        return sign(coord) * safeNormal(max(q, 0.0));
+    }
+    float gradX = step(q.y, q.x);
+    return sign(coord) * float2(gradX, 1.0 - gradX);
+}
+
+float circleMap(float x) {
+    float bounded = clamp(x, 0.0, 1.0);
+    return 1.0 - sqrt(max(0.0, 1.0 - bounded * bounded));
+}
+
+float edgeProfile(float distance, float height) {
+    return circleMap(1.0 - max(-distance, 0.0) / max(height, 0.0001));
+}
+
+float coverage(float distance) {
+    // Screen-pixel coverage, independent of the device's logical density.
+    return 1.0 - smoothstep(-0.75, 0.75, distance);
+}
+
+half4 sampleAt(float2 point) {
+    float2 uv = clamp((point + margin + sourceOffset) * captureScale,
+        float2(0.5), sourceSize - float2(0.5));
+    return backdrop.eval(uv);
+}
+
+half4 softSample(float2 point, float radius) {
+    return sampleAt(point) * half(0.40)
+        + (sampleAt(point + float2(radius, 0.0)) + sampleAt(point - float2(radius, 0.0))
+        + sampleAt(point + float2(0.0, radius)) + sampleAt(point - float2(0.0, radius))) * half(0.15);
+}
+
+half4 dispersedSample(float2 point, float2 offset) {
+    half4 red = sampleAt(point + offset);
+    half4 orange = sampleAt(point + offset * (2.0 / 3.0));
+    half4 yellow = sampleAt(point + offset * (1.0 / 3.0));
+    half4 green = sampleAt(point);
+    half4 cyan = sampleAt(point - offset * (1.0 / 3.0));
+    half4 blue = sampleAt(point - offset * (2.0 / 3.0));
+    half4 purple = sampleAt(point - offset);
+    return half4(
+        (red.r + orange.r + yellow.r) / half(3.5) + purple.r / half(7.0),
+        orange.g / half(7.0) + (yellow.g + green.g + cyan.g) / half(3.5),
+        (cyan.b + blue.b + purple.b) / half(3.0),
+        (red.a + orange.a + yellow.a + green.a + cyan.a + blue.a + purple.a) / half(7.0));
+}
+
+float directionalHighlight(float2 normal, float distance) {
+    float directional = abs(dot(normal, float2(0.70710678)));
+    float innerRim = exp(-max(-distance, 0.0) / max(0.60 * density, 0.5));
+    return directional * innerRim;
+}
+
+half4 main(float2 pixel) {
+    float2 point = pixel - origin;
+    float raised = clamp(lift, 0.0, 1.0);
+    float radius = min(corner, min(bar.z, bar.w));
+    float2 centered = point - bar.xy;
+    float distance = sdRoundedRect(centered, bar.zw, radius);
+    float barAlpha = coverage(distance) * (passMode > 1.5 ? 0.0 : 1.0);
+
+    float lensRadius = min(lens.z, lens.w);
+    float2 lensCentered = point - lens.xy;
+    float lensDistance = sdRoundedRect(lensCentered, lens.zw, lensRadius);
+    float lensAlpha = coverage(lensDistance) * (1.0 - pane)
+        * (passMode > 0.5 && passMode < 1.5 ? 0.0 : 1.0);
+    float alpha = max(barAlpha, lensAlpha);
+    if (alpha <= 0.0) return half4(0.0);
+
+    float2 normal = gradSdRoundedRect(centered, bar.zw,
+        min(radius * 1.5, min(bar.z, bar.w)));
+    float rim = edgeProfile(distance, (pane > 0.5 ? 12.0 : 8.0) * density);
+    float materialDepth = materialOn > 0.5 ? 1.0 + 0.2 * materialLift : 1.0;
+    float2 bent = point - normal * rim * (pane > 0.5 ? 16.0 : 8.0) * density * materialDepth;
+    half4 base = rim > 0.001 && pane < 0.5
+        ? softSample(bent, 0.8 * density * rim) : sampleAt(bent);
+
+    half3 veil = mix(pane > 0.5 ? half3(0.98, 0.98, 0.99) : half3(244.0 / 255.0),
+        half3(0.13, 0.14, 0.18), half(night));
+    // Preserve the accepted Dock's text attenuation and sharp central detail.
+    half tint = half(pane > 0.5 ? mix(0.58, 0.62, night) : mix(147.0 / 255.0, 0.48, night));
+    if (materialOn > 0.5) {
+        veil = half3(materialTint.rgb);
+        tint = half(materialTint.a);
+    }
+    half3 color = mix(base.rgb, veil, tint);
+    color += half3(half(directionalHighlight(normal, distance)
+        * mix(0.14, 0.20, night) * materialDepth));
+
+    if (lensAlpha > 0.0) {
+        float2 lensNormal = gradSdRoundedRect(lensCentered, lens.zw,
+            min(lensRadius * 1.5, min(lens.z, lens.w)));
+        float profile = edgeProfile(lensDistance, 10.0 * density);
+        float amount = -14.0 * density * raised * profile;
+        float magnification = 1.0 + 0.12 * raised;
+        float2 refracted = lens.xy + lensCentered / magnification + amount * lensNormal;
+        float dispersion = lensCentered.x * lensCentered.y / max(lens.z * lens.w, 1.0);
+        float2 spectralOffset = amount * lensNormal * dispersion;
+        half3 optical = length(spectralOffset) > 0.01
+            ? dispersedSample(refracted, spectralOffset).rgb : sampleAt(refracted).rgb;
+
+        half3 resting = mix(color,
+            mix(half3(0.58, 0.72, 1.0), half3(0.12, 0.28, 0.46), half(night)),
+            half(mix(0.24, 0.42, night)));
+        half3 clearGlass = mix(optical, veil, half(mix(0.10, 0.18, night))) * half(0.97);
+        clearGlass += half3(half(directionalHighlight(lensNormal, lensDistance) * 0.38));
+        // A restrained inner shadow follows the curved edge, never a rectangle.
+        float sideShade = abs(lensNormal.x) * exp(-max(-lensDistance, 0.0) / (2.5 * density));
+        clearGlass -= half3(half(sideShade * 0.035));
+        half3 selected = mix(resting, clearGlass, half(raised));
+        color = passMode > 1.5 ? selected : mix(color, selected, half(lensAlpha));
+    }
+
+    if (materialOn > 0.5) alpha *= materialOpacity;
+    return half4(clamp(color, half3(0.0), half3(1.0)) * half(alpha), half(alpha));
+}

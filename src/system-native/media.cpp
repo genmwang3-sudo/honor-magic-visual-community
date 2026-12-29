@@ -1,5 +1,6 @@
 #include "providers.h"
 #include <winrt/Windows.Media.Control.h>
+#include <winrt/Windows.Graphics.Imaging.h>
 #include <winrt/Windows.Storage.Streams.h>
 #include <winrt/Windows.Security.Cryptography.h>
 namespace magic::system
@@ -7,6 +8,9 @@ namespace magic::system
 using namespace winrt::Windows::Media::Control;
 using Session = GlobalSystemMediaTransportControlsSession;
 using Manager = GlobalSystemMediaTransportControlsSessionManager;
+using MediaType = winrt::Windows::Media::MediaPlaybackType;
+using namespace winrt::Windows::Graphics::Imaging;
+using namespace winrt::Windows::Storage::Streams;
 namespace
 {
 std::wstring NewMediaId()
@@ -21,6 +25,79 @@ std::wstring Short(winrt::hstring const &text)
 {
     return std::wstring(text).substr(0, 512);
 }
+bool AppendPlayback(JsonObject const &row, Session const &session)
+{
+    auto playback = session.GetPlaybackInfo();
+    if (!playback)
+        return false;
+
+    Number(row, L"status", int(playback.PlaybackStatus()));
+    auto rate = playback.PlaybackRate();
+    Number(row, L"playbackRate", rate ? rate.Value() : 1.0);
+    auto controls = playback.Controls();
+    Flag(row, L"canPlay", controls && controls.IsPlayEnabled());
+    Flag(row, L"canPause", controls && controls.IsPauseEnabled());
+    Flag(row, L"canNext", controls && controls.IsNextEnabled());
+    Flag(row, L"canPrevious", controls && controls.IsPreviousEnabled());
+
+    auto timeline = session.GetTimelineProperties();
+    double position = 0, updated = 0, seekMin = 0, seekMax = 0, duration = 0;
+    bool canSeek = false;
+    if (timeline)
+    {
+        auto start = timeline.StartTime();
+        auto minimum = timeline.MinSeekTime();
+        auto maximum = timeline.MaxSeekTime();
+        position = double((timeline.Position() - start).count()) / 10000.0;
+        updated = double(timeline.LastUpdatedTime().time_since_epoch().count()) / 10000.0 - 11644473600000.0;
+        seekMin = std::max(0., double((minimum - start).count()) / 10000.0);
+        seekMax = std::max(0., double((maximum - start).count()) / 10000.0);
+        duration = double((timeline.EndTime() - start).count()) / 10000.0;
+        canSeek = controls && controls.IsPlaybackPositionEnabled() && maximum > minimum;
+    }
+    Number(row, L"positionMs", position);
+    Number(row, L"positionUpdatedUnixMs", updated);
+    Number(row, L"seekMinMs", seekMin);
+    Number(row, L"seekMaxMs", seekMax);
+    Number(row, L"durationMs", duration);
+    Flag(row, L"canSeek", canSeek);
+    return true;
+}
+
+constexpr uint64_t ArtworkPayloadLimit = 256 * 1024;
+constexpr uint64_t ArtworkInputLimit = 8 * 1024 * 1024;
+constexpr uint64_t ArtworkPixelLimit = 16 * 1024 * 1024;
+constexpr uint32_t ArtworkSide = 384;
+
+IRandomAccessStream ArtworkStream(IRandomAccessStream const &source, std::shared_ptr<ChangeState> const &state,
+                                 ULONGLONG deadline)
+{
+    if (!source.Size() || source.Size() > ArtworkInputLimit)
+        return nullptr;
+    auto decoder = Await(BitmapDecoder::CreateAsync(source), state, deadline);
+    uint32_t width = decoder.PixelWidth(), height = decoder.PixelHeight();
+    if (!width || !height || width > 8192 || height > 8192 || uint64_t(width) * height > ArtworkPixelLimit)
+        return nullptr;
+    if (source.Size() <= ArtworkPayloadLimit && std::max(width, height) <= 2048)
+        return source;
+
+    auto side = std::max(width, height);
+    width = std::max(1u, uint32_t(uint64_t(width) * ArtworkSide / side));
+    height = std::max(1u, uint32_t(uint64_t(height) * ArtworkSide / side));
+    BitmapTransform transform;
+    transform.ScaledWidth(width);
+    transform.ScaledHeight(height);
+    transform.InterpolationMode(BitmapInterpolationMode::Fant);
+    auto pixels = Await(decoder.GetPixelDataAsync(BitmapPixelFormat::Bgra8, BitmapAlphaMode::Ignore, transform,
+                        ExifOrientationMode::IgnoreExifOrientation, ColorManagementMode::DoNotColorManage), state, deadline);
+    InMemoryRandomAccessStream output;
+    auto encoder = Await(BitmapEncoder::CreateAsync(BitmapEncoder::JpegEncoderId(), output), state, deadline);
+    auto buffer = pixels.DetachPixelData();
+    encoder.SetPixelData(BitmapPixelFormat::Bgra8, BitmapAlphaMode::Ignore, width, height, 96, 96, buffer);
+    Await(encoder.FlushAsync(), state, deadline);
+    return output.Size() && output.Size() <= ArtworkPayloadLimit ? output : IRandomAccessStream{nullptr};
+}
+
 struct SessionRegistration
 {
     std::wstring id;
@@ -62,6 +139,8 @@ struct MediaProvider::Impl
     {
         if (!manager)
             manager = Await(Manager::RequestAsync(), state, deadline);
+        if (!manager)
+            throw std::runtime_error("Windows media session manager unavailable");
         if (subscribed && !sessionsChanged)
         {
             auto signal = state;
@@ -84,10 +163,18 @@ struct MediaProvider::Impl
         {
             auto old = std::move(sessions);
             sessions.clear();
-            for (auto const &session : manager.GetSessions())
+            auto available = manager.GetSessions();
+            if (!available)
+            {
+                *dirty = true;
+                return;
+            }
+            for (auto const &session : available)
             {
                 if (sessions.size() >= 32)
                     break;
+                if (!session)
+                    continue;
                 SessionRegistration row;
                 row.session = session;
                 auto prior = std::find_if(old.begin(), old.end(), [&](auto const &item) {
@@ -173,31 +260,23 @@ JsonObject MediaProvider::Read()
     for (auto const &item : impl->sessions)
     {
         JsonObject row;
-        Text(row, L"id", item.id);Text(row,L"trackId",item.id+L":"+std::to_wstring(item.track->load()));
+        const auto track = item.track->load();
+        Text(row, L"id", item.id);Text(row,L"trackId",item.id+L":"+std::to_wstring(track));
         Text(row, L"appId", Short(item.session.SourceAppUserModelId()));
         Flag(row, L"current", current && winrt::get_abi(current) == winrt::get_abi(item.session));
         auto properties = Await(item.session.TryGetMediaPropertiesAsync(), impl->state, deadline);
-        Text(row, L"title", Short(properties.Title()));
-        Text(row, L"artist", Short(properties.Artist()));
-        Text(row, L"album", Short(properties.AlbumTitle()));
-        Flag(row, L"hasArtwork", bool(properties.Thumbnail()));
-        auto playback = item.session.GetPlaybackInfo();
-        Number(row, L"status", int(playback.PlaybackStatus()));
-        auto rate = playback.PlaybackRate();
-        Number(row, L"playbackRate", rate ? rate.Value() : 1.0);
-        auto controls = playback.Controls();
-        Flag(row, L"canPlay", controls.IsPlayEnabled());
-        Flag(row, L"canPause", controls.IsPauseEnabled());
-        Flag(row, L"canNext", controls.IsNextEnabled());
-        Flag(row, L"canPrevious", controls.IsPreviousEnabled());
-        auto timeline = item.session.GetTimelineProperties();
-        Number(row, L"positionMs", double((timeline.Position()-timeline.StartTime()).count()) / 10000.0);
-        Number(row, L"positionUpdatedUnixMs", double(timeline.LastUpdatedTime().time_since_epoch().count()) / 10000.0 - 11644473600000.0);
-        Number(row,L"seekMinMs",std::max(0.,double((timeline.MinSeekTime()-timeline.StartTime()).count())/10000.));
-        Number(row,L"seekMaxMs",std::max(0.,double((timeline.MaxSeekTime()-timeline.StartTime()).count())/10000.));
-        Flag(row,L"canSeek",controls.IsPlaybackPositionEnabled()&&timeline.MaxSeekTime()>timeline.MinSeekTime());
-        Number(row, L"durationMs", double((timeline.EndTime() - timeline.StartTime()).count()) / 10000.0);
-        rows.Append(row);
+        Text(row, L"title", properties ? Short(properties.Title()) : L"");
+        Text(row, L"artist", properties ? Short(properties.Artist()) : L"");
+        Text(row, L"album", properties ? Short(properties.AlbumTitle()) : L"");
+        Text(row, L"albumArtist", properties ? Short(properties.AlbumArtist()) : L"");
+        Flag(row, L"hasArtwork", properties && bool(properties.Thumbnail()));
+        auto type = properties ? properties.PlaybackType() : nullptr;
+        Text(row, L"playbackType", type && type.Value() == MediaType::Music ? L"music" :
+                                  type && type.Value() == MediaType::Video ? L"video" :
+                                  type && type.Value() == MediaType::Image ? L"image" : L"unknown");
+        // A departing Windows media session can still be enumerated without playback info.
+        if (AppendPlayback(row, item.session) && track == item.track->load())
+            rows.Append(row);
     }
     Flag(result, L"available", true);
     result.Insert(L"sessions", rows);
@@ -215,9 +294,14 @@ JsonObject MediaProvider::Command(JsonObject const &args)
     bool accepted = false;
     ULONGLONG deadline = GetTickCount64() + 4000;
     if(action==L"seek"){
-        auto value=args.TryLookup(L"positionMs");if(!value||value.ValueType()!=JsonValueType::Number)throw std::invalid_argument("Missing seek position");double ms=value.GetNumber();auto timeline=session.GetTimelineProperties();
+        auto value=args.TryLookup(L"positionMs");if(!value||value.ValueType()!=JsonValueType::Number)throw std::invalid_argument("Missing seek position");double ms=value.GetNumber();
+        auto playback = session.GetPlaybackInfo();
+        auto timeline = session.GetTimelineProperties();
+        if (!playback || !timeline)
+            throw std::invalid_argument("Seek unavailable or outside timeline");
+        auto controls = playback.Controls();
         double low=double((timeline.MinSeekTime()-timeline.StartTime()).count())/10000.,high=double((timeline.MaxSeekTime()-timeline.StartTime()).count())/10000.;
-        if(!session.GetPlaybackInfo().Controls().IsPlaybackPositionEnabled()||!std::isfinite(ms)||ms<std::max(0.,low)||ms>high||high<=low||ms>604800000.)throw std::invalid_argument("Seek unavailable or outside timeline");
+        if(!controls||!controls.IsPlaybackPositionEnabled()||!std::isfinite(ms)||ms<std::max(0.,low)||ms>high||high<=low||ms>604800000.)throw std::invalid_argument("Seek unavailable or outside timeline");
         long double ticks=static_cast<long double>(timeline.StartTime().count())+ms*10000.L;if(ticks<0||ticks>INT64_MAX)throw std::invalid_argument("Seek timestamp exceeds bound");
         if(std::wstring(version.GetString())!=identity+L":"+std::to_wstring(offered->track->load()))throw std::invalid_argument("Media track changed during seek");
         accepted=Await(session.TryChangePlaybackPositionAsync(static_cast<int64_t>(ticks)),impl->state,deadline);
@@ -238,49 +322,51 @@ JsonObject MediaProvider::Command(JsonObject const &args)
 }
 JsonObject MediaProvider::Artwork(JsonObject const &args)
 {
-    auto session = impl->Resolve(RequiredText(args, L"sessionId", 128));
-    ULONGLONG deadline = GetTickCount64() + 4000;
-    auto properties = Await(session.TryGetMediaPropertiesAsync(), impl->state, deadline);
+    auto identity = RequiredText(args, L"sessionId", 128);
+    auto session = impl->Resolve(identity);
+    auto offered = std::find_if(impl->sessions.begin(), impl->sessions.end(), [&](auto const &item) {
+        return item.id == identity;
+    });
+    auto generation = offered->track;
+    const auto track = generation->load();
+    auto version = args.TryLookup(L"trackId");
     JsonObject result;
-    if (!properties.Thumbnail())
-    {
-        Flag(result, L"available", false);
+    Flag(result, L"available", false);
+    if (version && (version.ValueType() != JsonValueType::String ||
+                    std::wstring(version.GetString()) != identity + L":" + std::to_wstring(track)))
         return result;
-    }
-    auto stream = Await(properties.Thumbnail().OpenReadAsync(), impl->state, deadline);
+
+    ULONGLONG deadline = GetTickCount64() + 4000;
     try
     {
-        auto size = stream.Size();
-        if (!size || size > 256 * 1024)
-        {
-            stream.Close();
-            Flag(result, L"available", false);
-            Text(result, L"reason", L"Artwork exceeds bounded payload or is empty");
+        auto properties = Await(session.TryGetMediaPropertiesAsync(), impl->state, deadline);
+        auto thumbnail = properties ? properties.Thumbnail() : nullptr;
+        if (!thumbnail || generation->load() != track)
             return result;
-        }
-        winrt::Windows::Storage::Streams::DataReader reader{stream};
-        try
-        {
-            uint32_t read = Await(reader.LoadAsync(uint32_t(size)), impl->state, deadline);
-            auto buffer = reader.ReadBuffer(read);
-            Text(result, L"base64",
-                 winrt::Windows::Security::Cryptography::CryptographicBuffer::EncodeToBase64String(buffer));
-            Text(result, L"contentType", stream.ContentType());
-            Flag(result, L"available", true);
-            reader.Close();
-        }
-        catch (...)
-        {
-            reader.Close();
-            throw;
-        }
-        stream.Close();
-        return result;
+        auto source = Await(thumbnail.OpenReadAsync(), impl->state, deadline);
+        if (!source || generation->load() != track)
+            return result;
+        auto stream = ArtworkStream(source, impl->state, deadline);
+        if (!stream || generation->load() != track)
+            return result;
+
+        auto size = uint32_t(stream.Size());
+        DataReader reader{stream.GetInputStreamAt(0)};
+        if (Await(reader.LoadAsync(size), impl->state, deadline) != size || generation->load() != track)
+            return result;
+
+        auto buffer = reader.ReadBuffer(size);
+        Text(result, L"base64", winrt::Windows::Security::Cryptography::CryptographicBuffer::EncodeToBase64String(buffer));
+        Text(result, L"contentType", stream == source.as<IRandomAccessStream>() ? std::wstring(source.ContentType()) : L"image/jpeg");
+        Text(result, L"trackId", identity + L":" + std::to_wstring(track));
+        Flag(result, L"available", true);
     }
-    catch (...)
+    catch (winrt::hresult_error const &error)
     {
-        stream.Close();
-        throw;
+        if (error.code() == E_OUTOFMEMORY)
+            throw;
+        Text(result, L"reason", L"cover-stream-unavailable");
     }
+    return result;
 }
 } // namespace magic::system

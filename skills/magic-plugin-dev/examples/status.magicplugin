@@ -1,0 +1,26 @@
+{
+  "protocol": "Magic.ToolbarExtension/1",
+  "id": "local.studio",
+  "displayName": "工作室状态",
+  "content": {
+    "segments": [
+      {
+        "id": "status",
+        "runs": [
+          {
+            "text": "工作室",
+            "bold": true
+          },
+          {
+            "text": " · 专注中"
+          }
+        ],
+        "indicator": {
+          "semantic": "positive",
+          "size": 6
+        }
+      }
+    ],
+    "maxWidth": 320
+  }
+}

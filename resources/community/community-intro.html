@@ -312,7 +312,7 @@
     <p class="tagline" data-k="heroTagline">面向 Windows 的<em>社区桌面环境</em>，视觉语言参考 Magic 视界官方版</p>
     <p class="sub" data-k="heroSub">由社区独立实现，可安装于任意 Windows 设备。界面模块与卡片均支持自定义，源码开放。</p>
     <div class="meta">
-      <span class="chip" data-k="chip1">当前版本 <b id="app-version">0.4.11</b></span>
+      <span class="chip" data-k="chip1">当前版本 <b id="app-version">未生成版本信息</b></span>
       <span class="chip" data-k="chip3">状态 <b>测试阶段</b></span>
       <span class="chip" data-k="chip4">平台 <b>Windows</b></span>
     </div>
@@ -589,11 +589,13 @@
 </main>
 
 
+<script src="community-version.js"></script>
 <script>
-// Only the current-version chip follows the app. Measurement versions stay historical.
-const version = new URLSearchParams(location.search).get('version');
-if (version && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
-  document.getElementById('app-version').textContent = version;
+// This local file is generated from the same Version as the running assembly.
+// Historical measurements and untrusted URL version parameters stay untouched.
+const version = globalThis.MagicCommunityBuildVersion;
+if (typeof version === 'string' && /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*))?(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?(?:\+[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$/.test(version)) {
+  document.getElementById('app-version').textContent = version.split('+', 1)[0];
 }
 </script>
 </body>

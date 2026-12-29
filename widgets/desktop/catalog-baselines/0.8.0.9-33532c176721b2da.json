@@ -1,0 +1,388 @@
+{
+  "format": "Magic.CardCatalog.ReleaseSnapshot/1",
+  "version": "0.8.0.9",
+  "sourceCommit": "f36639567c7f24191097be8dfaa3ee1826b8ffe4",
+  "payloadManifestSHA256": "C033A51FBD405D2BF36B2E81FD4C6529F604CAB2F2B2DF42E737E3CE0A06F205",
+  "catalogPath": "desktop-widget/card-catalog.json",
+  "catalogBytes": 7308,
+  "catalogSHA256": "ADA7A23A7F59FAEE4EC10AAE8084B4E7B8CAFD317457A1B62733E197C8FA41C2",
+  "catalogBase64": "ewogICJhcGlWZXJzaW9uIjogMSwKICAidHlwZXMiOiBbCiAgICB7CiAgICAgICJ0eXBlIjogInN5c3RlbS5zdGFydC1zZWFyY2giLAogICAgICAicmVzcG9uc2l2ZSI6IHsKICAgICAgICAibWluQ29sdW1ucyI6IDMsCiAgICAgICAgIm1heENvbHVtbnMiOiA2LAogICAgICAgICJtaW5Sb3dzIjogMSwKICAgICAgICAibWF4Um93cyI6IDEKICAgICAgfSwKICAgICAgInRpdGxlIjogIldpbmRvd3Mg5pCc57SiIiwKICAgICAgInNpemVzIjogWwogICAgICAgIHsKICAgICAgICAgICJjb2x1bW5zIjogMywKICAgICAgICAgICJyb3dzIjogMQogICAgICAgIH0sCiAgICAgICAgewogICAgICAgICAgImNvbHVtbnMiOiA0LAogICAgICAgICAgInJvd3MiOiAxCiAgICAgICAgfSwKICAgICAgICB7CiAgICAgICAgICAiY29sdW1ucyI6IDUsCiAgICAgICAgICAicm93cyI6IDEKICAgICAgICB9LAogICAgICAgIHsKICAgICAgICAgICJjb2x1bW5zIjogNiwKICAgICAgICAgICJyb3dzIjogMQogICAgICAgIH0KICAgICAgXSwKICAgICAgImRhdGFTb3VyY2VzIjogW10sCiAgICAgICJuZXdTaXplcyI6IFtdCiAgICB9LAogICAgewogICAgICAidHlwZSI6ICJzeXN0ZW0ud2VpYm8iLAogICAgICAicmVzcG9uc2l2ZSI6IHsKICAgICAgICAibWluQ29sdW1ucyI6IDEsCiAgICAgICAgIm1heENvbHVtbnMiOiA0LAogICAgICAgICJtaW5Sb3dzIjogMSwKICAgICAgICAibWF4Um93cyI6IDMKICAgICAgfSwKICAgICAgInRpdGxlIjogIuW+ruWNmueDreaQnCIsCiAgICAgICJzaXplcyI6IFsKICAgICAgICB7CiAgICAgICAgICAiY29sdW1ucyI6IDQsCiAgICAgICAgICAicm93cyI6IDIKICAgICAgICB9LAogICAgICAgIHsKICAgICAgICAgICJjb2x1bW5zIjogNCwKICAgICAgICAgICJyb3dzIjogMwogICAgICAgIH0KICAgICAgXSwKICAgICAgImRhdGFTb3VyY2VzIjogW10sCiAgICAgICJuZXdTaXplcyI6IFtdCiAgICB9LAogICAgewogICAgICAidHlwZSI6ICJzeXN0ZW0uY2xvY2siLAogICAgICAicmVzcG9uc2l2ZSI6IHsKICAgICAgICAibWluQ29sdW1ucyI6IDIsCiAgICAgICAgIm1heENvbHVtbnMiOiA0LAogICAgICAgICJtaW5Sb3dzIjogMSwKICAgICAgICAibWF4Um93cyI6IDIKICAgICAgfSwKICAgICAgInRpdGxlIjogIuaXtumSnyIsCiAgICAgICJzaXplcyI6IFsKICAgICAgICB7CiAgICAgICAgICAiY29sdW1ucyI6IDIsCiAgICAgICAgICAicm93cyI6IDEKICAgICAgICB9LAogICAgICAgIHsKICAgICAgICAgICJjb2x1bW5zIjogNCwKICAgICAgICAgICJyb3dzIjogMgogICAgICAgIH0KICAgICAgXSwKICAgICAgImRhdGFTb3VyY2VzIjogWwogICAgICAgICJzeXN0ZW0ubWludXRlIgogICAgICBdLAogICAgICAibmV3U2l6ZXMiOiBbXQogICAgfSwKICAgIHsKICAgICAgInR5cGUiOiAic3lzdGVtLmJpbGliaWxpIiwKICAgICAgInJlc3BvbnNpdmUiOiB7CiAgICAgICAgIm1pbkNvbHVtbnMiOiA0LAogICAgICAgICJtYXhDb2x1bW5zIjogNCwKICAgICAgICAibWluUm93cyI6IDIsCiAgICAgICAgIm1heFJvd3MiOiAzCiAgICAgIH0sCiAgICAgICJ0aXRsZSI6ICJCIOermeWFs+azqOWKqOaAgSIsCiAgICAgICJzaXplcyI6IFsKICAgICAgICB7CiAgICAgICAgICAiY29sdW1ucyI6IDQsCiAgICAgICAgICAicm93cyI6IDIKICAgICAgICB9LAogICAgICAgIHsKICAgICAgICAgICJjb2x1bW5zIjogNCwKICAgICAgICAgICJyb3dzIjogMwogICAgICAgIH0KICAgICAgXSwKICAgICAgImRhdGFTb3VyY2VzIjogWwogICAgICAgICJzeXN0ZW0uYmlsaWJpbGkiCiAgICAgIF0sCiAgICAgICJuZXdTaXplcyI6IFtdCiAgICB9LAogICAgewogICAgICAidHlwZSI6ICJzeXN0ZW0uaGFuZG9mZiIsCiAgICAgICJyZXNwb25zaXZlIjogewogICAgICAgICJtaW5Db2x1bW5zIjogMiwKICAgICAgICAibWF4Q29sdW1ucyI6IDQsCiAgICAgICAgIm1pblJvd3MiOiAxLAogICAgICAgICJtYXhSb3dzIjogMgogICAgICB9LAogICAgICAidGl0bGUiOiAi5paH5pys5Lqk5o6l5Y+wIiwKICAgICAgInNpemVzIjogWwogICAgICAgIHsKICAgICAgICAgICJjb2x1bW5zIjogNCwKICAgICAgICAgICJyb3dzIjogMgogICAgICAgIH0sCiAgICAgICAgewogICAgICAgICAgImNvbHVtbnMiOiAyLAogICAgICAgICAgInJvd3MiOiAyCiAgICAgICAgfSwKICAgICAgICB7CiAgICAgICAgICAiY29sdW1ucyI6IDIsCiAgICAgICAgICAicm93cyI6IDEKICAgICAgICB9CiAgICAgIF0sCiAgICAgICJkYXRhU291cmNlcyI6IFsKICAgICAgICAic3lzdGVtLmhhbmRvZmYiCiAgICAgIF0sCiAgICAgICJuZXdTaXplcyI6IFtdCiAgICB9LAogICAgewogICAgICAidHlwZSI6ICJzeXN0ZW0ubWVkaWEiLAogICAgICAicmVzcG9uc2l2ZSI6IHsKICAgICAgICAibWluQ29sdW1ucyI6IDIsCiAgICAgICAgIm1heENvbHVtbnMiOiA0LAogICAgICAgICJtaW5Sb3dzIjogMSwKICAgICAgICAibWF4Um93cyI6IDIKICAgICAgfSwKICAgICAgInRpdGxlIjogIumfs+S5kOaSreaUvuWZqCIsCiAgICAgICJzaXplcyI6IFsKICAgICAgICB7CiAgICAgICAgICAiY29sdW1ucyI6IDQsCiAgICAgICAgICAicm93cyI6IDIKICAgICAgICB9LAogICAgICAgIHsKICAgICAgICAgICJjb2x1bW5zIjogMiwKICAgICAgICAgICJyb3dzIjogMgogICAgICAgIH0sCiAgICAgICAgewogICAgICAgICAgImNvbHVtbnMiOiAyLAogICAgICAgICAgInJvd3MiOiAxCiAgICAgICAgfQogICAgICBdLAogICAgICAiZGF0YVNvdXJjZXMiOiBbCiAgICAgICAgInN5c3RlbS5tZWRpYSIKICAgICAgXSwKICAgICAgIm5ld1NpemVzIjogW10KICAgIH0sCiAgICB7CiAgICAgICJ0eXBlIjogInN5c3RlbS5ob25vci1zZXJ2aWNlIiwKICAgICAgInJlc3BvbnNpdmUiOiB7CiAgICAgICAgIm1pbkNvbHVtbnMiOiAyLAogICAgICAgICJtYXhDb2x1bW5zIjogNCwKICAgICAgICAibWluUm93cyI6IDIsCiAgICAgICAgIm1heFJvd3MiOiAyCiAgICAgIH0sCiAgICAgICJ0aXRsZSI6ICLojaPogIDmnI3liqHkuK3lv4MiLAogICAgICAic2l6ZXMiOiBbCiAgICAgICAgewogICAgICAgICAgImNvbHVtbnMiOiA0LAogICAgICAgICAgInJvd3MiOiAyCiAgICAgICAgfSwKICAgICAgICB7CiAgICAgICAgICAiY29sdW1ucyI6IDIsCiAgICAgICAgICAicm93cyI6IDIKICAgICAgICB9CiAgICAgIF0sCiAgICAgICJkYXRhU291cmNlcyI6IFsKICAgICAgICAic3lzdGVtLmhvbm9yLXNlcnZpY2VzIgogICAgICBdLAogICAgICAibmV3U2l6ZXMiOiBbXQogICAgfSwKICAgIHsKICAgICAgInR5cGUiOiAic3lzdGVtLndlZWsiLAogICAgICAicmVzcG9uc2l2ZSI6IHsKICAgICAgICAibWluQ29sdW1ucyI6IDQsCiAgICAgICAgIm1heENvbHVtbnMiOiA0LAogICAgICAgICJtaW5Sb3dzIjogMiwKICAgICAgICAibWF4Um93cyI6IDMKICAgICAgfSwKICAgICAgInRpdGxlIjogIuWRqOinhuWbviIsCiAgICAgICJzaXplcyI6IFsKICAgICAgICB7CiAgICAgICAgICAiY29sdW1ucyI6IDQsCiAgICAgICAgICAicm93cyI6IDMKICAgICAgICB9LAogICAgICAgIHsKICAgICAgICAgICJjb2x1bW5zIjogNCwKICAgICAgICAgICJyb3dzIjogMgogICAgICAgIH0KICAgICAgXSwKICAgICAgImRhdGFTb3VyY2VzIjogWwogICAgICAgICJzeXN0ZW0udG9kbyIsCiAgICAgICAgInN5c3RlbS5kYXkiCiAgICAgIF0sCiAgICAgICJuZXdTaXplcyI6IFtdCiAgICB9LAogICAgewogICAgICAidHlwZSI6ICJzeXN0ZW0uY2FsZW5kYXIiLAogICAgICAidGl0bGUiOiAi5pel5Y6GIiwKICAgICAgInNpemVzIjogWwogICAgICAgIHsKICAgICAgICAgICJjb2x1bW5zIjogMiwKICAgICAgICAgICJyb3dzIjogMgogICAgICAgIH0KICAgICAgXSwKICAgICAgImRhdGFTb3VyY2VzIjogWwogICAgICAgICJzeXN0ZW0uZGF5IgogICAgICBdLAogICAgICAibmV3U2l6ZXMiOiBbXQogICAgfSwKICAgIHsKICAgICAgInR5cGUiOiAic3lzdGVtLnN0YXR1cyIsCiAgICAgICJ0aXRsZSI6ICLns7vnu5/nirbmgIEiLAogICAgICAic2l6ZXMiOiBbCiAgICAgICAgewogICAgICAgICAgImNvbHVtbnMiOiAyLAogICAgICAgICAgInJvd3MiOiAyCiAgICAgICAgfQogICAgICBdLAogICAgICAiZGF0YVNvdXJjZXMiOiBbCiAgICAgICAgInN5c3RlbS5jb3JlcyIsCiAgICAgICAgInN5c3RlbS5ncHVzIgogICAgICBdLAogICAgICAibmV3U2l6ZXMiOiBbXQogICAgfSwKICAgIHsKICAgICAgInR5cGUiOiAic3lzdGVtLnN0b3JhZ2UiLAogICAgICAidGl0bGUiOiAi5a2Y5YKoIiwKICAgICAgInNpemVzIjogWwogICAgICAgIHsKICAgICAgICAgICJjb2x1bW5zIjogMiwKICAgICAgICAgICJyb3dzIjogMgogICAgICAgIH0KICAgICAgXSwKICAgICAgImRhdGFTb3VyY2VzIjogWwogICAgICAgICJzeXN0ZW0ubWVtb3J5IiwKICAgICAgICAic3lzdGVtLmRpc2tzIgogICAgICBdLAogICAgICAibmV3U2l6ZXMiOiBbXQogICAgfSwKICAgIHsKICAgICAgInR5cGUiOiAic3lzdGVtLmNsaXBib2FyZC1pbWFnZSIsCiAgICAgICJyZXNwb25zaXZlIjogewogICAgICAgICJtaW5Db2x1bW5zIjogMSwKICAgICAgICAibWF4Q29sdW1ucyI6IDQsCiAgICAgICAgIm1pblJvd3MiOiAxLAogICAgICAgICJtYXhSb3dzIjogMwogICAgICB9LAogICAgICAidGl0bGUiOiAi5Zu+54mH5Ymq6LS05p2/IiwKICAgICAgInNpemVzIjogWwogICAgICAgIHsKICAgICAgICAgICJjb2x1bW5zIjogMiwKICAgICAgICAgICJyb3dzIjogMgogICAgICAgIH0sCiAgICAgICAgewogICAgICAgICAgImNvbHVtbnMiOiAzLAogICAgICAgICAgInJvd3MiOiAyCiAgICAgICAgfSwKICAgICAgICB7CiAgICAgICAgICAiY29sdW1ucyI6IDQsCiAgICAgICAgICAicm93cyI6IDIKICAgICAgICB9CiAgICAgIF0sCiAgICAgICJkYXRhU291cmNlcyI6IFsKICAgICAgICAic3lzdGVtLmNsaXBib2FyZC1pbWFnZSIKICAgICAgXSwKICAgICAgIm5ld1NpemVzIjogW10KICAgIH0sCiAgICB7CiAgICAgICJ0eXBlIjogInN5c3RlbS53ZWF0aGVyIiwKICAgICAgInJlc3BvbnNpdmUiOiB7CiAgICAgICAgIm1pbkNvbHVtbnMiOiAyLAogICAgICAgICJtYXhDb2x1bW5zIjogNCwKICAgICAgICAibWluUm93cyI6IDEsCiAgICAgICAgIm1heFJvd3MiOiAzCiAgICAgIH0sCiAgICAgICJ0aXRsZSI6ICLlpKnmsJQiLAogICAgICAic2l6ZXMiOiBbCiAgICAgICAgewogICAgICAgICAgImNvbHVtbnMiOiAyLAogICAgICAgICAgInJvd3MiOiAxCiAgICAgICAgfSwKICAgICAgICB7CiAgICAgICAgICAiY29sdW1ucyI6IDIsCiAgICAgICAgICAicm93cyI6IDIKICAgICAgICB9LAogICAgICAgIHsKICAgICAgICAgICJjb2x1bW5zIjogNCwKICAgICAgICAgICJyb3dzIjogMgogICAgICAgIH0sCiAgICAgICAgewogICAgICAgICAgImNvbHVtbnMiOiA0LAogICAgICAgICAgInJvd3MiOiAzCiAgICAgICAgfQogICAgICBdLAogICAgICAiZGF0YVNvdXJjZXMiOiBbCiAgICAgICAgInN5c3RlbS53ZWF0aGVyIgogICAgICBdLAogICAgICAibmV3U2l6ZXMiOiBbXQogICAgfSwKICAgIHsKICAgICAgInR5cGUiOiAic3lzdGVtLmVuY29kZWNrIiwKICAgICAgInRpdGxlIjogIuiAs+acuuaOp+WItiIsCiAgICAgICJkZXBlbmRlbmN5IjogewogICAgICAgICJ0aXRsZSI6ICLpnIDlhYjlronoo4UgRW5jb0RlY2sg5qGM6Z2i56uvIiwKICAgICAgICAiZGVzY3JpcHRpb24iOiAi5q2k5Y2h54mH55Sx56S+5Yy65byA5rqQ6aG555uu5o+Q5L6b77yM5a6J6KOF5bm26L+Q6KGMIEVuY29EZWNrIOWQjuaJjeiDveivu+WPluiAs+acuueUtemHj+S4jumZjeWZqueKtuaAgeOAgiIsCiAgICAgICAgInVybCI6ICJodHRwczovL2dpdGh1Yi5jb20vbGl0dGxldGFybzk3LWFyY2gvRW5jb0RlY2stTWFnaWNDb21tdW5pdHkvcmVsZWFzZXMvdGFnL3YxLjE0LjAtbWFnaWMuMSIKICAgICAgfSwKICAgICAgInNpemVzIjogWwogICAgICAgIHsKICAgICAgICAgICJjb2x1bW5zIjogNCwKICAgICAgICAgICJyb3dzIjogMgogICAgICAgIH0KICAgICAgXSwKICAgICAgImRhdGFTb3VyY2VzIjogWwogICAgICAgICJzeXN0ZW0uZW5jb2RlY2siCiAgICAgIF0sCiAgICAgICJuZXdTaXplcyI6IFtdCiAgICB9LAogICAgewogICAgICAidHlwZSI6ICJzeXN0ZW0udG9kbyIsCiAgICAgICJyZXNwb25zaXZlIjogewogICAgICAgICJtaW5Db2x1bW5zIjogMSwKICAgICAgICAibWF4Q29sdW1ucyI6IDQsCiAgICAgICAgIm1pblJvd3MiOiAxLAogICAgICAgICJtYXhSb3dzIjogMwogICAgICB9LAogICAgICAidGl0bGUiOiAi5b6F5Yqe5LqL6aG5IiwKICAgICAgInNpemVzIjogWwogICAgICAgIHsKICAgICAgICAgICJjb2x1bW5zIjogNCwKICAgICAgICAgICJyb3dzIjogMgogICAgICAgIH0KICAgICAgXSwKICAgICAgImRhdGFTb3VyY2VzIjogW10sCiAgICAgICJuZXdTaXplcyI6IFtdCiAgICB9CiAgXSwKICAiZGlzY292ZXJ5IjogewogICAgImZvcm1hdCI6ICJNYWdpYy5DYXJkQ2F0YWxvZy5EaXNjb3ZlcnkvMSIsCiAgICAiYWxnb3JpdGhtIjogInR5cGUtc2l6ZS1zZXQtZGlmZi12MSIsCiAgICAiY3VycmVudCI6IHsKICAgICAgImNhdGFsb2dTSEEyNTYiOiAiREJBMjEwNkI5NEQxMTdCQTg4MjQ4QzlDMTJBQUQ1RjY3N0M3MDBCMjMwMDZCQTlCNDMxQTA0MTFFMDA3QkVDMyIsCiAgICAgICJzb3VyY2VTSEEyNTYiOiAiOUZBMUYyNDI0RjA3OTlGMkEzODQwMjlFNkM0ODc0MTU4QkQ3REZEOEY5NjI1Q0Q1RTFEN0JBRTIyOTUxMTRBOSIsCiAgICAgICJzb3VyY2VQYXRoIjogIndpZGdldHMvZGVza3RvcC9jYXJkLWNhdGFsb2cuanNvbiIKICAgIH0sCiAgICAiYmFzZWxpbmUiOiB7CiAgICAgICJjYXRhbG9nU0hBMjU2IjogIjczODIyQ0Y1MERCOUJGMjQ4MjE5NUExNDgxODdBNTcxMEE1MkFCMjVEREU0MzZEMTdFQTczRDk1MzhDQ0Y2MzYiLAogICAgICAicmVsZWFzZVZlcnNpb24iOiAiMC44LjAtcjgiLAogICAgICAic291cmNlQ29tbWl0IjogImI4ZTJjNzg5MmRmNGJjMGY0YWE4MWQ5MzI4ODJhYTk2OWI5NTFiNTYiLAogICAgICAic291cmNlU0hBMjU2IjogIjgwQTc0Qjc4MkJCOTBERTA0OUY4MUJGMEEwQ0Y0MDkyRTI3NkMzRkE2QjI2NEJBRkZFNUFCMDk4NzVDMDc0QjUiLAogICAgICAicGF5bG9hZE1hbmlmZXN0U0hBMjU2IjogIjhDMkU1ODlCRDNFQzNDNkFCOTg4NDk4QUJFQkM3QjU0NjI2MUFGQjM0MDM3MkUwNzlCNDc0QkFERDA3Q0QzOTUiLAogICAgICAic291cmNlUGF0aCI6ICJkZXNrdG9wLXdpZGdldC9jYXJkLWNhdGFsb2cuanNvbiIKICAgIH0KICB9Cn0K",
+  "catalog": {
+    "apiVersion": 1,
+    "types": [
+      {
+        "type": "system.start-search",
+        "responsive": {
+          "minColumns": 3,
+          "maxColumns": 6,
+          "minRows": 1,
+          "maxRows": 1
+        },
+        "title": "Windows 搜索",
+        "sizes": [
+          {
+            "columns": 3,
+            "rows": 1
+          },
+          {
+            "columns": 4,
+            "rows": 1
+          },
+          {
+            "columns": 5,
+            "rows": 1
+          },
+          {
+            "columns": 6,
+            "rows": 1
+          }
+        ],
+        "dataSources": [],
+        "newSizes": []
+      },
+      {
+        "type": "system.weibo",
+        "responsive": {
+          "minColumns": 1,
+          "maxColumns": 4,
+          "minRows": 1,
+          "maxRows": 3
+        },
+        "title": "微博热搜",
+        "sizes": [
+          {
+            "columns": 4,
+            "rows": 2
+          },
+          {
+            "columns": 4,
+            "rows": 3
+          }
+        ],
+        "dataSources": [],
+        "newSizes": []
+      },
+      {
+        "type": "system.clock",
+        "responsive": {
+          "minColumns": 2,
+          "maxColumns": 4,
+          "minRows": 1,
+          "maxRows": 2
+        },
+        "title": "时钟",
+        "sizes": [
+          {
+            "columns": 2,
+            "rows": 1
+          },
+          {
+            "columns": 4,
+            "rows": 2
+          }
+        ],
+        "dataSources": [
+          "system.minute"
+        ],
+        "newSizes": []
+      },
+      {
+        "type": "system.bilibili",
+        "responsive": {
+          "minColumns": 4,
+          "maxColumns": 4,
+          "minRows": 2,
+          "maxRows": 3
+        },
+        "title": "B 站关注动态",
+        "sizes": [
+          {
+            "columns": 4,
+            "rows": 2
+          },
+          {
+            "columns": 4,
+            "rows": 3
+          }
+        ],
+        "dataSources": [
+          "system.bilibili"
+        ],
+        "newSizes": []
+      },
+      {
+        "type": "system.handoff",
+        "responsive": {
+          "minColumns": 2,
+          "maxColumns": 4,
+          "minRows": 1,
+          "maxRows": 2
+        },
+        "title": "文本交接台",
+        "sizes": [
+          {
+            "columns": 4,
+            "rows": 2
+          },
+          {
+            "columns": 2,
+            "rows": 2
+          },
+          {
+            "columns": 2,
+            "rows": 1
+          }
+        ],
+        "dataSources": [
+          "system.handoff"
+        ],
+        "newSizes": []
+      },
+      {
+        "type": "system.media",
+        "responsive": {
+          "minColumns": 2,
+          "maxColumns": 4,
+          "minRows": 1,
+          "maxRows": 2
+        },
+        "title": "音乐播放器",
+        "sizes": [
+          {
+            "columns": 4,
+            "rows": 2
+          },
+          {
+            "columns": 2,
+            "rows": 2
+          },
+          {
+            "columns": 2,
+            "rows": 1
+          }
+        ],
+        "dataSources": [
+          "system.media"
+        ],
+        "newSizes": []
+      },
+      {
+        "type": "system.honor-service",
+        "responsive": {
+          "minColumns": 2,
+          "maxColumns": 4,
+          "minRows": 2,
+          "maxRows": 2
+        },
+        "title": "荣耀服务中心",
+        "sizes": [
+          {
+            "columns": 4,
+            "rows": 2
+          },
+          {
+            "columns": 2,
+            "rows": 2
+          }
+        ],
+        "dataSources": [
+          "system.honor-services"
+        ],
+        "newSizes": []
+      },
+      {
+        "type": "system.week",
+        "responsive": {
+          "minColumns": 4,
+          "maxColumns": 4,
+          "minRows": 2,
+          "maxRows": 3
+        },
+        "title": "周视图",
+        "sizes": [
+          {
+            "columns": 4,
+            "rows": 3
+          },
+          {
+            "columns": 4,
+            "rows": 2
+          }
+        ],
+        "dataSources": [
+          "system.todo",
+          "system.day"
+        ],
+        "newSizes": []
+      },
+      {
+        "type": "system.calendar",
+        "title": "日历",
+        "sizes": [
+          {
+            "columns": 2,
+            "rows": 2
+          }
+        ],
+        "dataSources": [
+          "system.day"
+        ],
+        "newSizes": []
+      },
+      {
+        "type": "system.status",
+        "title": "系统状态",
+        "sizes": [
+          {
+            "columns": 2,
+            "rows": 2
+          }
+        ],
+        "dataSources": [
+          "system.cores",
+          "system.gpus"
+        ],
+        "newSizes": []
+      },
+      {
+        "type": "system.storage",
+        "title": "存储",
+        "sizes": [
+          {
+            "columns": 2,
+            "rows": 2
+          }
+        ],
+        "dataSources": [
+          "system.memory",
+          "system.disks"
+        ],
+        "newSizes": []
+      },
+      {
+        "type": "system.clipboard-image",
+        "responsive": {
+          "minColumns": 1,
+          "maxColumns": 4,
+          "minRows": 1,
+          "maxRows": 3
+        },
+        "title": "图片剪贴板",
+        "sizes": [
+          {
+            "columns": 2,
+            "rows": 2
+          },
+          {
+            "columns": 3,
+            "rows": 2
+          },
+          {
+            "columns": 4,
+            "rows": 2
+          }
+        ],
+        "dataSources": [
+          "system.clipboard-image"
+        ],
+        "newSizes": []
+      },
+      {
+        "type": "system.weather",
+        "responsive": {
+          "minColumns": 2,
+          "maxColumns": 4,
+          "minRows": 1,
+          "maxRows": 3
+        },
+        "title": "天气",
+        "sizes": [
+          {
+            "columns": 2,
+            "rows": 1
+          },
+          {
+            "columns": 2,
+            "rows": 2
+          },
+          {
+            "columns": 4,
+            "rows": 2
+          },
+          {
+            "columns": 4,
+            "rows": 3
+          }
+        ],
+        "dataSources": [
+          "system.weather"
+        ],
+        "newSizes": []
+      },
+      {
+        "type": "system.encodeck",
+        "title": "耳机控制",
+        "dependency": {
+          "title": "需先安装 EncoDeck 桌面端",
+          "description": "此卡片由社区开源项目提供，安装并运行 EncoDeck 后才能读取耳机电量与降噪状态。",
+          "url": "https://github.com/littletaro97-arch/EncoDeck-MagicCommunity/releases/tag/v1.14.0-magic.1"
+        },
+        "sizes": [
+          {
+            "columns": 4,
+            "rows": 2
+          }
+        ],
+        "dataSources": [
+          "system.encodeck"
+        ],
+        "newSizes": []
+      },
+      {
+        "type": "system.todo",
+        "responsive": {
+          "minColumns": 1,
+          "maxColumns": 4,
+          "minRows": 1,
+          "maxRows": 3
+        },
+        "title": "待办事项",
+        "sizes": [
+          {
+            "columns": 4,
+            "rows": 2
+          }
+        ],
+        "dataSources": [],
+        "newSizes": []
+      }
+    ],
+    "discovery": {
+      "format": "Magic.CardCatalog.Discovery/1",
+      "algorithm": "type-size-set-diff-v1",
+      "current": {
+        "catalogSHA256": "DBA2106B94D117BA88248C9C12AAD5F677C700B23006BA9B431A0411E007BEC3",
+        "sourceSHA256": "9FA1F2424F0799F2A384029E6C4874158BD7DFD8F9625CD5E1D7BAE2295114A9",
+        "sourcePath": "widgets/desktop/card-catalog.json"
+      },
+      "baseline": {
+        "catalogSHA256": "73822CF50DB9BF2482195A148187A5710A52AB25DDE436D17EA73D9538CCF636",
+        "releaseVersion": "0.8.0-r8",
+        "sourceCommit": "b8e2c7892df4bc0f4aa81d932882aa969b951b56",
+        "sourceSHA256": "80A74B782BB90DE049F81BF0A0CF4092E276C3FA6B264BAFFE5AB09875C074B5",
+        "payloadManifestSHA256": "8C2E589BD3EC3C6AB988498ABEBC7B546261AFB340372E079B474BADD07CD395",
+        "sourcePath": "desktop-widget/card-catalog.json"
+      }
+    }
+  },
+  "release": {
+    "format": "Magic.LocalCandidate.Delivery/2",
+    "applicationVersion": "0.8.0-r9",
+    "windowsFileVersion": "0.8.0.9",
+    "sourceCommit": "f36639567c7f24191097be8dfaa3ee1826b8ffe4",
+    "applicationPayloadSourceCommit": "f36639567c7f24191097be8dfaa3ee1826b8ffe4",
+    "payloadManifestSHA256": "C033A51FBD405D2BF36B2E81FD4C6529F604CAB2F2B2DF42E737E3CE0A06F205",
+    "releaseName": "v0.8.0r9",
+    "manifestSHA256": "F9168870AA29D2B7874BB253255C7D9907EE691AFF812B7CF923000FB66C1BB9"
+  }
+}

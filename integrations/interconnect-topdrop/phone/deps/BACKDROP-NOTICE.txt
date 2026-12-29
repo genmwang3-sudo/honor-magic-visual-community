@@ -1,0 +1,39 @@
+Liquid Glass (Backdrop)
+Copyright 2025 Kyant
+Apache License 2.0. Full license in BACKDROP-LICENSE.txt.
+Source https://github.com/Kyant0/AndroidLiquidGlass
+Pinned commit eb4a0ea2e17542ea28c2e71088f7dd9acf77aad5
+
+Modified for Interconnect 0.4.11 on 2026-12-01, based on the 0.4.10 adaptation.
+
+Adapted source portions
+backdrop/src/commonMain/kotlin/com/kyant/backdrop/internal/Shaders.kt
+app/src/commonMain/kotlin/com/kyant/backdrop/catalog/components/LiquidBottomTabs.kt
+app/src/commonMain/kotlin/com/kyant/backdrop/catalog/components/LiquidButton.kt
+app/src/commonMain/kotlin/com/kyant/backdrop/catalog/utils/DampedDragAnimation.kt
+
+Adaptations
+The circular edge-refraction profile, rounded-rectangle gradients, seven-sample
+dispersion and directional highlight are integrated into liquid-glass.agsl.
+The shader guards zero-length normals, limits blur to the Dock rim, and emits
+transparent antialiased coverage outside the rounded shape.
+Spring stiffness and damping parameters are implemented in a Java frame driver
+with continuous velocity. The Dock separates optical progress from lens scale.
+Backdrop transforms compensate for scale and separate window positions.
+Native parent containers draw the rounded shadow outside the face's layer.
+
+The full Apache-2.0 license and this attribution ship inside the APK.
+
+The 0.4.10 adaptation uses separate Dock base and selected-lens render passes.
+Cards, buttons, fields, chips and switch parts sample only earlier paint content.
+Component textures are cropped to their rounded face plus blur padding.
+Popovers expand from the triggering control and clip their scrollable content.
+Transition opacity and blur are applied to the bounded viewport.
+Text uses standard-width sans-serif; inverse content transforms preserve glyph
+proportions while the glass shell changes shape.
+
+The 0.4.11 adaptation reuses ancestor glass background planes, retains material
+nodes across Dock navigation, and explicitly releases app caches on background.
+Internal materials share a UI-thread shader builder; immutable effect snapshots
+are refreshed only when optical uniforms change. Dock base and lens snapshots
+are cached separately so the clear draggable lens remains animated.

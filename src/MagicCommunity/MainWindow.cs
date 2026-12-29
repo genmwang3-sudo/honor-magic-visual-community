@@ -25,6 +25,7 @@ public sealed class MainWindow : CommunityWindow
     private static TextBlock Text(string value, double size=14, string color="#253650") => new() { Text=value, FontSize=size, Foreground=Brush(color), TextWrapping=TextWrapping.Wrap };
     public MainWindow(AppController controller, string? board = null)
     {
+        AppearanceRoot=controller.Root;
         this.controller = controller; fixedBoard = board; selectedBoard = board;
         Title = board is null ? "Magic 视界社区版" : "Magic 视界 · 收纳窗";
         Width = board is null ? 1060 : 580; Height = 700; MinWidth = 400; MinHeight = 340;
@@ -153,7 +154,7 @@ public sealed class MainWindow : CommunityWindow
     }
     private FrameworkElement BoxView(Box box)
     {
-        var border = new Border { Background = Brushes.White, BorderBrush = Brush("#DFE5F0"), BorderThickness = new(1), CornerRadius = new(10), Padding = new(12), Margin = new(0,0,0,12), AllowDrop = !controller.Store.ReadOnly };
+        var border = new NativeSmoothBorder { Background = Brushes.White, BorderBrush = Brush("#DFE5F0"), BorderThickness = new(1), CornerRadius = new(10), Padding = new(12), Margin = new(0,0,0,12), AllowDrop = !controller.Store.ReadOnly };
         var stack = new StackPanel(); var title = new DockPanel();
         var ops = new StackPanel { Orientation = Orientation.Horizontal }; DockPanel.SetDock(ops, Dock.Right);
         ops.Children.Add(Button("改名", () => RenameBox(box)));
@@ -165,7 +166,7 @@ public sealed class MainWindow : CommunityWindow
         {
             foreach (var item in box.Items)
             {
-                var row = new Border { Child = ItemContent(item), Padding = new(7), Margin = new(0,2,0,0), Background = Brush("#F7F9FD"), CornerRadius = new(5), ToolTip = item.Target, Cursor = Cursors.Hand };
+                var row = new NativeSmoothBorder { Child = ItemContent(item), Padding = new(7), Margin = new(0,2,0,0), Background = Brush("#F7F9FD"), CornerRadius = new(5), ToolTip = item.Target, Cursor = Cursors.Hand };
                 Point start = default;
                 row.MouseLeftButtonDown += (_, e) => { start = e.GetPosition(row); if (e.ClickCount == 2) controller.Open(item.Target); };
                 row.MouseMove += (_, e) =>

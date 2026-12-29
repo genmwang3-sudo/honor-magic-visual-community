@@ -4,8 +4,111 @@ using System.Text.Json.Nodes;
 
 namespace MagicCommunity;
 
+[Flags]
+internal enum NativePlaces { Toolbar = 1, Dock = 2, Center = 4, All = Toolbar | Dock | Center }
+
+// A/B/C availability is independent of the user's saved placement and order.
+internal static class NativePlacement
+{
+    internal const string Screenshot = "center.screenshot"; // retain existing control-center tile ids
+    internal static NativePlaces For(string id) => id switch
+    {
+        Screenshot => NativePlaces.All,
+        "magic.desktop" => NativePlaces.Dock | NativePlaces.Center,
+        "magic.player" => NativePlaces.Dock,
+        "magic.music" or "magic.brand" or "magic.pc-manager" => NativePlaces.Toolbar | NativePlaces.Center,
+        "magic.stage-manager" => NativePlaces.Toolbar | NativePlaces.Dock, // center.stage owns the tile
+        "center.display" or "center.focus" or "center.mobile-hotspot" or "center.stage" => NativePlaces.Center,
+        _ => NativePlaces.All
+    };
+    internal static bool Allows(string id, NativePlaces place) => (For(id) & place) != 0;
+    internal static bool Bar(string id, string surface) => Allows(id, surface switch {
+        "toolbar" => NativePlaces.Toolbar, "dock" => NativePlaces.Dock, _ => 0
+    });
+}
+
 internal static class NativeSystemBarDefaults
 {
+    internal const string DockPinModule = "magic.dock-pin";
+    internal const string DockPinnedPreference = "dockPinned";
+    internal const string PageModule = "magic.pages";
+    private const string PageModuleMigrated = "pageModuleMigrated";
+    private static readonly string[] Sections = ["left", "center", "right"];
+
+    private static JsonObject Module(string id, string module) => new() { ["id"] = id, ["kind"] = "module", ["module"] = module };
+
+    // The presence of dockPinned also marks the one-time default. A user who
+    // removes the module should not have it inserted again at the next launch.
+    internal static bool EnsureDockPinDefault(JsonObject configuration)
+    {
+        var preferences = configuration["preferences"]!.AsObject();
+        if (preferences.ContainsKey(DockPinnedPreference)) return false;
+        preferences[DockPinnedPreference] = false;
+
+        var dockSections = configuration["dock"]!["sections"]!.AsObject();
+        if (Sections.SelectMany(section => dockSections[section]!.AsArray()).Any(row => row?["module"]?.GetValue<string>() == DockPinModule))
+            return true;
+        var items = new[] { "toolbar", "dock" }.SelectMany(surface =>
+            Sections.SelectMany(section => configuration[surface]!["sections"]![section]!.AsArray())).ToArray();
+        if (items.Length >= 256) return true;
+        string id = "default-dock-pin";
+        if (items.Any(row => row?["id"]?.GetValue<string>() == id)) id = "dock-pin:" + Guid.NewGuid().ToString("N");
+        var right = dockSections["right"]!.AsArray();
+        int tray = Enumerable.Range(0, right.Count).FirstOrDefault(i => right[i]?["module"]?.GetValue<string>() == "magic.tray", -1);
+        right.Insert(tray < 0 ? right.Count : tray, Module(id, DockPinModule));
+        return true;
+    }
+
+    // Run once on installed profiles. Keep the native order, pins, external entries
+    // and all existing screenshot positions, including deliberate removals later.
+    internal static bool MigrateScreenshots(JsonObject config, string? storedJson = null)
+    {
+        var preferences = config["preferences"]!.AsObject();
+        if (preferences["screenshotPlacesMigrated"]?.GetValue<bool>() == true) return false;
+        // The native store caps the entire profile at 256 KiB. Leave room for
+        // both ASCII rows, the migration flags and the revision increment.
+        if (storedJson is not null && System.Text.Encoding.UTF8.GetByteCount(storedJson) > 256 * 1024 - 1024)
+            return false;
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string bar in new[] { "toolbar", "dock" })
+            foreach (string section in Sections)
+                foreach (var item in config[bar]!["sections"]![section]!.AsArray())
+                    ids.Add(item!["id"]!.GetValue<string>());
+        foreach (string bar in new[] { "toolbar", "dock" })
+        {
+            var sections = config[bar]!["sections"]!.AsObject();
+            if (ids.Count >= 256 || Sections.Any(s => sections[s]!.AsArray().Any(row =>
+                row?["module"]?.GetValue<string>() == NativePlacement.Screenshot))) continue;
+            var right = sections["right"]!.AsArray();
+            string id = "default-" + bar + "-" + NativePlacement.Screenshot;
+            while (!ids.Add(id)) id = bar + "-capture:" + Guid.NewGuid().ToString("N");
+            int before = Enumerable.Range(0, right.Count).FirstOrDefault(i =>
+                bar == "toolbar" ? right[i]?["module"]?.GetValue<string>() == "magic.quick-settings" :
+                right[i]?["module"]?.GetValue<string>() is DockPinModule or "magic.tray", -1);
+            right.Insert(before < 0 ? right.Count : before, Module(id, NativePlacement.Screenshot));
+        }
+        preferences["screenshotPlacesMigrated"] = true;
+        return true;
+    }
+
+    internal static bool MigratePageModule(JsonObject configuration, bool showPages)
+    {
+        var preferences = configuration["preferences"]!.AsObject();
+        if (preferences.ContainsKey(PageModuleMigrated)) return false;
+        preferences[PageModuleMigrated] = true;
+
+        var toolbar = configuration["toolbar"]!["sections"]!.AsObject();
+        if (!showPages || Sections.SelectMany(section => toolbar[section]!.AsArray())
+            .Any(row => row?["module"]?.GetValue<string>() == PageModule)) return true;
+        var items = new[] { "toolbar", "dock" }.SelectMany(surface =>
+            Sections.SelectMany(section => configuration[surface]!["sections"]![section]!.AsArray())).ToArray();
+        if (items.Length >= 256) return true;
+        string id = "default-toolbar-" + PageModule;
+        if (items.Any(row => row?["id"]?.GetValue<string>() == id)) id = "toolbar-pages:" + Guid.NewGuid().ToString("N");
+        toolbar["left"]!.AsArray().Add(Module(id, PageModule));
+        return true;
+    }
+
     internal static bool IsToolbarMusic(string module) => module is "magic.music" or "magic.lyrics" or "magic.player";
 
     // Prefer the former lyric position. Preserve its id/section/order and every
@@ -31,10 +134,9 @@ internal static class NativeSystemBarDefaults
         }
     }
 
-    internal static JsonObject CreateInstalledConfiguration()
+    internal static JsonObject CreateInstalledConfiguration(bool showPages = true)
     {
         static JsonObject Sections() => new() { ["left"] = new JsonArray(), ["center"] = new JsonArray(), ["right"] = new JsonArray() };
-        static JsonObject Module(string id, string module) => new() { ["id"] = id, ["kind"] = "module", ["module"] = module };
 
         var dock = Sections();
         dock["left"]!.AsArray().Add(Module("default-dock-start", "magic.start"));
@@ -51,13 +153,16 @@ internal static class NativeSystemBarDefaults
                 ["iconSize"] = 40, ["itemGap"] = 8, ["widthMode"] = "MinContent", ["showDelayMs"] = 100, ["hideDelayMs"] = 800 } },
             ["preferences"] = new JsonObject { ["language"] = "zh-CN", ["reduceMotion"] = false }
         };
-        RestoreToolbar(config, "toolbar");
+        RestoreToolbar(config, "toolbar", includePageModule: false);
+        MigratePageModule(config, showPages);
+        EnsureDockPinDefault(config);
+        MigrateScreenshots(config);
         return config;
     }
 
     // Reset only the requested native surface. Keep pinned applications and
     // external compatibility entries in their original sections and order.
-    internal static void RestoreToolbar(JsonObject configuration,string surface)
+    internal static void RestoreToolbar(JsonObject configuration,string surface,bool includePageModule = true)
     {
         if(surface!="toolbar")throw new InvalidDataException("此入口仅恢复顶栏默认值。");
         var bar=configuration["toolbar"]!.AsObject();var previous=bar["sections"]!.AsObject();
@@ -66,7 +171,7 @@ internal static class NativeSystemBarDefaults
         var ids=new HashSet<string>(StringComparer.Ordinal);
         foreach(string name in new[]{"toolbar","dock"})foreach(string group in sections)foreach(var node in configuration[name]!["sections"]![group]!.AsArray())ids.Add(node!["id"]!.GetValue<string>());
         foreach(string group in sections)foreach(var node in previous[group]!.AsArray())if(node?["kind"]?.GetValue<string>()=="module")modules.TryAdd(node["module"]!.GetValue<string>(),node.AsObject());
-        string[][] defaults=[["magic.user"],["magic.clock"],["magic.tray","magic.audio","magic.keyboard","magic.bluetooth","magic.network","magic.battery","magic.notifications","magic.quick-settings","magic.power-menu"]];
+        string[][] defaults=[includePageModule?["magic.user",PageModule]:["magic.user"],["magic.clock"],["magic.tray","magic.audio","magic.keyboard","magic.bluetooth","magic.network","magic.battery","magic.notifications",NativePlacement.Screenshot,"magic.quick-settings","magic.power-menu"]];
         var next=new JsonObject();
         for(int i=0;i<sections.Length;i++){
             var rows=new JsonArray();next[sections[i]]=rows;

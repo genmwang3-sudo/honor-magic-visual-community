@@ -1,0 +1,10 @@
+phone/build/
+phone/dist/
+phone/signing-private/
+**/deps/*.jar
+receiver/live-private/
+receiver/tools-classes/
+receiver/dist/
+receiver/viewer-runtime/
+receiver/cast-window/
+test-artifacts/

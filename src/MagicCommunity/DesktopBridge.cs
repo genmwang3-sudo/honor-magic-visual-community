@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -10,13 +10,13 @@ using System.Windows.Media.Imaging;
 namespace MagicCommunity;
 
 // Loopback-only, per-session authenticated adapter. No arbitrary file reading or shell command endpoint.
-public sealed class DesktopBridge : IDisposable
+public sealed partial class DesktopBridge : IDisposable
 {
     public const string WidgetId = "@magic-community/desktop";
     private static readonly JsonSerializerOptions Wire = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private static readonly HashSet<string> Origins = ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost", "http://asset.localhost", "https://asset.localhost"];
     private readonly AppController controller;
-    private readonly DesktopCardCatalog systemCardCatalog=DesktopCardCatalog.Load(Path.Combine(AppContext.BaseDirectory,"desktop-widget","card-catalog.json"));
+    private readonly DesktopCardCatalog systemCardCatalog;
     private DesktopCardCatalog cardCatalog=new([]);
     private readonly CustomCardLibrary customCards;
     private long cardCatalogVersion;
@@ -33,10 +33,62 @@ public sealed class DesktopBridge : IDisposable
     private readonly string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     private readonly Dictionary<string, string> monitorBoards = new(StringComparer.Ordinal);
     private readonly Dictionary<string, object> ready = new(StringComparer.Ordinal);
+    internal readonly record struct Registration(long Window,double Scale,Display Surface,long Workspace,long Layout,
+        long Icons,long Lease,int Renderer);
+    private readonly Dictionary<string,(Registration Key,long Owner)> registrations=new(StringComparer.Ordinal);
+    private Registration RegistrationKey(long hwnd,double scale,Display display)=>new(hwnd,scale,DesktopSurface(display),
+        workspaceRevision,controller.State.Revision,nativeDesktop.Revision,leaseGeneration,nativeRendererPid);
+    // Earlier displays finish /ready before the final display starts the guard.
+    // Admit only these exact windows to the first live generation that owns them.
+    private void AdmitReadyWindows()
+    {
+        if(nativeLease is not {IsAlive:true} lease)return;
+        foreach(var (monitor,entry) in registrations.ToArray())
+        {
+            var key=entry.Key;
+            if(key.Lease==leaseGeneration-1&&ready.ContainsKey(monitor)&&
+                widgetWindows.GetValueOrDefault(monitor)==key.Window&&lease.Owns(key.Window))
+                registrations[monitor]=(key with { Lease=leaseGeneration },entry.Owner);
+        }
+    }
+    internal bool CanReuseRegistration(string board,long hwnd,double scale,Display surface,long workspace)
+    {
+        if(disposed||!compositionRenderer||HasLostTakeover||nativeLease is not {IsAlive:true} lease||!lease.Owns(hwnd)||
+            workspace!=workspaceRevision||!ready.ContainsKey(board)||widgetWindows.GetValueOrDefault(board)!=hwnd||
+            monitorBoards.GetValueOrDefault(board)!=board||boardScales.GetValueOrDefault(board)!=scale||
+            !registrations.TryGetValue(board,out var prior))return false;
+        var display=controller.Screens.FirstOrDefault(d=>d.Id==board);
+        if(display is null||surface!=prior.Key.Surface||RegistrationKey(hwnd,scale,display)!=prior.Key)return false;
+        try
+        {
+            // Verify the live process, Explorer owner, geometry and full input region.
+            // Reapply DWM glass even when no reattachment is needed.
+            return CompositionRendererIdentity.Verify(hwnd,controller.Root)&&
+                NativeDesktopHost.Matches(hwnd,surface,controller.Root,prior.Owner,scale)&&
+                NativeDesktopHost.RestoreComposition(hwnd,controller.Root)>=0&&lease.IsAlive;
+        }
+        catch(Exception e)when(e is not OutOfMemoryException){return false;}
+    }
     private readonly Dictionary<string, string?> iconCache = new(StringComparer.Ordinal);
     private readonly string sessionId = Guid.NewGuid().ToString("N");
     private readonly DesktopChanges changes=new();
     private readonly DesktopIcons icons;
+    private readonly DesktopShortcutObserver shortcuts;
+    private bool shortcutRefreshPending;
+    private IEnumerable<DesktopItem> ShortcutItems()=>controller.Desktop.Concat(controller.State.Boards.SelectMany(b=>b.RootItems.Concat(b.Boxes.SelectMany(box=>box.Items))));
+    private void ShortcutMetadataChanged(){
+        if(disposed||stopping.IsCancellationRequested)return;
+        directoryWatch?.SetShortcutTargets(shortcuts.WatchedTargets);shortcutRefreshPending=true;RefreshShortcuts();
+    }
+    private void RefreshShortcuts(){
+        if(!shortcutRefreshPending||DesktopRefreshLease() is null||controller.FilesBusy||!DesktopSessionState.CanRefresh())return;
+        shortcutRefreshPending=false;
+        _=QueueDesktopRefresh("shortcut-metadata");
+    }
+    private long? DesktopRefreshLease()
+        =>!disposed&&!stopping.IsCancellationRequested&&controller.DesktopActive&&nativeLease is not null&&!HasLostTakeover&&
+            fileOperations.CurrentCount>0&&clipboardCommands.CurrentCount>0?leaseGeneration:null;
+    private Task QueueDesktopRefresh(string source)=>controller.RequestDesktopRefresh(source,DesktopRefreshLease);
     private readonly NativeDesktopTracker nativeDesktop;
     private readonly RecycleBinWatch recycleBin;
     private readonly DesktopDirectoryWatch? directoryWatch;
@@ -50,9 +102,11 @@ public sealed class DesktopBridge : IDisposable
     private string currentWorkspace;
     private bool deferredWorkspaceSignal;
     private readonly DesktopWorkAreaWatch? workAreaWatch;
+    internal System.Windows.Interop.HwndSource? BroadcastSource=>workAreaWatch?.BroadcastSource;
     private readonly DesktopMenuHost contextMenu;
     private readonly SemaphoreSlim fileOperations=new(1);
     private readonly SemaphoreSlim clipboardCommands=new(1);
+    private readonly SemaphoreSlim desktopOpen = new(1, 1);
     public bool HasLostTakeover { get; private set; }
     private int eventStreamClients;
     private long eventStreamNotifications,eventStreamHeartbeats,gridStateReads;
@@ -66,7 +120,7 @@ public sealed class DesktopBridge : IDisposable
     internal void NativeRendererStarted(int pid)
     {
         if(!compositionRenderer)return;
-        nativeRendererPid=pid;
+        registrations.Clear();nativeRendererPid=pid;
         using var document=JsonDocument.Parse(File.ReadAllBytes(SessionPath));var value=document.RootElement.Deserialize<Dictionary<string,JsonElement>>()!;value["nativeRendererPid"]=JsonSerializer.SerializeToElement(pid);
         StateStore.AtomicWrite(SessionPath,JsonSerializer.Serialize(value,Wire),null);
     }
@@ -75,6 +129,15 @@ public sealed class DesktopBridge : IDisposable
     internal event Action<string>? NativeIconInvalidated;
     internal event Action<string>? NativeImageInvalidated;
     private readonly Dictionary<string,DesktopDockFootprint> nativeDocks=new(StringComparer.Ordinal);
+    private JsonElement nativeShellGeometry;
+    internal BarSizingPreferences? InitialBarSizing{get;private set;}
+    private HashSet<string> pinnedBottomScreens = new(StringComparer.OrdinalIgnoreCase);
+    // Window-manager work area still controls the grid. The desktop input surface
+    // also covers the reserved strip underneath the Dock.
+    internal Display DesktopSurface(Display screen) =>
+        compositionRenderer && pinnedBottomScreens.Contains(screen.Device) && screen.PixelHeight > 0
+            ? screen with { Height = Math.Max(screen.Height, screen.PixelY + screen.PixelHeight - screen.Y) }
+            : screen;
     internal DesktopDockFootprint NativeDock(string board)=>nativeDocks.GetValueOrDefault(board,DesktopDockFootprint.None);
     internal AccessoryProjection Projection(Board board,Display display,double scale,LayoutState? layout=null)
     {
@@ -85,24 +148,47 @@ public sealed class DesktopBridge : IDisposable
         }
         return DesktopGridLayout.Project(board,display,scale,NativeDock(board.Id),preferredCell:cell);
     }
-    internal void NativeShellWorkspace(JsonElement data){
+    internal BarSizingPreferences? NativeShellWorkspace(JsonElement data){
         double Number(JsonElement v,string key,double fallback)=>v.ValueKind==JsonValueKind.Object&&v.TryGetProperty(key,out var n)&&n.TryGetDouble(out double d)&&double.IsFinite(d)?d:fallback;
         string Text(JsonElement v,string key,string fallback)=>v.ValueKind==JsonValueKind.Object&&v.TryGetProperty(key,out var n)&&n.ValueKind==JsonValueKind.String?n.GetString()??fallback:fallback;
         bool Flag(JsonElement v,string key,bool fallback)=>v.ValueKind==JsonValueKind.Object&&v.TryGetProperty(key,out var n)&&n.ValueKind is JsonValueKind.True or JsonValueKind.False?n.GetBoolean():fallback;
-        if(!data.TryGetProperty("monitors",out var monitors)||monitors.ValueKind!=JsonValueKind.Array)return;
+        if(!data.TryGetProperty("monitors",out var monitors)||monitors.ValueKind!=JsonValueKind.Array||monitors.GetArrayLength()==0)return null;
         var dock=data.TryGetProperty("dockSettings",out var d)?d:default;
         var toolbar=data.TryGetProperty("toolbarSettings",out var t)?t:default;
         string edge=Text(dock,"position","Bottom"),barEdge=Text(toolbar,"position","Top");
-        double thickness=Number(dock,"size",40)+2*Number(dock,"padding",8)+Number(dock,"margin",8);
+        nativeShellGeometry=data.Clone();
+        if(InitialBarSizing is null){
+            var primary=monitors.EnumerateArray().FirstOrDefault(m=>Flag(m,"primary",false));
+            if(primary.ValueKind==JsonValueKind.Undefined)primary=monitors[0];
+            double scale=Number(primary,"scale",0);
+            if(scale is >=.5 and <=8&&Text(primary,"id","").Length>0)
+                InitialBarSizing=BarSizingPreferences.Initialize(controller,toolbar,dock,scale);
+        }
+        var sizing=BarSizingPreferences.From(CommunityPreferences.Load(controller.Root),InitialBarSizing);
         var next=new Dictionary<string,DesktopDockFootprint>(StringComparer.Ordinal);
+        var pinned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach(var monitor in monitors.EnumerateArray()){
             string id=Text(monitor,"id","");if(id.Length==0)continue;
-            double barOffset=Flag(monitor,"toolbar",false)&&edge==barEdge?Number(toolbar,"itemSize",16)+2*Number(toolbar,"padding",8)+2*Number(toolbar,"margin",0):0;
-            next[id]=new(Flag(monitor,"dock",false)&&Flag(dock,"enabled",true),edge,Math.Clamp(thickness+barOffset,0,2048));
+            var rect=monitor.TryGetProperty("rect",out var bounds)?bounds:default;
+            double systemScale=Math.Clamp(Number(monitor,"scale",1),.5,8),screenHeight=Number(rect,"bottom",1080)-Number(rect,"top",0),screenWidth=Number(rect,"right",1920)-Number(rect,"left",0);
+            var displaySizing=sizing.ForDisplay(Flag(monitor,"primary",true));
+            var bar=displaySizing.Resolve(false,toolbar,screenHeight);
+            int toolbarReserve=Flag(monitor,"toolbar",false)?bar.Reservation:0;
+            bool vertical=edge is "Left" or "Right";
+            var dockMetrics=displaySizing.Resolve(true,dock,vertical?screenWidth:screenHeight-toolbarReserve);
+            double barOffset=edge==barEdge?toolbarReserve:0;
+            // Match NativeBar: an explicit per-monitor pin overrides the legacy global fallback.
+            if(edge=="Bottom" && Flag(monitor,"dockPinned",Flag(dock,"dockPinned",false)) && Flag(monitor,"dock",false) && Flag(dock,"enabled",true))
+                pinned.Add(id);
+            next[id]=new(Flag(monitor,"dock",false)&&Flag(dock,"enabled",true),edge,(dockMetrics.BodyPixels+dockMetrics.MarginPixels+barOffset)/systemScale);
         }
-        if(next.Count==nativeDocks.Count&&next.All(v=>nativeDocks.TryGetValue(v.Key,out var old)&&old==v.Value))return;
-        nativeDocks.Clear();foreach(var row in next)nativeDocks.Add(row.Key,row.Value);
-        workspaceRevision++;NativeWorkspaceChanged?.Invoke();changes.Notify();
+        bool pinChanged = !pinned.SetEquals(pinnedBottomScreens);
+        pinnedBottomScreens = pinned;
+        if(pinChanged||next.Count!=nativeDocks.Count||next.Any(v=>!nativeDocks.TryGetValue(v.Key,out var old)||old!=v.Value)){
+            nativeDocks.Clear();foreach(var row in next)nativeDocks.Add(row.Key,row.Value);
+            workspaceRevision++;NativeWorkspaceChanged?.Invoke();changes.Notify();
+        }
+        return sizing;
     }
     internal event Action? NativeWorkspaceChanged;
     internal long NativeWorkspaceVersion=>workspaceRevision;
@@ -110,8 +196,10 @@ public sealed class DesktopBridge : IDisposable
     internal IReadOnlyList<DesktopCardDefinition> NativeCardDefinitions=>cardCatalog.Types;
     private IReadOnlyList<DesktopCardDefinition> VisibleCardDefinitions=>HonorPcManager.ServicesVisible?cardCatalog.Types:cardCatalog.Types.Where(d=>d.Type!="system.honor-service").ToArray();
     internal string? NativeIcon(DesktopItem item)=>icons.Get(item);
+    internal (string? Uri,bool Pending) NativeIconLookup(DesktopItem item)=>icons.Lookup(item);
     internal string? NativePanelIcon(DesktopItem item)=>icons.Get(item,true);
     internal string? NativeApplicationIcon(ApplicationIconSource source)=>icons.GetApplication(source);
+    internal (string? Uri, bool Pending) NativeApplicationIconLookup(ApplicationIconSource source)=>icons.LookupApplication(source);
     internal string NativeApplicationIdentity(ApplicationIconSource source)=>icons.ApplicationIdentity(source);
     internal long NativeIconIdentityVersion=>icons.IdentityVersion;
     internal string NativeDesktopIdentity(DesktopItem item)=>icons.DesktopIdentity(item);
@@ -125,10 +213,13 @@ public sealed class DesktopBridge : IDisposable
     private readonly bool compositionRenderer;
     public DesktopBridge(AppController controller, Action showSettings, Action showFeedback, Action quit,bool compositionRenderer=false,Action? showAbout=null)
     {
+        systemCardCatalog=DesktopCardCatalog.LoadForDesktop(Path.Combine(AppContext.BaseDirectory,"desktop-widget","card-catalog.json"),controller.Log);
         this.compositionRenderer=compositionRenderer;
         this.controller = controller; contextMenu=new(controller.Root,startSuspended:true,trace:controller.Log); this.showSettings = showSettings; this.showAbout=showAbout??showSettings; this.showFeedback = showFeedback; this.quit = quit;
         customCards=new(CustomCardLibrary.DefaultRoot,controller.Log);customCards.Recover();RefreshCardCatalog();
         icons=new(()=>{changes.Notify();NativeIconsReady?.Invoke();});icons.ApplicationIconFailed+=detail=>controller.Log("native_application_icon_unavailable",new{detail});icons.ImageChanged+=path=>NativeImageInvalidated?.Invoke(path);nativeDesktop=new(NativeDesktopChanged);recycleBin=new(()=>{icons.InvalidateRecycleBin();changes.Notify();NativeIconInvalidated?.Invoke(DesktopGridActions.ItemKey(new DesktopItem{Target=ShellClipboardCommands.RecycleBinTarget,IsVirtual=true}));});controller.Changed+=ControllerChanged;controller.Collections.BecameIdle+=ControllerChanged;
+        shortcuts=new(icons.Inspect,ShortcutMetadataChanged);
+        controller.ShortcutInfo=shortcuts.Get;shortcuts.Request(ShortcutItems());
         currentWorkspace=WorkspaceSignature();
         controller.PrepareDesktopChange=state=>
         {
@@ -143,40 +234,56 @@ public sealed class DesktopBridge : IDisposable
                 if(board.Boxes.Any(box=>!before.Contains(box.Id))){var display=controller.Screens.Single(screen=>screen.Id==board.Id);var native=nativeDesktop.Snapshot;UnifiedDesktopGrid.Ensure(board,Projection(board,display,scale));}
             }
         };
-        try { listener.Start();ProvisionWidget();workAreaWatch=new(WorkspaceChanged,WallpaperBroadcast);EnsureWallpaperGuard();directoryWatch=new(()=>{if(nativeLease is not null&&!HasLostTakeover&&!stopping.IsCancellationRequested&&fileOperations.CurrentCount>0&&clipboardCommands.CurrentCount>0&&!controller.Collections.IsBusy)controller.RefreshDesktop();},reason=>controller.Log("desktop_watch_unavailable",new{reason})); }
+        try { listener.Start();ProvisionWidget();workAreaWatch=new(WorkspaceChanged,WallpaperBroadcast);EnsureWallpaperGuard();directoryWatch=new(()=>{if(DesktopRefreshLease() is not null)_=QueueDesktopRefresh("directory-watch");},reason=>controller.Log("desktop_watch_unavailable",new{reason}),()=>shortcuts.Request(ShortcutItems(),true));directoryWatch.SetExpandedDirectories(controller.State.Boards.SelectMany(b=>b.Boxes).Select(box=>box.SourceDirectory).OfType<string>()); }
         catch
         {
             listener.Stop();controller.Changed-=ControllerChanged;controller.Collections.BecameIdle-=ControllerChanged;controller.PrepareDesktopChange=null;
-            controller.WallpaperGuard?.Dispose();controller.WallpaperGuard=null;directoryWatch?.Dispose();workAreaWatch?.Dispose();contextMenu.Dispose();recycleBin.Dispose();icons.Dispose();nativeDesktop.Dispose();stopping.Cancel();stopping.Dispose();throw;
+            controller.ShortcutInfo=null;shortcuts.Dispose();controller.WallpaperGuard?.Dispose();controller.WallpaperGuard=null;directoryWatch?.Dispose();workAreaWatch?.Dispose();contextMenu.Dispose();recycleBin.Dispose();icons.Dispose();nativeDesktop.Dispose();stopping.Cancel();stopping.Dispose();throw;
         }
         _ = Accept();
         controller.Log("desktop_bridge_started", new { sessionId, port = Port, widgetId = WidgetId,sessionNotifications=workAreaWatch.SessionNotificationsRegistered,sessionNotificationError=workAreaWatch.SessionNotificationError });
+        CommunityPreferences.MenuResponseChanged+=MenuResponseChanged;
+    }
+    private void MenuResponseChanged(string root,bool enabled)
+    {
+        if(!disposed&&StringComparer.OrdinalIgnoreCase.Equals(root,controller.Root))contextMenu.SetQuickResponse(enabled);
     }
     private void FinishCreatedItem(string? boardId,string? createdPath,(int X,int Y)? point)
     {
-        nativeDesktop.Refresh();controller.RefreshDesktop();
-        // A callback identifies this command's exact result; unrelated files
-        // that appeared concurrently keep their own routing and placement.
+        nativeDesktop.Refresh();
         string desktop=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-        var item=createdPath is not null&&StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(createdPath),desktop)?controller.Desktop.FirstOrDefault(row=>StringComparer.OrdinalIgnoreCase.Equals(row.Target,createdPath)):null;
+        if(createdPath is null||!StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(createdPath),desktop))
+        {
+            _=QueueDesktopRefresh("shell-command");
+            return;
+        }
+        // The exact newly created item is needed immediately for click-position placement.
+        controller.RefreshDesktop();
+        var item=controller.Desktop.FirstOrDefault(row=>StringComparer.OrdinalIgnoreCase.Equals(row.Target,createdPath));
         var screen=controller.Screens.FirstOrDefault(row=>row.Id==boardId);
         if(item is not null&&screen is not null&&boardScales.TryGetValue(screen.Id,out var scale)&&!controller.Store.ReadOnly)
             controller.Commit(state=>DesktopCreation.PlaceItem(state,state.Boards.Single(row=>row.Id==screen.Id),item,Projection(state.Boards.Single(b=>b.Id==screen.Id),screen,scale),point),"已在当前屏幕新建桌面项目。");
     }
     private void NativeDesktopChanged()
     {
-        Application.Current.Dispatcher.BeginInvoke(()=>
+        var dispatcher=Application.Current?.Dispatcher;
+        if(dispatcher is null||dispatcher.HasShutdownStarted||stopping.IsCancellationRequested)return;
+        dispatcher.BeginInvoke(()=>
         {
-            if(stopping.IsCancellationRequested||HasLostTakeover||fileOperations.CurrentCount==0||clipboardCommands.CurrentCount==0)return;
+            if(disposed||stopping.IsCancellationRequested||HasLostTakeover||fileOperations.CurrentCount==0||clipboardCommands.CurrentCount==0)return;
             var shown=nativeDesktop.Snapshot.VisibleTargets;
-            if(shown is not null&&!shown.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(controller.Desktop.Select(item=>item.Target)))controller.RefreshDesktop();
+            // Explorer's view can include shortcuts filtered out of the community
+            // desktop. Compare the same source, not the filtered layout.
+            if(shown is not null&&DesktopRefreshLease() is not null&&!controller.MatchesExplorerDesktop(shown))
+                _=QueueDesktopRefresh("explorer-view");
             changes.Notify();
         });
     }
     private void SuspendTakeover(string reason)
     {
+        ClearFolderMenus();
         leaseGeneration++;contextMenu.Suspend();nativeLease?.Dispose();nativeLease=null;
-        HasLostTakeover=true;ready.Clear();
+        HasLostTakeover=true;ready.Clear();registrations.Clear();
         foreach(long window in widgetWindows.Values)try{NativeRegion.Verify(window,controller.Root);HideDesktopWindow(new(window),0);}catch{}
         WriteReadyState();controller.Log("desktop_native_restored",new{reason,menuEpoch=contextMenu.CaptureEpoch()});changes.Notify();
     }
@@ -196,6 +303,7 @@ public sealed class DesktopBridge : IDisposable
     private string WorkspaceSignature()=>JsonSerializer.Serialize(controller.Screens.OrderBy(screen=>screen.Id,StringComparer.Ordinal).Select(screen=>new{screen.Id,screen.X,screen.Y,screen.Width,screen.Height}));
     private void ControllerChanged()
     {
+        if(!disposed){directoryWatch?.SetExpandedDirectories(controller.State.Boards.SelectMany(b=>b.Boxes).Select(box=>box.SourceDirectory).OfType<string>());shortcuts.Request(ShortcutItems());RefreshShortcuts();if(nativeShellGeometry.ValueKind==JsonValueKind.Object)NativeShellWorkspace(nativeShellGeometry);}
         changes.Notify();
         if(!deferredWorkspaceSignal||controller.Collections.IsBusy||stopping.IsCancellationRequested)return;
         deferredWorkspaceSignal=false;
@@ -232,6 +340,7 @@ public sealed class DesktopBridge : IDisposable
             {
                 if(!monitorBoards.TryGetValue(row.Key,out var board))return false;
                 var display=controller.Screens.FirstOrDefault(screen=>screen.Id==board);if(display is null)return false;
+                display=DesktopSurface(display);
                 try{var rect=NativeDesktopHost.ReadBounds(row.Value,controller.Root);return rect!=new NativeIconRect(display.X,display.Y,display.X+display.Width,display.Y+display.Height);}catch{return false;}
             });
             // A real restore notification also renews a lost lease even when
@@ -400,6 +509,12 @@ public sealed class DesktopBridge : IDisposable
                         finally{fileOperations.Release();}
                     }
                 }
+                if(first[0]=="POST"&&HandlesFolderMenu(uri.AbsolutePath,document.RootElement))
+                {
+                    deadline.CancelAfter(uri.AbsolutePath is "/desktop-context-invoke" or "/desktop-context-native-track" or "/desktop-context-locate" or "/desktop-create-item" or "/desktop-clipboard-command"?Timeout.InfiniteTimeSpan:TimeSpan.FromSeconds(12));
+                    var scopedResult=await RouteFolderMenu(uri.AbsolutePath,document.RootElement,menuEpoch,deadline.Token).ConfigureAwait(false);
+                    await Reply(stream,200,scopedResult,origin,deadline.Token);return;
+                }
                 if(first[0]=="POST"&&uri.AbsolutePath=="/desktop-create-item")
                 {
                     deadline.CancelAfter(Timeout.InfiniteTimeSpan);await fileOperations.WaitAsync(deadline.Token).ConfigureAwait(false);
@@ -501,7 +616,8 @@ public sealed class DesktopBridge : IDisposable
                                 if(incoming.Length>0)controller.Commit(state=>{var board=state.Boards.Single(b=>b.Id==destination);var projection=Projection(state.Boards.Single(b=>b.Id==screen.Id),screen,scale);DesktopPages.OnSourcePage(board,pastePage,()=>DesktopCreation.PlaceItems(state,board,incoming,projection,point));
                                 },"已在右键位置粘贴桌面项目。");
                             });
-                            clipboardReply=new{ok=true,stages=outcome,keys=pastedKeys,page=pastePage};
+                            uint pasteCutSequence=pasteResult.TryGetProperty("pasteCutSequence",out var sequence)?sequence.GetUInt32():0;
+                            clipboardReply=new{ok=true,stages=outcome,keys=pastedKeys,page=pastePage,pasteCutSequence};
                         }
                         await Reply(stream,200,clipboardReply,origin,deadline.Token);return;
                     }
@@ -512,21 +628,40 @@ public sealed class DesktopBridge : IDisposable
                     await Application.Current.Dispatcher.InvokeAsync(()=>{if(nativeLease is null||HasLostTakeover||!monitorBoards.ContainsKey(String(document.RootElement,"monitorId")))throw new InvalidDataException();});
                     await Reply(stream,200,DesktopClipboard.Inspect(),origin,deadline.Token);return;
                 }
-                if(first[0]=="POST"&&uri.AbsolutePath is "/desktop-context-native-track" or "/desktop-context-open" or "/desktop-context-prefetch" or "/desktop-context-items" or "/desktop-context-invoke" or "/menu-dismiss" or "/desktop-properties")
+                if(first[0]=="POST"&&uri.AbsolutePath is "/desktop-context-native-open" or "/desktop-context-locate" or "/desktop-context-native-track" or "/desktop-context-open" or "/desktop-context-prefetch" or "/desktop-context-items" or "/desktop-context-invoke" or "/menu-dismiss" or "/desktop-properties")
                 {
                     deadline.CancelAfter(TimeSpan.FromSeconds(12));
-                    if(uri.AbsolutePath is "/desktop-context-native-track" or "/desktop-context-invoke" or "/desktop-properties")deadline.CancelAfter(Timeout.InfiniteTimeSpan);
-                    if(uri.AbsolutePath=="/desktop-context-native-track"&&!compositionRenderer)throw new InvalidDataException();
-                    var target=await Application.Current.Dispatcher.InvokeAsync(()=>{contextMenu.EnsureEpoch(menuEpoch);if(uri.AbsolutePath is "/desktop-context-invoke" or "/desktop-context-native-track"&&controller.Store.ReadOnly)throw new LayoutEditException("桌面布局当前只读，已阻止修改操作。");if(nativeLease is null||HasLostTakeover||!monitorBoards.ContainsKey(String(document.RootElement,"monitorId")))throw new InvalidDataException();return uri.AbsolutePath=="/desktop-properties"||uri.AbsolutePath is "/desktop-context-open" or "/desktop-context-prefetch"&&(document.RootElement.TryGetProperty("itemId",out _)||document.RootElement.TryGetProperty("itemIds",out _))?KnownSelection(document.RootElement):null;});
+                    if(uri.AbsolutePath is "/desktop-context-locate" or "/desktop-context-native-track" or "/desktop-context-invoke" or "/desktop-properties")deadline.CancelAfter(Timeout.InfiniteTimeSpan);
+                    if(uri.AbsolutePath is "/desktop-context-native-open" or "/desktop-context-native-track" or "/desktop-context-locate"&&!compositionRenderer)throw new InvalidDataException();
+                    var target=await Application.Current.Dispatcher.InvokeAsync(()=>{contextMenu.EnsureEpoch(menuEpoch);if(uri.AbsolutePath is "/desktop-context-invoke" or "/desktop-context-native-track"&&controller.Store.ReadOnly)throw new LayoutEditException("桌面布局当前只读，已阻止修改操作。");if(nativeLease is null||HasLostTakeover||!monitorBoards.ContainsKey(String(document.RootElement,"monitorId")))throw new InvalidDataException();return ContextMenuSelection(uri.AbsolutePath,document.RootElement);});
                     var point=uri.AbsolutePath=="/desktop-context-invoke"?DesktopCreation.Position(document.RootElement):uri.AbsolutePath=="/desktop-context-native-track"&&document.RootElement.TryGetProperty("cellX",out var cellX)?DesktopCreation.Position(JsonSerializer.SerializeToElement(new{x=cellX.GetInt32(),y=document.RootElement.GetProperty("cellY").GetInt32()})):null;
                     string? creationBoard=uri.AbsolutePath is "/desktop-context-invoke" or "/desktop-context-native-track"?await Application.Current.Dispatcher.InvokeAsync(()=>monitorBoards.GetValueOrDefault(String(document.RootElement,"monitorId"))):null;
                     var menuResult=await contextMenu.Route(uri.AbsolutePath,document.RootElement,deadline.Token,expectedEpoch:menuEpoch,targets:target).ConfigureAwait(false);
                     if(uri.AbsolutePath is "/desktop-context-invoke" or "/desktop-context-native-track")
                     {
                         var data=JsonSerializer.SerializeToElement(menuResult);string? createdPath=data.TryGetProperty("createdPath",out var path)?path.GetString():null;
-                        await Application.Current.Dispatcher.InvokeAsync(()=>FinishCreatedItem(creationBoard,createdPath,point));
+                        if(!data.TryGetProperty("cancelled",out var cancelled)||cancelled.ValueKind!=JsonValueKind.True)
+                            await Application.Current.Dispatcher.InvokeAsync(()=>FinishCreatedItem(creationBoard,createdPath,point));
                     }
                     await Reply(stream,200,menuResult,origin,deadline.Token);return;
+                }
+                if(first[0]=="POST"&&uri.AbsolutePath=="/grid-action"&&requestAction=="open"){
+                    deadline.CancelAfter(DesktopMenuHost.QueryBudget+TimeSpan.FromSeconds(2));
+                    await OpenGridItem(document.RootElement,deadline.Token).ConfigureAwait(false);
+                    await Reply(stream,200,new{ok=true},origin,deadline.Token);return;
+                }
+                if(first[0]=="POST"&&uri.AbsolutePath=="/grid-action"&&document.RootElement.TryGetProperty("kind",out var folderKind)&&folderKind.GetString() is "expand-windows-folder" or "dissolve" or "restore-windows-folder" or "folder-address-edit" or "folder-address-clear"){
+                    deadline.CancelAfter(Timeout.InfiniteTimeSpan);var outcome=await WindowsFolderAction(document.RootElement.Clone(),deadline.Token);await Reply(stream,200,outcome,origin,deadline.Token);return;
+                }
+                if(first[0]=="POST"&&uri.AbsolutePath=="/action"&&String(document.RootElement,"kind")=="refresh")
+                {
+                    Task refresh=await Application.Current.Dispatcher.InvokeAsync(()=>{
+                        if(!monitorBoards.ContainsKey(String(document.RootElement,"monitorId")))throw new InvalidDataException();
+                        nativeDesktop.Refresh();
+                        return QueueDesktopRefresh("user");
+                    });
+                    await refresh.WaitAsync(deadline.Token).ConfigureAwait(false);
+                    await Reply(stream,200,new{ok=true},origin,deadline.Token);return;
                 }
                 var result = await Application.Current.Dispatcher.InvokeAsync(() => Route(first[0], uri, document.RootElement));
                 await Reply(stream, result.Code, result.Body, origin, deadline.Token);
@@ -608,21 +743,27 @@ public sealed class DesktopBridge : IDisposable
             var rect = body.GetProperty("rect"); int left = rect.GetProperty("left").GetInt32(), top = rect.GetProperty("top").GetInt32(), right = rect.GetProperty("right").GetInt32(), bottom = rect.GetProperty("bottom").GetInt32();
             double scale = body.GetProperty("scale").GetDouble();
             if (right <= left || bottom <= top || right-left > 32768 || bottom-top > 32768 || !double.IsFinite(scale) || scale is < 0.5 or > 8) throw new InvalidDataException();
-            controller.RefreshDisplays();ReconcileTopology();
+            bool stable=false;
+            if(compositionRenderer)stable=controller.RefreshRegistrationDisplays();else controller.RefreshDisplays();
+            ReconcileTopology();
             int Area(Display s) => Math.Max(0, Math.Min(right,s.X+s.Width)-Math.Max(left,s.X)) * Math.Max(0, Math.Min(bottom,s.Y+s.Height)-Math.Max(top,s.Y));
-            var screens = controller.Screens.OrderByDescending(Area).ToArray();
-            if (!compositionRenderer&&(screens.Length == 0 || Area(screens[0]) == 0 || (screens.Length > 1 && Area(screens[0]) == Area(screens[1])))) throw new InvalidDataException("Monitor cannot be uniquely matched");
+            Display display;
             // Native boards already carry physical display identities. A stale
             // rectangle during hotplug must not register that board on a neighbor.
-            var display = compositionRenderer
-                ? controller.Screens.SingleOrDefault(screen=>screen.Id==monitor)??throw new InvalidDataException("原生桌面的屏幕已变化，请重新注册。")
-                : screens[0];
+            if(compositionRenderer)
+                display=controller.Screens.SingleOrDefault(screen=>screen.Id==monitor)??throw new InvalidDataException("原生桌面的屏幕已变化，请重新注册。");
+            else
+            {
+                var screens=controller.Screens.OrderByDescending(Area).ToArray();
+                if(screens.Length==0||Area(screens[0])==0||(screens.Length>1&&Area(screens[0])==Area(screens[1])))throw new InvalidDataException("Monitor cannot be uniquely matched");
+                display=screens[0];
+            }
             monitorBoards[monitor] = display.Id;
             boardScales[display.Id]=scale;
             var native=nativeDesktop.Snapshot;var board=controller.State.Boards.Single(b=>b.Id==display.Id);var projection=Projection(board,display,scale);
             if((controller.State.Boards.Single(b=>b.Id==display.Id).Grid is not { } existing||existing.FoldersOnly||!existing.NativeInitialized||existing.Columns!=projection.Columns||existing.Rows!=projection.Rows||controller.State.Boards.Single(b=>b.Id==display.Id).Pages is null)&&!controller.Store.ReadOnly)
                 controller.Commit(state=>{var target=state.Boards.Single(b=>b.Id==display.Id);if(target.Pages is null)DesktopPages.Initialize(state,target,projection,display.Primary);if(projection.AdaptiveSecondary)DesktopGridLayout.ResizeAdaptiveSecondary(target,projection);else DesktopGridLayout.ResizeWithoutMoving(target,projection);},"统一桌面网格已就绪，文件路径保持不变。");
-            return (200, new { boardId = display.Id, label = display.Label,workspaceRevision, rect = new { left=display.X, top=display.Y, right=display.X+display.Width, bottom=display.Y+display.Height } });
+            return (200, new { boardId = display.Id, label = display.Label,workspaceRevision, stable, rect = new { left=display.X, top=display.Y, right=display.X+display.Width, bottom=display.Y+display.Height } });
         }
         if(method=="GET"&&uri.AbsolutePath=="/grid-state")
         {
@@ -641,7 +782,7 @@ public sealed class DesktopBridge : IDisposable
                 projection=new{originX=projection.OriginX/scale,originY=projection.OriginY/scale,stepX=projection.StepX/scale,stepY=projection.StepY/scale,inset=UnifiedDesktopGrid.Inset},nativeIcons=native.Icons.Select(icon=>new{left=(icon.Left-display.X)/scale,top=(icon.Top-display.Y)/scale,right=(icon.Right-display.X)/scale,bottom=(icon.Bottom-display.Y)/scale}).ToArray(),
                 collectionProblem=controller.Collections.Problem,snapshot=new{items=visibleItems.Select(item=>new{id=Id(item),name=item.Name,renameName=item.IsVirtual?null:Path.GetFileName(item.Target),icon=icons.Get(item),isFolder=item.IsFolder,isVirtual=item.IsVirtual,isRecycleBin=DesktopFileDrop.IsRecycleBin(item),managed=controller.Collections.IsManaged(item.Target)}).ToArray(),boards=controller.State.Boards.Select(b=>new{id=b.Id,name=b.Name,active=controller.Screens.Any(s=>s.Id==b.Id)}).ToArray()},
                 cardApiVersion=DesktopCardCatalog.ApiVersion,cardCatalogVersion,honorServices=HonorPcManager.ServicesVisible,cardDefinitions=VisibleCardDefinitions,
-                board=new{boardId=board.Id,paged=board.Paged,pageId=board.ActivePageId,pages=board.Pages?.Select(page=>new{id=page.Id,count=page.Grid.Placements.Count}).ToArray(),unplaced=board.Unplaced.Keys.Select(key=>new{key,name=UnplacedName(key)}).ToArray(),columns=board.Grid.Columns,rows=board.Grid.Rows,knownIds=all.Select(Id).ToArray(),rootIds=board.RootItems.Where(item=>board.Grid.Placements.ContainsKey(DesktopGridActions.ItemKey(item))).Select(Id).ToArray(),folders=board.Boxes.Where(box=>board.Grid.Placements.ContainsKey(DesktopGridActions.FolderKey(box))).Select(box=>new{id=box.Id,name=box.Name,itemIds=box.Items.Select(Id).ToArray()}).ToArray(),cards=DesktopCards.Items(board).Where(card=>board.Grid.Placements.ContainsKey(DesktopCards.Key(card))).Select(card=>new{id=card.Id,type=card.Type,columns=card.Columns,rows=card.Rows,settings=card.Settings}).ToArray(),placements=board.Grid.Placements.ToDictionary(row=>row.Key,row=>new{x=row.Value.X,y=row.Value.Y,w=row.Value.W,h=row.Value.H})}});
+                board=new{boardId=board.Id,paged=board.Paged,pageId=board.ActivePageId,pages=board.Pages?.Select(page=>new{id=page.Id,count=page.Grid.Placements.Count}).ToArray(),unplaced=board.Unplaced.Keys.Select(key=>new{key,name=UnplacedName(key)}).ToArray(),columns=board.Grid.Columns,rows=board.Grid.Rows,knownIds=all.Select(Id).ToArray(),rootIds=board.RootItems.Where(item=>board.Grid.Placements.ContainsKey(DesktopGridActions.ItemKey(item))).Select(Id).ToArray(),folders=board.Boxes.Where(box=>board.Grid.Placements.ContainsKey(DesktopGridActions.FolderKey(box))).Select(box=>new{id=box.Id,name=box.Name,coverLayout=box.CoverLayout,sourceDirectory=box.SourceDirectory,itemIds=box.Items.Select(Id).ToArray()}).ToArray(),cards=DesktopCards.Items(board).Where(card=>board.Grid.Placements.ContainsKey(DesktopCards.Key(card))).Select(card=>new{id=card.Id,type=card.Type,columns=card.Columns,rows=card.Rows,settings=card.Settings}).ToArray(),placements=board.Grid.Placements.ToDictionary(row=>row.Key,row=>new{x=row.Value.X,y=row.Value.Y,w=row.Value.W,h=row.Value.H})}});
         }
         if(method=="GET"&&uri.AbsolutePath=="/desktop-cards/catalog")return(200,new{apiVersion=DesktopCardCatalog.ApiVersion,types=VisibleCardDefinitions});
         if(method=="POST"&&uri.AbsolutePath=="/desktop-cards/manage")
@@ -744,12 +885,11 @@ public sealed class DesktopBridge : IDisposable
         if(method=="POST"&&uri.AbsolutePath=="/grid-action")
         {
             string monitor=String(body,"monitorId"),kind=String(body,"kind");
-            if(controller.Collections.IsBusy&&kind!="open")throw new LayoutEditException("文件移动或系统权限确认尚未完成，请稍候再操作。");
+            if(controller.FilesBusy)throw new LayoutEditException("文件移动或系统权限确认尚未完成，请稍候再操作。");
             if(!monitorBoards.TryGetValue(monitor,out var boardId))throw new InvalidDataException();
             if(body.GetProperty("revision").GetInt64()!=controller.State.Revision)throw new LayoutEditException("布局已在另一处更新，请重试。");
             if(controller.Store.ReadOnly)throw new LayoutEditException("布局当前为只读，原文件已保护。");
             string? Optional(string name)=>body.TryGetProperty(name,out var value)&&value.ValueKind!=JsonValueKind.Null?value.GetString():null;
-            if(kind=="open"){var item=Known(String(body,"itemId"));controller.Open(item.Target);return(200,new{ok=true});}
             if(kind is "drop-files" or "drop-desktop")
             {
                 DesktopItem[] selected;
@@ -766,7 +906,17 @@ public sealed class DesktopBridge : IDisposable
             {
                 var board=state.Boards.Single(b=>b.Id==boardId);
                 var display=controller.Screens.Single(screen=>screen.Id==boardId);var native=nativeDesktop.Snapshot;var projection=Projection(board,display,boardScales[boardId]);
-                if(kind=="page-drop")
+                if(kind=="move-group")
+                {
+                    string target=String(body,"boardId");
+                    if(!controller.Screens.Any(screen=>screen.Id==target)||!boardScales.ContainsKey(target))throw new LayoutEditException("目标屏幕已断开，整组位置未改变。");
+                    var keys=body.GetProperty("tileIds").EnumerateArray().Select(value=>value.GetString()??throw new InvalidDataException()).ToArray();
+                    if(Optional("sourceFolder") is not null||Optional("destinationFolder") is not null)throw new LayoutEditException("大文件夹和卡片不能放入文件夹。");
+                    if(body.TryGetProperty("automatic",out var automatic)&&automatic.ValueKind==JsonValueKind.True)
+                        DesktopRootGroupOperations.MoveAuto(state,boardId,Optional("sourcePageId"),target,Optional("destinationPageId"),keys,String(body,"tileId"));
+                    else DesktopRootGroupOperations.Move(state,boardId,Optional("sourcePageId"),target,Optional("destinationPageId"),keys,String(body,"tileId"),body.GetProperty("x").GetInt32(),body.GetProperty("y").GetInt32());
+                }
+                else if(kind=="page-drop")
                 {
                     DesktopPages.Drop(state,board,String(body,"sourcePageId"),String(body,"destinationPageId"),body.GetProperty("tileIds").EnumerateArray().Select(value=>value.GetString()!).ToArray(),String(body,"tileId"),Optional("sourceFolder"),Optional("destinationFolder"),body.GetProperty("x").GetInt32(),body.GetProperty("y").GetInt32());
                 }
@@ -799,9 +949,10 @@ public sealed class DesktopBridge : IDisposable
                 }
                 else if(kind=="group-reference")DesktopGroupBridgeActions.Reference(state,board,board,body.GetProperty("itemIds").EnumerateArray().Select(value=>"item:"+value.GetString()).ToArray(),"item:"+String(body,"itemId"),Optional("sourceFolder"),Optional("destinationFolder"),body.GetProperty("x").GetInt32(),body.GetProperty("y").GetInt32());
                 else if(kind=="folder-count")DesktopGridActions.SetFolderCount(board,String(body,"folderId"),body.GetProperty("show").GetBoolean());
+                else if(kind=="folder-names")DesktopGridActions.SetFolderNameVisible(board,String(body,"folderId"),body.GetProperty("show").GetBoolean());
                 else if(kind=="dissolve")DesktopGridActions.Dissolve(board,String(body,"folderId"));
                 else if(kind=="place")DesktopGridActions.Place(board,String(body,"tileId"),body.GetProperty("x").GetInt32(),body.GetProperty("y").GetInt32());
-                else if(kind=="resize")DesktopGridActions.Resize(board,String(body,"folderId"),body.GetProperty("columns").GetInt32(),body.GetProperty("rows").GetInt32());
+                else if(kind=="resize")DesktopGridActions.Resize(board,String(body,"folderId"),body.GetProperty("columns").GetInt32(),body.GetProperty("rows").GetInt32(),Optional("coverLayout"));
                 else if(kind=="reference")DesktopGridActions.MoveReference(state,board,Known(String(body,"itemId")),Optional("sourceFolder"),Optional("destinationFolder"),body.TryGetProperty("x",out var x)?x.GetInt32():null,body.TryGetProperty("y",out var y)?y.GetInt32():null);
                 else if(kind=="new-folder")DesktopCreation.CreateFolder(board,projection,DesktopCreation.Position(body));
                 else if(kind=="reposition-folders")UnifiedDesktopGrid.Ensure(board,projection);
@@ -841,13 +992,16 @@ public sealed class DesktopBridge : IDisposable
             string monitor=String(body,"monitorId");
             if(!monitorBoards.TryGetValue(monitor,out var boardId)||String(body,"widgetId")!=WidgetId)throw new InvalidDataException();
             long hwnd=body.GetProperty("windowId").GetInt64();
-            long parent=NativeDesktopHost.Attach(hwnd,controller.Screens.Single(screen=>screen.Id==boardId),controller.Root);
+            registrations.Remove(monitor);
+            long parent=NativeDesktopHost.Attach(hwnd,DesktopSurface(controller.Screens.Single(screen=>screen.Id==boardId)),controller.Root);
             controller.Log("desktop_window_attached",new{monitorId=monitor,windowId=hwnd,parent});return(200,new{ok=true,parent});
         }
         if (method == "POST" && uri.AbsolutePath == "/ready")
         {
             string monitor=String(body,"monitorId");
-            controller.RefreshDisplays();ReconcileTopology();
+            registrations.Remove(monitor);
+            if(compositionRenderer)controller.RefreshRegistrationDisplays();else controller.RefreshDisplays();
+            ReconcileTopology();
             if (!monitorBoards.ContainsKey(monitor) || String(body,"widgetId")!=WidgetId) throw new InvalidDataException();
             long hwnd=body.GetProperty("windowId").GetInt64();NativeRegion.Verify(hwnd,controller.Root);
             if(nativeLease is not null&&(!nativeLease.IsAlive||!nativeLease.Owns(hwnd)))SuspendTakeover("desktop_window_recreated");
@@ -856,7 +1010,8 @@ public sealed class DesktopBridge : IDisposable
             {
             // Finalize OS visibility and Explorer ownership after the host show call.
             // The guard independently checks the resulting desktop owner and host.
-            NativeDesktopHost.Attach(hwnd,controller.Screens.Single(screen=>screen.Id==monitorBoards[monitor]),controller.Root,show:true);
+            var registeredDisplay=controller.Screens.Single(screen=>screen.Id==monitorBoards[monitor]);
+            long owner=NativeDesktopHost.Attach(hwnd,DesktopSurface(registeredDisplay),controller.Root,show:true);
             int composition=NativeDesktopHost.RestoreComposition(hwnd,controller.Root);
             controller.Log("desktop_composition_ready",new{monitorId=monitor,windowId=hwnd,composition});
             System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(composition);
@@ -868,26 +1023,34 @@ public sealed class DesktopBridge : IDisposable
             {
                 if(controller.Store.ReadOnly)throw new LayoutEditException("布局只读，保留 Windows 原图标。");
                 var windows=monitorBoards.Where(row=>controller.Screens.Any(screen=>screen.Id==row.Value)).Select(row=>widgetWindows[row.Key]).Distinct().ToArray();
+                controller.Boot?.Mark("allScreensReady");
                 long generation=++leaseGeneration;
-                try{nativeLease=new NativeDesktopLease(controller.Root,windows,()=>{if(generation!=leaseGeneration)return;SuspendTakeover("guard_or_window_ended");},compositionRenderer?nativeRendererPid:0);if(!nativeLease.IsAlive)throw new InvalidOperationException("桌面恢复守护尚未就绪，菜单继续暂停。");contextMenu.Resume();HasLostTakeover=false;}
+                try{nativeLease=new NativeDesktopLease(controller.Root,windows,()=>{if(generation!=leaseGeneration)return;SuspendTakeover("guard_or_window_ended");},compositionRenderer?nativeRendererPid:0);if(!nativeLease.IsAlive)throw new InvalidOperationException("桌面恢复守护尚未就绪，菜单继续暂停。");contextMenu.SetQuickResponse(CommunityPreferences.Load(controller.Root).DesktopMenuQuickResponse);contextMenu.Resume();HasLostTakeover=false;}
                 catch{++leaseGeneration;ready.Remove(monitor);foreach(long window in widgetWindows.Values)try{NativeRegion.Verify(window,controller.Root);HideDesktopWindow(new(window),0);}catch{}throw;}
-                controller.Log("desktop_native_takeover",new{windows=windows.Length,physicalFileMoves=false,menuEpoch=contextMenu.CaptureEpoch()});changes.Notify();
+                AdmitReadyWindows();
+                controller.Boot?.Mark("takeover");
+                controller.Log("desktop_native_takeover",new{windows=windows.Length,physicalFileMoves=false,menuEpoch=contextMenu.CaptureEpoch(),
+                    processCreatedFileTimeUtc=controller.Boot?.ProcessCreatedFileTimeUtc,startupMs=controller.Boot?.Elapsed});
+                controller.Boot=null;
+                RefreshShortcuts();changes.Notify();
             }
             WriteReadyState();
             var finalRect=NativeDesktopHost.ReadBounds(hwnd,controller.Root);
             controller.Log("desktop_workspace_ready",new{monitorId=monitor,workspaceRevision,rect=finalRect});
+            if(compositionRenderer&&String(body,"origin")=="native-composition")
+                registrations[monitor]=(RegistrationKey(hwnd,boardScales[registeredDisplay.Id],registeredDisplay),owner);
             return (200,new { ok=true,workspaceRevision,rect=finalRect });
             }
             catch
             {
                 contextMenu.Suspend();
-                nativeLease?.Dispose();nativeLease=null;ready.Remove(monitor);HasLostTakeover=true;
+                registrations.Clear();nativeLease?.Dispose();nativeLease=null;ready.Remove(monitor);HasLostTakeover=true;
                 foreach(long window in widgetWindows.Values)try{NativeRegion.Verify(window,controller.Root);HideDesktopWindow(new(window),0);}catch{}
                 try{WriteReadyState();}catch{}
                 throw;
             }
         }
-        if(method=="POST"&&uri.AbsolutePath=="/regions"){string monitor=String(body,"monitorId");return(200,new{ok=true,regions=ApplyRegions(monitor,body)});}
+        if(method=="POST"&&uri.AbsolutePath=="/regions"){string monitor=String(body,"monitorId");registrations.Remove(monitor);return(200,new{ok=true,regions=ApplyRegions(monitor,body)});}
         if (method == "POST" && uri.AbsolutePath == "/action")
         {
             string monitor=String(body,"monitorId"), kind=String(body,"kind");
@@ -896,7 +1059,6 @@ public sealed class DesktopBridge : IDisposable
             if(kind=="settings") showSettings();
             else if(kind=="feedback") Application.Current.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background,showFeedback);
             else if(kind=="exit") Application.Current.Dispatcher.BeginInvoke(quit);
-            else if(kind=="refresh") {nativeDesktop.Refresh();controller.RefreshDesktop();}
             else if(kind=="open" || kind=="reveal")
             {
                 var item=Known(String(body,"itemId")); if(kind=="open")controller.Open(item.Target);else controller.Reveal(item);
@@ -965,6 +1127,29 @@ public sealed class DesktopBridge : IDisposable
         return ids.Select(id=>Known(id).Target).ToArray();
     }
     private readonly Dictionary<string,(string Monitor,long Window)> issuedDrags=new(StringComparer.Ordinal);
+    private async Task OpenGridItem(JsonElement request,CancellationToken cancellation)
+    {
+        if(!desktopOpen.Wait(0))throw new LayoutEditException("上一个打开操作仍在进行，请稍候再试。");
+        try
+        {
+            string target=await Application.Current.Dispatcher.InvokeAsync(() =>
+            {
+                if(!monitorBoards.ContainsKey(String(request,"monitorId")))throw new InvalidDataException();
+                if(request.GetProperty("revision").GetInt64()!=controller.State.Revision)
+                    throw new LayoutEditException("布局已在另一处更新，请重试。");
+                if(controller.Store.ReadOnly)throw new LayoutEditException("布局当前为只读，原文件已保护。");
+                return Known(String(request,"itemId")).Target;
+            },System.Windows.Threading.DispatcherPriority.Normal,cancellation).Task.ConfigureAwait(false);
+            using var launcher=new DesktopMenuHost(controller.Root,reuseQueries:false,trace:controller.Log);
+            var body=JsonSerializer.SerializeToElement(new{requestId=Guid.NewGuid().ToString("N")});
+            try { await launcher.Route("/desktop-open-item",body,cancellation,target).ConfigureAwait(false); }
+            catch(InvalidOperationException ex) when(ex is not LayoutEditException)
+            {
+                throw new LayoutEditException(ex.Message);
+            }
+        }
+        finally{desktopOpen.Release();}
+    }
     private DesktopItem Known(string id) => controller.Desktop.Concat(controller.State.Boards.SelectMany(x=>x.RootItems)).Concat(controller.State.Boards.SelectMany(x=>x.Boxes).SelectMany(x=>x.Items)).First(x=>Id(x)==id);
     private static string Query(Uri uri,string key)=>Uri.UnescapeDataString(uri.Query.TrimStart('?').Split('&').FirstOrDefault(x=>x.StartsWith(key+"=",StringComparison.Ordinal))?[(key.Length+1)..]??"");
     private object Item(DesktopItem item)
@@ -988,5 +1173,5 @@ public sealed class DesktopBridge : IDisposable
     private static string Cors(string? origin)=>origin is not null&&Origins.Contains(origin)?$"Access-Control-Allow-Origin: {origin}\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type\r\nAccess-Control-Allow-Private-Network: true\r\nVary: Origin\r\n":"";
     [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="ShowWindow")]private static extern bool HideDesktopWindow(IntPtr hwnd,int command);
     private bool disposed;
-    public void Dispose(){if(disposed)return;disposed=true;controller.WallpaperGuard?.Dispose();controller.WallpaperGuard=null;directoryWatch?.Dispose();workAreaWatch?.Dispose();contextMenu.Dispose();nativeLease?.Dispose();nativeLease=null;controller.PrepareDesktopChange=null;controller.Changed-=ControllerChanged;controller.Collections.BecameIdle-=ControllerChanged;recycleBin.Dispose();icons.Dispose();nativeDesktop.Dispose();stopping.Cancel();listener.Stop();stopping.Dispose();}
+    public void Dispose(){if(disposed)return;disposed=true;CommunityPreferences.MenuResponseChanged-=MenuResponseChanged;controller.ShortcutInfo=null;shortcuts.Dispose();controller.WallpaperGuard?.Dispose();controller.WallpaperGuard=null;directoryWatch?.Dispose();workAreaWatch?.Dispose();ClearFolderMenus();contextMenu.Dispose();nativeLease?.Dispose();nativeLease=null;controller.PrepareDesktopChange=null;controller.Changed-=ControllerChanged;controller.Collections.BecameIdle-=ControllerChanged;recycleBin.Dispose();icons.Dispose();nativeDesktop.Dispose();stopping.Cancel();listener.Stop();stopping.Dispose();}
 }

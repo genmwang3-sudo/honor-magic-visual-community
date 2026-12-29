@@ -40,7 +40,7 @@ public sealed class CompositionDesktopTrial : IDisposable
             board.Id,board.Name,screen=trial.Screens.FirstOrDefault(screen=>screen.Id==board.Id),
             placements=board.Grid?.Placements.Select(pair=>new{key=pair.Key,pair.Value.X,pair.Value.Y,pair.Value.W,pair.Value.H}),
             tiles=NativeDesktopTrial.DesktopTiles(board).Select(tile=>new{
-                tile.Key,tile.Name,target=tile.Item?.Target,folderId=tile.Folder?.Id,
+                tile.Key,tile.Name,target=tile.Item?.Target,folderId=tile.Folder?.Id,coverLayout=tile.Folder?.CoverLayout,showItemCount=tile.Folder?.ShowItemCount??true,showFolderName=tile.Folder?.ShowFolderName??true,
                 items=tile.Folder?.Items.Select(item=>new{key=DesktopGridActions.ItemKey(item),item.Name,item.Target})
             })
         })

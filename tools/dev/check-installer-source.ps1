@@ -4,7 +4,7 @@ $source=[IO.Path]::GetFullPath($SourceDirectory)
 $results=@()
 # Setup launches the OS Windows PowerShell, not the developer's pwsh. Keep
 # source bytes unambiguous even when the customer's ANSI code page is 936/1252.
-foreach($name in @('Win32Install.ps1','Win32Install.Core.ps1','Win32Install.Cleanup.ps1')){
+foreach($name in @('Win32Install.ps1','Win32Install.Core.ps1','Win32Install.Cleanup.ps1','Win32Install.EarlyStartup.ps1','EarlyStartup.ps1')){
     $path=Join-Path $source $name
     $bytes=[IO.File]::ReadAllBytes($path)
     $bom=$bytes.Length -ge 3 -and $bytes[0] -eq 239 -and $bytes[1] -eq 187 -and $bytes[2] -eq 191

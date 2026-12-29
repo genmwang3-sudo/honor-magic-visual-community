@@ -32,6 +32,42 @@ internal static class DesktopDisplayRecoveryTests
         void Valid(LayoutState state) { StateStore.Validate(state); foreach (var b in state.Boards.Where(b => b.Grid is not null)) Expect(DesktopGridActions.Expected(b).Count == DesktopPages.Grids(b).Sum(g => g.Placements.Count) + b.Unplaced.Count, "Content lost"); }
         File.WriteAllText(Path.Combine(folder, "source.txt"), "original bytes"); File.WriteAllText(Path.Combine(folder, "nested.txt"), "nested bytes");
 
+        Check("remote-primary-only-restores-shortcuts-once-without-touching-other-boards", () => {
+            var state = Disconnected();
+            var a = state.Boards[0];
+            a.Pages!.Insert(0, new(){ Grid = new(){ Columns=a.Grid!.Columns, Rows=a.Grid.Rows, NativeInitialized=true, Bounded=true } });
+            a.Paged = true;
+            var active = a.ActivePageId; var other = Anchors(state.Boards[1]);
+            var item = new DesktopItem { Name = "test.lnk", Target = Path.Combine(folder, "test.lnk"), FromDesktop = true };
+            var remote = new Board { Id="guest", Name="Guest", RootItems=[item] };
+            DesktopDisplayRecovery.Pack(remote, primary, []);
+            state.Boards.Add(remote);
+            state.Displays!.Add(new(){ Id=remote.Id, Primary=true, Order=[DesktopGridActions.ItemKey(item)], DisconnectedAt=DateTimeOffset.UtcNow });
+            int backedUp = 0;
+            bool Repair(string? panel="a", bool known=true) => DesktopDisplayRecovery.RecoverRemoteShortcuts(state,
+                [primary], id => known && id == "guest", () => panel, () => backedUp++);
+            Expect(!Repair("b") && !Repair(null) && !Repair(known:false), "Unknown/physical target was merged");
+            remote.IconGrid = new();
+            Expect(!Repair(), "Customized virtual board was merged");
+            remote.IconGrid = null;
+            Expect(Repair() && !Repair() && backedUp == 1 && a.ActivePageId == active &&
+                a.Grid!.Placements.ContainsKey(DesktopGridActions.ItemKey(item)) && a.Pages.Count == 2 &&
+                remote.RootItems.Count == 0 && Anchors(state.Boards[1]) == other &&
+                DesktopDisplayRecovery.Offline(state, [primary]).Single().Id == secondary.Id, "Incorrect recovery");
+            Valid(state);
+        });
+        Check("extended-to-clone-keeps-internal-board-and-recovers-only-external-content", () => {
+            var state = Fixture();
+            var original = Anchors(state.Boards.Single(b => b.Id == secondary.Id));
+            var clone = primary with { Device = secondary.Device };
+            DesktopDisplayRecovery.Reconcile(state, [clone]);
+            Expect(DesktopDisplayRecovery.Offline(state, [clone]).Single().Id == secondary.Id, "Incorrect board in recovery");
+            DesktopDisplayRecovery.Reconcile(state, [primary, secondary]);
+            Expect(!DesktopDisplayRecovery.Offline(state, [primary, secondary]).Any() &&
+                Anchors(state.Boards.Single(b => b.Id == secondary.Id)) == original, "Extended board changed after clone");
+            Valid(state);
+        });
+
         foreach (bool restart in new[] { false, true })
             Check("external-only-primary-resume-retains-content-after-missing-edid-and-connector-change-restart-" + restart, () => {
                 var state = Fixture(); var board = state.Boards[1];
@@ -287,9 +323,22 @@ internal static class DesktopDisplayRecoveryTests
         });
         Check("restore-rejects-card-limit-on-transaction-copy", () => { var s = Disconnected(); var dest = s.Boards[0]; dest.Cards = Enumerable.Range(0, 64).Select(_ => new DesktopCard { Type = "system.clock", Columns = 1, Rows = 1 }).ToList(); DesktopDisplayRecovery.Pack(dest, primary, []); var copy = StateStore.Copy(s); bool failed = false; try { DesktopDisplayRecovery.RestoreTo(copy, "b", primary); } catch (LayoutEditException) { failed = true; } Expect(failed && s.Boards.Count == 2 && s.Boards[1].Cards!.Count == 1, "Limit failure mutated original"); Valid(s); });
         Check("many-page-overflow-retains-every-key", () => { var s = Fixture(); var b = s.Boards[1]; b.RootItems = Enumerable.Range(0, 4096).Select(i => new DesktopItem { Name = "item" + i, Target = Path.Combine(folder, "bulk" + i) }).ToList(); var tiny = Screen("b", dpi: 384, width: 320) with { Height = 240, PixelHeight = 240 }; DesktopDisplayRecovery.Pack(b, tiny, []); Expect(b.Pages!.Count <= DesktopPages.MaximumPages && b.Unplaced.Count > 0, "Overflow path not exercised"); Valid(s); });
-        Check("custom-offline-order-triggers-repack-on-reconnect", () => { var s = Disconnected(); var b = s.Boards[1]; var memory = s.Displays!.Single(d => d.Id == "b"); memory.Order = DesktopDisplayRecovery.Order(b, memory).Reverse().ToList(); memory.Reordered = true; var first = memory.Order[0]; DesktopDisplayRecovery.Reconcile(s, [primary, secondary]); Expect(DesktopPages.Position(b, first) is { X: 0, Y: 0 }, "Offline custom order ignored"); Valid(s); });
+        DesktopDisplayRecoveryBrowseTests.Run(folder, Check);
+        foreach (bool nested in new[] { false, true })
+            Check("offline-browse-must-preserve-desktop-layout-nested-" + nested, () => {
+                var state = Disconnected(); var board = state.Boards[1]; var box = board.Boxes[0];
+                box.Items.Add(new() { Name = "second.txt", Target = Path.Combine(folder, "second.txt") });
+                string original = JsonSerializer.Serialize(board, StateStore.Json);
+                var keys = nested ? box.Items.Select(DesktopGridActions.ItemKey).ToArray() : DesktopDisplayRecovery.Order(board, state.Displays!.Single(d => d.Id == board.Id)).ToArray();
+                DesktopDisplayRecovery.ReorderBrowse(state, board.Id, keys[^1], keys[0], nested ? box.Id : null);
+                Expect(JsonSerializer.Serialize(board, StateStore.Json) == original, "Panel reorder immediately changed physical layout");
+                Expect(DesktopDisplayRecovery.BrowseOrder(board, state.Displays!.Single(d => d.Id == board.Id), nested ? box.Id : null)[0] == keys[^1], "Panel browse order was not applied");
+                DesktopDisplayRecovery.Reconcile(state, [primary, secondary]);
+                Expect(JsonSerializer.Serialize(board, StateStore.Json) == original, "Panel reorder changed physical desktop layout");
+                Valid(state);
+            });
         Check("malformed-display-record-rejected", () => { var s = Fixture(); s.Displays!.Add(s.Displays[0]); bool failed = false; try { StateStore.Validate(s); } catch (InvalidDataException) { failed = true; } Expect(failed, "Duplicate record accepted"); });
-        Check("future-schema-remains-read-only", () => { var store = new StateStore(Path.Combine(folder, "future")); Directory.CreateDirectory(store.DirectoryPath); File.WriteAllText(store.FilePath, "{\"SchemaVersion\":10,\"Secret\":\"retain\"}"); string before = File.ReadAllText(store.FilePath); store.Load(); Expect(store.ReadOnly && File.ReadAllText(store.FilePath) == before, "Future version overwritten"); });
+        Check("future-schema-remains-read-only", () => { var store = new StateStore(Path.Combine(folder, "future")); Directory.CreateDirectory(store.DirectoryPath); File.WriteAllText(store.FilePath, "{\"SchemaVersion\":2147483647,\"Secret\":\"retain\"}"); string before = File.ReadAllText(store.FilePath); store.Load(); Expect(store.ReadOnly && File.ReadAllText(store.FilePath) == before, "Future version overwritten"); });
         return new { allPass = true, tests = results, output = folder, scope = "Owned files and layout fixtures only; no real hotplug, desktop activation or user acceptance." };
     }
 }

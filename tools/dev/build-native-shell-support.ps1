@@ -1,9 +1,10 @@
-﻿param([string]$OutputDirectory,[switch]$Checks,[switch]$ProbeUnpackagedNotifications,[string]$PackagePublisher='CN=MagicCommunity.Native.Local')
+﻿param([string]$OutputDirectory,[switch]$Checks,[switch]$ProbeUnpackagedNotifications,[string]$PackagePublisher='CN=MagicCommunity.Native.Local',[version]$ExplorerIdentityVersion)
 $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 if(-not $OutputDirectory){$OutputDirectory=Join-Path $root ('artifacts/native-shell-support/'+(Get-Date -Format yyyyMMdd-HHmmss))}
 $out=[IO.Path]::GetFullPath($OutputDirectory)
-if(-not $out.StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Output must remain in this source tree.'}
+. (Join-Path $root 'tools/dev/owned-build-path.ps1')
+if(-not(Test-MagicOwnedBuildPath -SourceRoot $root -Path $out -LegacyRoot $root)){throw 'Output must remain in its real owned build area.'}
 [void][IO.Directory]::CreateDirectory($out)
 . (Join-Path $PSScriptRoot '../system-runtime/native-package-family.ps1')
 $windowFamily=Get-MagicNativePackageFamily $PackagePublisher
@@ -19,7 +20,7 @@ try{
  try{
  & (Join-Path $msvc bin/Hostx64/x64/cl.exe) /nologo /O2 /MT /W4 /LD /DUNICODE /D_UNICODE (Join-Path $root src/tray-capture/tray-capture.c) /Fo:tray-capture.obj /Fe:MagicTrayCapture.dll /link /DYNAMICBASE /NXCOMPAT user32.lib gdi32.lib shell32.lib bcrypt.lib *> (Join-Path $out tray-build.log)
  if($LASTEXITCODE -ne 0){Get-Content (Join-Path $out tray-build.log) -Tail 24;throw 'Tray capture build failed.'}
- & (Join-Path $msvc bin/Hostx64/x64/cl.exe) /nologo /std:c++20 /EHsc /O2 /MT /W4 /DUNICODE /D_UNICODE (Join-Path $root src/taskbar-guard/taskbar-guard.cpp) /Fo:taskbar-guard.obj /Fe:MagicTaskbarGuard.exe /link /SUBSYSTEM:CONSOLE /DYNAMICBASE /NXCOMPAT user32.lib shell32.lib *> (Join-Path $out guard-build.log)
+ & (Join-Path $msvc bin/Hostx64/x64/cl.exe) /nologo /std:c++20 /EHsc /O2 /MT /W4 /DUNICODE /D_UNICODE (Join-Path $root src/taskbar-guard/taskbar-guard.cpp) /Fo:taskbar-guard.obj /Fe:MagicTaskbarGuard.exe /link /SUBSYSTEM:CONSOLE /DYNAMICBASE /NXCOMPAT user32.lib shell32.lib advapi32.lib *> (Join-Path $out guard-build.log)
  if($LASTEXITCODE -ne 0){Get-Content (Join-Path $out guard-build.log) -Tail 24;throw 'Taskbar guard build failed.'}
  & (Join-Path $msvc bin/Hostx64/x64/cl.exe) /nologo /std:c++20 /EHsc /O2 /MT /W4 /utf-8 /DUNICODE /D_UNICODE (Join-Path $root src/notification-permission/notification-permission.cpp) /Fo:notification-permission.obj /Fe:MagicNotificationPermission.exe /link /SUBSYSTEM:WINDOWS /DYNAMICBASE /NXCOMPAT user32.lib gdi32.lib shell32.lib windowsapp.lib CoreMessaging.lib dwmapi.lib d2d1.lib dwrite.lib advapi32.lib comctl32.lib *> (Join-Path $out permission-build.log)
  if($LASTEXITCODE -ne 0){Get-Content (Join-Path $out permission-build.log) -Tail 24;throw 'Notification permission build failed.'}
@@ -31,6 +32,8 @@ try{
  if($LASTEXITCODE -ne 0){Get-Content (Join-Path $out entry-build.log) -Tail 24;throw 'Native package entry build failed.'}
  & (Join-Path $msvc bin/Hostx64/x64/cl.exe) /nologo /std:c++20 /EHsc /O2 /MT /W4 /utf-8 /DUNICODE /D_UNICODE ("/FI"+$familyHeader) (Join-Path $root src/window-action-helper/window-action-helper.cpp) /Fo:window-action-helper.obj /Fe:MagicWindowAction.exe /link /MANIFESTUAC:NO /SUBSYSTEM:WINDOWS /DYNAMICBASE /NXCOMPAT /MANIFEST:EMBED ("/MANIFESTINPUT:"+(Join-Path $root src/window-action-helper/app.manifest)) windowsapp.lib user32.lib advapi32.lib shell32.lib ole32.lib uuid.lib *> (Join-Path $out window-helper-build.log)
  if($LASTEXITCODE -ne 0){Get-Content (Join-Path $out window-helper-build.log) -Tail 30;throw 'Window action helper build failed.'}
+ & (Join-Path $msvc bin/Hostx64/x64/cl.exe) /nologo /std:c++20 /EHsc /O2 /MT /W4 /utf-8 /DUNICODE /D_UNICODE (Join-Path $root src/early-startup-service/early-startup-service.cpp) /Fo:early-startup-service.obj /Fe:MagicEarlyStartupService.exe /link /SUBSYSTEM:WINDOWS /DYNAMICBASE /NXCOMPAT /DEPENDENTLOADFLAG:0x800 advapi32.lib shell32.lib ole32.lib *> (Join-Path $out early-startup-build.log)
+ if($LASTEXITCODE -ne 0){Get-Content (Join-Path $out early-startup-build.log) -Tail 24;throw 'Early startup service component build failed.'}
  if($Checks){
  & (Join-Path $msvc bin/Hostx64/x64/cl.exe) /nologo /std:c++20 /EHsc /O2 /MT /W4 /utf-8 /DUNICODE /D_UNICODE (Join-Path $root tools/review/notification-permission-appearance-check.cpp) /Fo:permission-check.obj /Fe:permission-check.exe /link /SUBSYSTEM:CONSOLE windowsapp.lib user32.lib gdi32.lib dwmapi.lib d2d1.lib dwrite.lib advapi32.lib comctl32.lib ole32.lib windowscodecs.lib *> (Join-Path $out permission-check-build.log)
  if($LASTEXITCODE -ne 0){Get-Content (Join-Path $out permission-check-build.log) -Tail 15;throw 'Permission appearance check build failed.'}
@@ -55,5 +58,9 @@ try{
   }finally{$probe.Dispose()}
  }
  }finally{Pop-Location}
+ if($PSBoundParameters.ContainsKey('ExplorerIdentityVersion')){
+  if(!$PSBoundParameters.ContainsKey('PackagePublisher')){throw 'Specify the Explorer signing subject explicitly.'}
+  & (Join-Path $PSScriptRoot 'build-interconnect-explorer.ps1') -OutputDirectory (Join-Path $out 'explorer') -PackagePublisher $PackagePublisher -PackageVersion $ExplorerIdentityVersion
+ }
  $receipt=@{output=$out;packagePublisher=$PackagePublisher;packageFamily=$windowFamily;tray=Join-Path $out MagicTrayCapture.dll;guard=Join-Path $out MagicTaskbarGuard.exe;files=@(Get-ChildItem $out -File|Where-Object Extension -in @('.dll','.exe')|ForEach-Object {@{name=$_.Name;sha256=(Get-FileHash $_.FullName).Hash;bytes=$_.Length}});desktopChanged=$false};$receipt|ConvertTo-Json -Depth 5|Set-Content (Join-Path $out build.json);$receipt|ConvertTo-Json -Depth 5
 }finally{foreach($key in $saved.Keys){[Environment]::SetEnvironmentVariable($key,$saved[$key],'Process')}}

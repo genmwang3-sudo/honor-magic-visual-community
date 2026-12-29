@@ -14,8 +14,15 @@ inline void NativePopup::SetRangeValue(std::wstring const &id,double value){
     if(row==rows.end())return;
     auto [found,created]=rangeEdits.try_emplace(id);auto &edit=found->second;
     if(created)edit.confirmed=row->value;
-    value=std::clamp(value,0.,1.);edit.value=value;edit.pending=true;edit.holdUntil=GetTickCount64()+1200;row->value=value;
-    if(hwnd&&!rangeInFlight&&!rangeScheduled){rangeScheduled=true;SetTimer(hwnd,90,40,nullptr);}Draw();
+    value=std::clamp(value,0.,1.);
+    const bool labelChanged=std::lround(row->value*100)!=std::lround(value*100);
+    edit.value=value;edit.pending=true;edit.holdUntil=GetTickCount64()+1200;row->value=value;
+    if(hwnd&&!rangeInFlight&&!rangeScheduled){rangeScheduled=true;SetTimer(hwnd,90,40,nullptr);}
+    // High-rate pointer input drives only the retained track. Coalesce the
+    // percentage redraw into the normal paint message when the digit changes.
+    if(!UpdateRangeVisual(*row)||labelChanged){
+        if(hwnd)InvalidateRect(hwnd,nullptr,FALSE);else Draw();
+    }
 }
 inline void NativePopup::SendRangeValue(bool final){
     if(hwnd)KillTimer(hwnd,90);rangeScheduled=false;
@@ -29,7 +36,11 @@ inline void NativePopup::SendRangeValue(bool final){
     auto id=found->first;auto &edit=found->second;edit.pending=false;edit.inFlight=true;rangeInFlight=true;rangeLastSent=now;
     JsonObject request;Put(request,L"op",std::wstring(L"flyout-adjust"));Put(request,L"token",token);Put(request,L"row",id);Put(request,L"value",edit.value);request.Insert(L"feedback",JsonValue::CreateBooleanValue(std::exchange(edit.feedback,false)));Put(request,L"window",static_cast<double>(reinterpret_cast<UINT_PTR>(hwnd)));
     auto owner=life;auto expected=token;
-    app.Request(request,[owner,expected,id](JsonObject const &reply){
+    std::wstring muteId=id.starts_with(L"volume:")&&id!=L"volume:microphone"?L"mute:"+id.substr(7):L"";
+    auto mute=std::find_if(rows.begin(),rows.end(),[&](auto const &row){return row.id==muteId;});
+    std::optional<bool> wasMuted;
+    if(!muteId.empty()&&mute!=rows.end())wasMuted=mute->active;
+    app.Request(request,[owner,expected,id,muteId,wasMuted](JsonObject const &reply){
         auto self=owner?owner->owner:nullptr;if(!self||!self->visible||self->token!=expected)return;
         self->rangeInFlight=false;auto found=self->rangeEdits.find(id);if(found==self->rangeEdits.end()){self->SendRangeValue();return;}
         auto &edit=found->second;edit.inFlight=false;
@@ -40,6 +51,12 @@ inline void NativePopup::SendRangeValue(bool final){
         }else{
             edit.confirmed=actual;edit.holdUntil=GetTickCount64()+1200;
             if(!edit.pending){edit.value=actual;for(auto &row:self->rows)if(row.id==id)row.value=actual;}
+            if(auto muted=result.TryLookup(L"muted");wasMuted&&muted&&muted.ValueType()==JsonValueType::Boolean)
+                for(auto &row:self->rows)if(row.id==muteId&&row.active==*wasMuted){
+                    row.active=muted.GetBoolean();
+                    row.value=row.active?1:0;
+                    row.label=row.active?L"取消静音":L"静音";
+                }
         }
         self->Draw();self->SendRangeValue();
     });
@@ -48,7 +65,7 @@ inline bool NativePopup::RangePointer(UINT message,WPARAM w,LPARAM l){
     if(Flyout()||!visible||dismissing)return false;
     POINT point{GET_X_LPARAM(l),GET_Y_LPARAM(l)};if(message==WM_MOUSEWHEEL)ScreenToClient(hwnd,&point);
     float x=point.x*96/dpi,y=point.y*96/dpi;
-    auto change=[&](std::wstring const &id){for(auto const &row:rows)if(row.id==id){auto track=RangeTrack(row);SetRangeValue(id,(x-contentX-track.left)/std::max(1.f,track.right-track.left));break;}};
+    auto change=[&](std::wstring const &id){for(auto const &row:rows)if(row.id==id){auto track=RangeTrack(row);SetRangeValue(id,NativeSlider::Fraction(track,x-contentX));break;}};
     if(message==WM_MOUSEWHEEL){
         int hit=Hit(x,y);if(hit<0||!AdjustableRange(rows[hit]))return false;
         auto row=rows[hit];auto track=RangeTrack(row);if(!Inside(track,x-contentX,y-contentY))return false;
@@ -62,6 +79,10 @@ inline bool NativePopup::RangePointer(UINT message,WPARAM w,LPARAM l){
     if(message==WM_LBUTTONUP&&!rangeDragging.empty()){
         auto id=std::exchange(rangeDragging,L"");change(id);if(auto edit=rangeEdits.find(id);edit!=rangeEdits.end())edit->second.feedback=id.starts_with(L"volume:")&&id!=L"volume:microphone"&&std::abs(edit->second.value-rangeStartValue)>.0001;if(GetCapture()==hwnd)ReleaseCapture();SendRangeValue(true);return true;
     }
-    if(message==WM_CAPTURECHANGED&&!rangeDragging.empty()){rangeDragging.clear();SendRangeValue(true);return true;}
+    if(message==WM_CAPTURECHANGED&&!rangeDragging.empty()){
+        auto id=std::exchange(rangeDragging,L"");
+        for(auto const &row:rows)if(row.id==id){UpdateRangeVisual(row);break;}
+        SendRangeValue(true);return true;
+    }
     return false;
 }

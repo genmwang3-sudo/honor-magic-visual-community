@@ -1,0 +1,199 @@
+﻿page,control,key,icon,alternates,notes,official_url
+00_原模块选择器,恢复默认值,restore-default,rotate-ccw,,仅表示重置，实际操作可考虑二次确认,https://lucide.dev/icons/rotate-ccw
+00_原模块选择器,CPU,module.cpu,cpu,,原样图标足够明确,https://lucide.dev/icons/cpu
+00_原模块选择器,GPU,module.gpu,circuit-board,,近似电路板；如需显卡形状应在Lucide基础上定制,https://lucide.dev/icons/circuit-board
+00_原模块选择器,窗口标题,module.window-title,panel-top,,对应窗口标题栏,https://lucide.dev/icons/panel-top
+00_原模块选择器,存储,module.storage,hard-drive,,简化硬盘外观,https://lucide.dev/icons/hard-drive
+00_原模块选择器,当前应用,module.current-app,app-window,,应用窗口,https://lucide.dev/icons/app-window
+00_原模块选择器,电池,module.battery,battery-full,,实际电量变化可叠加文本/状态,https://lucide.dev/icons/battery-full
+00_原模块选择器,电脑管家,module.pc-manager,shield-check,,若是特定品牌软件，优先考虑保留官方应用标识,https://lucide.dev/icons/shield-check
+00_原模块选择器,电源,module.power,power,,系统开关语义,https://lucide.dev/icons/power
+00_原模块选择器,回收站,module.recycle,trash,,回收站图标为近似表达,https://lucide.dev/icons/trash
+00_原模块选择器,开始,module.start,grid-2x2,,Lucide不收录Windows品牌标志，四格仅作近似,https://lucide.dev/icons/grid-2x2
+00_原模块选择器,快捷设置,module.quick-settings,sliders-horizontal,,控制中心/调节,https://lucide.dev/icons/sliders-horizontal
+00_原模块选择器,蓝牙,module.bluetooth,bluetooth,,入口/总开关,https://lucide.dev/icons/bluetooth
+00_原模块选择器,内存,module.ram,memory-stick,,内存条轮廓,https://lucide.dev/icons/memory-stick
+00_原模块选择器,时间,module.clock,clock-3,,去除混用的彩色时钟,https://lucide.dev/icons/clock-3
+00_原模块选择器,输入法,module.ime,languages,,语言切换更贴近输入法功能,https://lucide.dev/icons/languages
+00_原模块选择器,通知,module.notifications,bell,,未读数量另用独立角标,https://lucide.dev/icons/bell
+00_原模块选择器,网络,module.network,network,,若强调当前介质，动态用wifi/cable替代,https://lucide.dev/icons/network
+00_原模块选择器,网速,module.net-speed,arrow-down-up,,上下行传输,https://lucide.dev/icons/arrow-down-up
+00_原模块选择器,系统托盘,module.system-tray,chevron-up,,保留Windows交互记忆,https://lucide.dev/icons/chevron-up
+00_原模块选择器,显示桌面,module.show-desktop,monitor,,统一显示器轮廓,https://lucide.dev/icons/monitor
+00_原模块选择器,音乐,module.music,eighth-note,,单音符,https://lucide.dev/icons/eighth-note
+00_原模块选择器,音量,module.volume,volume-2,,依据当前静音/音量动态改变,https://lucide.dev/icons/volume-2
+00_原模块选择器,用户,module.account,circle-user-round,,账户标识,https://lucide.dev/icons/circle-user-round
+00_原模块选择器,选中勾选,ui.selected,check,,勾选是独立状态标记，应对齐在行尾,https://lucide.dev/icons/check
+01_工具栏菜单,模块,toolbar.modules,blocks,,总入口,https://lucide.dev/icons/blocks
+01_工具栏菜单,锁定工具栏,toolbar.lock,lock,,解锁时可考虑同一图形与状态提示,https://lucide.dev/icons/lock
+01_工具栏菜单,任务管理器,toolbar.task-manager,square-activity,,表达性能/进程监控，避免过密的折线,https://lucide.dev/icons/square-activity
+01_工具栏菜单,临时显示Windows任务栏,toolbar.show-windows-taskbar,panel-bottom-open,panel-bottom,与实际桌面/任务栏显示状态一致,https://lucide.dev/icons/panel-bottom-open
+01_工具栏菜单,Windows设置,toolbar.windows-settings,settings,,系统设置与程序设置需区分,https://lucide.dev/icons/settings
+01_工具栏菜单,magic视界设置,toolbar.magicvision-settings,sliders-horizontal,,本程序配置入口,https://lucide.dev/icons/sliders-horizontal
+01_工具栏菜单,右侧子菜单箭头,toolbar.submenu,chevron-right,,通常不应使用独立的大图标,https://lucide.dev/icons/chevron-right
+02_移除模块,移除模块,module.remove,package-minus,"square-minus,blocks",明确这是移除可选模块；不要误作卸载程序或删除数据,https://lucide.dev/icons/package-minus
+02_时间标签,日期时间显示,module.clock-badge,clock-3,,一般可只显示文本，不强制加图标,https://lucide.dev/icons/clock-3
+03_桌面右键,刷新,desktop.refresh,refresh-cw,,在需要时显示,https://lucide.dev/icons/refresh-cw
+03_桌面右键,新建,desktop.new,plus,,展开更多类型,https://lucide.dev/icons/plus
+03_桌面右键,显示设置,desktop.display-settings,monitor,,打开Windows显示设置,https://lucide.dev/icons/monitor
+03_桌面右键,个性化,desktop.personalize,palette,,主系统个性化,https://lucide.dev/icons/palette
+03_桌面右键,粘贴,desktop.paste,clipboard-paste,,无可粘贴内容时禁用,https://lucide.dev/icons/clipboard-paste
+03_桌面右键,显示更多选项,desktop.more,ellipsis,,同时配右侧chevron-right,https://lucide.dev/icons/ellipsis
+03_桌面右键,桌面图标设置,desktop.icon-settings,layout-grid,sliders-horizontal,桌面图标布局，不等同于通用系统设置,https://lucide.dev/icons/layout-grid
+03_桌面右键,排序方式,desktop.sort,list-ordered,arrow-down-up,排序属性/方向由子菜单定义,https://lucide.dev/icons/list-ordered
+03_桌面右键,新建大文件夹,desktop.new-large-folder,folder-plus,,新建操作使用 plus 衍生,https://lucide.dev/icons/folder-plus
+03_桌面右键,新建卡片,desktop.new-card,sticky-note,,若产品卡片样式不同可后续微调,https://lucide.dev/icons/sticky-note
+03_桌面右键,桌面页面,desktop.pages,layers,panel-top,多页面概念,https://lucide.dev/icons/layers
+03_桌面右键,删除当前空页,desktop.remove-empty-page,trash,square-minus,谨慎：危险操作须确认、禁用态有解释,https://lucide.dev/icons/trash
+03_桌面右键,社区版设置,desktop.magicvision-settings,sliders-horizontal,,与Windows设置图标区别,https://lucide.dev/icons/sliders-horizontal
+03_桌面右键,反馈问题,desktop.feedback,message-square-text,,文字反馈,https://lucide.dev/icons/message-square-text
+03_桌面右键,子菜单展开,desktop.chevron-right,chevron-right,,固定用于向右展开,https://lucide.dev/icons/chevron-right
+04_文件右键,打开文件夹,file.open-folder,folder-open,,与文件类型上下文一致,https://lucide.dev/icons/folder-open
+04_文件右键,打开文件,file.open-file,file,,文件打开时建议优先保留文件关联应用图标,https://lucide.dev/icons/file
+04_文件右键,pin to home,file.pin-home,pin,,固定到首页,https://lucide.dev/icons/pin
+04_文件右键,压缩到,file.compress,archive,,代替彩色压缩文件图标,https://lucide.dev/icons/archive
+04_文件右键,复制文件地址,file.copy-path,copy,link,复制到剪贴板时使用copy，链接语义为备选,https://lucide.dev/icons/copy
+04_文件右键,剪切,file.cut,scissors,,统一描边，不混用彩色剪刀,https://lucide.dev/icons/scissors
+04_文件右键,复制,file.copy,copy,,统一描边,https://lucide.dev/icons/copy
+04_文件右键,重命名,file.rename,pencil-line,,强调修改名称,https://lucide.dev/icons/pencil-line
+04_文件右键,删除,file.delete,trash,,不要用X表示删除,https://lucide.dev/icons/trash
+04_文件右键,属性,file.properties,info,file,属性入口,https://lucide.dev/icons/info
+04_文件右键,显示更多选项,file.more,ellipsis,,扩展原生菜单,https://lucide.dev/icons/ellipsis
+04_文件右键,移入大文件夹,file.move-to-large-folder,folder-input,,进入文件夹,https://lucide.dev/icons/folder-input
+04_文件右键,移动到屏幕,file.move-to-display,monitor,,操作为移动至另一显示器需明确区别复制,https://lucide.dev/icons/monitor
+04_文件右键,子菜单展开,file.chevron-right,chevron-right,,箭头全部统一,https://lucide.dev/icons/chevron-right
+05_电源菜单,锁定,power.lock,lock,,,https://lucide.dev/icons/lock
+05_电源菜单,睡眠,power.sleep,moon,,,https://lucide.dev/icons/moon
+05_电源菜单,重新启动,power.restart,rotate-cw,,不要与refresh-cw混淆,https://lucide.dev/icons/rotate-cw
+05_电源菜单,关机,power.shutdown,power,,确认不会误触,https://lucide.dev/icons/power
+05_电源菜单,设置,power.settings,sliders-horizontal,,程序设置,https://lucide.dev/icons/sliders-horizontal
+05_电源菜单,退出社区版,power.quit-app,log-out,,关闭程序与系统关机清楚区分,https://lucide.dev/icons/log-out
+05_电源菜单,用户头像,power.profile,circle-user-round,,优先使用真实用户头像；通用图标仅回退,https://lucide.dev/icons/circle-user-round
+06_蓝牙面板,蓝牙总开关开启,bluetooth.on,bluetooth,,不以图标颜色替代开关状态,https://lucide.dev/icons/bluetooth
+06_蓝牙面板,蓝牙总开关关闭,bluetooth.off,bluetooth-off,,关闭状态,https://lucide.dev/icons/bluetooth-off
+06_蓝牙面板,蓝牙偏好设置,bluetooth.preferences,settings,sliders-horizontal,根据具体是Windows偏好设置还是本程序页面选择,https://lucide.dev/icons/settings
+06_蓝牙面板,查找新设备,bluetooth.scan,bluetooth-searching,"search,refresh-cw",扫描中可用活动状态，禁止一直转圈假装扫描,https://lucide.dev/icons/bluetooth-searching
+06_蓝牙面板,设备已连接标志,bluetooth.connected-state,bluetooth-connected,check,设备类型图标保持不变；状态单独表示,https://lucide.dev/icons/bluetooth-connected
+06_蓝牙面板,Honor Mouse CRL-M,bluetooth.device.honor-mouse,mouse,bluetooth,名称提示鼠标，最终以Windows设备类别为准,https://lucide.dev/icons/mouse
+06_蓝牙面板,Furina Endless Solo of Solitude,bluetooth.device.furina,headphones,bluetooth,截图呈现耳机符号，但仍应从设备类别确认,https://lucide.dev/icons/headphones
+06_蓝牙面板,OPPO Find X8s,bluetooth.device.oppo,smartphone,bluetooth,同名重复设备可能代表不同端点/服务，不要仅按名称合并,https://lucide.dev/icons/smartphone
+06_蓝牙面板,HUAWEI FreeBuds Pro 2,bluetooth.device.freebuds,headphones,headset,耳机，麦克风功能可采用headset,https://lucide.dev/icons/headphones
+06_蓝牙面板,D1,bluetooth.device.d1,bluetooth,headphones,设备类型未知时使用通用蓝牙，不应按名称猜测,https://lucide.dev/icons/bluetooth
+06_蓝牙面板,HUAWEI MatePad Paper,bluetooth.device.matepad,tablet,bluetooth,平板,https://lucide.dev/icons/tablet
+06_蓝牙面板,设备类别：鼠标,bluetooth.class.mouse,mouse,,,https://lucide.dev/icons/mouse
+06_蓝牙面板,设备类别：耳机,bluetooth.class.headphones,headphones,headset,,https://lucide.dev/icons/headphones
+06_蓝牙面板,设备类别：手机,bluetooth.class.phone,smartphone,,,https://lucide.dev/icons/smartphone
+06_蓝牙面板,设备类别：平板,bluetooth.class.tablet,tablet,,,https://lucide.dev/icons/tablet
+06_蓝牙面板,设备类别：电脑,bluetooth.class.computer,laptop,monitor,,https://lucide.dev/icons/laptop
+06_蓝牙面板,设备类别：键盘,bluetooth.class.keyboard,keyboard,,,https://lucide.dev/icons/keyboard
+06_蓝牙面板,设备类别：扬声器,bluetooth.class.speaker,speaker,,,https://lucide.dev/icons/speaker
+06_蓝牙面板,设备类别：游戏手柄,bluetooth.class.gamepad,gamepad-2,,,https://lucide.dev/icons/gamepad-2
+06_蓝牙面板,设备类别：手表,bluetooth.class.watch,watch,,,https://lucide.dev/icons/watch
+06_蓝牙面板,设备类别：打印机,bluetooth.class.printer,printer,,,https://lucide.dev/icons/printer
+06_蓝牙面板,设备类别：未知,bluetooth.class.unknown,bluetooth,,无类别时保守回退,https://lucide.dev/icons/bluetooth
+07_声音面板,主音量,audio.master-volume,volume-2,"volume-1,volume-x",随音量值/静音状态改变,https://lucide.dev/icons/volume-2
+07_声音面板,主音量静音,audio.master-muted,volume-x,,静音不等价0%但都可用同个图标,https://lucide.dev/icons/volume-x
+07_声音面板,系统声音,audio.system-sounds,volume-2,,优先解析本地化系统名称,https://lucide.dev/icons/volume-2
+07_声音面板,麦克风音量,audio.microphone,mic,mic-off,按照实际麦克风静音状态动态变化,https://lucide.dev/icons/mic
+07_声音面板,麦克风静音,audio.microphone-muted,mic-off,,,https://lucide.dev/icons/mic-off
+07_声音面板,应用音量,audio.app-session,app-window,volume-2,可获取时优先使用实际应用exe图标；通用回退,https://lucide.dev/icons/app-window
+07_声音面板,Realtek 扬声器,audio.realtek-speaker,speaker,volume-2,通过音频设备端点类型确认,https://lucide.dev/icons/speaker
+07_声音面板,Steam Streaming Speakers,audio.steam-stream,speaker,monitor-speaker,虚拟设备请根据设备属性判断，不要只按名字推断,https://lucide.dev/icons/speaker
+07_声音面板,TYPE-C显示器音频,audio.display-audio,monitor,monitor-speaker,如果来自显示器播放设备可用monitor,https://lucide.dev/icons/monitor
+07_声音面板,蓝牙耳机输出,audio.bluetooth-headphones,headphones,headset,耳机通常为双用途，输出/输入端点要分别列出,https://lucide.dev/icons/headphones
+07_声音面板,声音偏好设置,audio.preferences,settings,sliders-horizontal,如果跳转Windows设置就用settings,https://lucide.dev/icons/settings
+07_声音面板,输出设备选中,audio.output-selected,check,,在行尾/边框表现状态，不能只靠颜色,https://lucide.dev/icons/check
+07_声音面板,折叠/展开,audio.expand-collapse,chevron-up,chevron-right,跟随界面展开方向/状态,https://lucide.dev/icons/chevron-up
+08_网络面板,网络总体入口（混合）,network.root,network,"wifi,cable",仅对混合/未知网络类型用network,https://lucide.dev/icons/network
+08_网络面板,当前Wi-Fi连接,network.wifi-connected,wifi,,配合高亮/连接文字,https://lucide.dev/icons/wifi
+08_网络面板,Wi-Fi高强度,network.wifi-high,wifi,,Lucide wifi含完整3段信号弧,https://lucide.dev/icons/wifi
+08_网络面板,Wi-Fi中等强度,network.wifi-mid,wifi-high,,信号段应基于真实RSSI/系统分档,https://lucide.dev/icons/wifi-high
+08_网络面板,Wi-Fi低强度,network.wifi-low,wifi-low,,,https://lucide.dev/icons/wifi-low
+08_网络面板,Wi-Fi近无信号,network.wifi-zero,wifi-zero,,,https://lucide.dev/icons/wifi-zero
+08_网络面板,Wi-Fi已关闭/断开,network.wifi-off,wifi-off,,连接状态和无线开关状态不要混同,https://lucide.dev/icons/wifi-off
+08_网络面板,有线以太网,network.ethernet,cable,network,官方目录中无ethernet.svg，使用cable,https://lucide.dev/icons/cable
+08_网络面板,路由器/网关,network.router,router,,不用于代替有线网络连接图标,https://lucide.dev/icons/router
+08_网络面板,VPN状态,network.vpn,shield,,可选未来状态类型,https://lucide.dev/icons/shield
+08_网络面板,重新扫描网络,network.rescan,refresh-cw,,扫描进行中可增加动画，但运行状态以真实结果为准,https://lucide.dev/icons/refresh-cw
+08_网络面板,网络设置,network.settings,settings,sliders-horizontal,Windows设置入口用settings,https://lucide.dev/icons/settings
+08_网络面板,荣耀畅玩40 SSID,network.ssid.honor40,wifi,"wifi-high,wifi-low",仅SSIDs时无法确认热点设备类型,https://lucide.dev/icons/wifi
+08_网络面板,HITWH-WEB SSID,network.ssid.hitwh-web,wifi,"wifi-high,wifi-low",信号强度以实际扫描值为准,https://lucide.dev/icons/wifi
+08_网络面板,HITWH-1X SSID,network.ssid.hitwh-1x,wifi,"wifi-high,wifi-low",,https://lucide.dev/icons/wifi
+08_网络面板,xxxxmmmm SSID,network.ssid.example,wifi,"wifi-high,wifi-low",,https://lucide.dev/icons/wifi
+08_网络面板,DY-099734 SSID,network.ssid.dy,wifi,"wifi-high,wifi-low",,https://lucide.dev/icons/wifi
+09_统一动态/基础组件,电池低电量,battery.low,battery-low,battery-full,电量百分比独立标记,https://lucide.dev/icons/battery-low
+09_统一动态/基础组件,设备一般连接图标,device.generic,bluetooth,network,未知设备类型不推断,https://lucide.dev/icons/bluetooth
+09_统一动态/基础组件,应用/文件类型未识别,file.generic,file,,,https://lucide.dev/icons/file
+09_统一动态/基础组件,文件夹类型未识别,folder.generic,folder,,,https://lucide.dev/icons/folder
+09_统一动态/基础组件,锁定状态图标,ui.locked,lock,,状态要与无障碍描述一致,https://lucide.dev/icons/lock
+09_统一动态/基础组件,更多菜单,ui.more,ellipsis,,,https://lucide.dev/icons/ellipsis
+09_统一动态/基础组件,上下文展开,ui.submenu,chevron-right,,,https://lucide.dev/icons/chevron-right
+09_统一动态/基础组件,提示信息,ui.info,info,,,https://lucide.dev/icons/info
+09_统一动态/基础组件,恢复默认设置,ui.reset,rotate-ccw,,慎用：非刷新,https://lucide.dev/icons/rotate-ccw
+10_账户与电源右键,荣耀账号,account.honor,circle-user-round,,优先显示真实账户头像,https://lucide.dev/icons/circle-user-round
+10_账户与电源右键,检查更新,account.check-updates,refresh-cw,,仅在实际执行检查时显示动画或加载状态,https://lucide.dev/icons/refresh-cw
+10_账户与电源右键,关于,account.about,info,,,https://lucide.dev/icons/info
+10_账户与电源右键,退出社区版,account.quit,log-out,,不要与Windows关机混淆,https://lucide.dev/icons/log-out
+10_账户与电源右键,账户设置,account.settings,settings,,,https://lucide.dev/icons/settings
+11_EncoDeck,EncoDeck 打开外部程序,enc.open-application,external-link,,,https://lucide.dev/icons/external-link
+11_EncoDeck,EncoDeck 左耳电池,enc.battery.left,battery,,按实时电量另外显示数字或填充,https://lucide.dev/icons/battery
+11_EncoDeck,EncoDeck 右耳电池,enc.battery.right,battery,,,https://lucide.dev/icons/battery
+11_EncoDeck,EncoDeck 充电盒电池,enc.battery.case,battery,,,https://lucide.dev/icons/battery
+11_EncoDeck,EncoDeck 降噪切换,enc.noise-cancel,headphones,,若功能增加，需要再补充耳朵/声波语义图标,https://lucide.dev/icons/headphones
+11_EncoDeck,EncoDeck 连接,enc.connect,bluetooth-connected,,只有真正连接成功后才显示已连接态,https://lucide.dev/icons/bluetooth-connected
+11_EncoDeck,EncoDeck 安装目录,enc.install-directory,folder-open,,,https://lucide.dev/icons/folder-open
+11_EncoDeck,EncoDeck 启动/重启,enc.restart,rotate-cw,,,https://lucide.dev/icons/rotate-cw
+11_EncoDeck,EncoDeck 卡片布局放大,enc.layout-expand,maximize-2,,布局选中独立使用 check,https://lucide.dev/icons/maximize-2
+11_EncoDeck,EncoDeck 卡片设置,enc.configure,sliders-horizontal,,,https://lucide.dev/icons/sliders-horizontal
+12_服务中心,服务中心布局2行4列,services.layout.large,maximize-2,,根据实际尺寸指示，不必每种网格都单独绘制,https://lucide.dev/icons/maximize-2
+12_服务中心,服务中心布局2行2列,services.layout.small,minimize-2,,,https://lucide.dev/icons/minimize-2
+12_服务中心,服务中心上一页,services.previous-page,chevron-left,,,https://lucide.dev/icons/chevron-left
+12_服务中心,服务中心下一页,services.next-page,chevron-right,,,https://lucide.dev/icons/chevron-right
+12_服务中心,服务中心恢复全部,services.restore-all,rotate-ccw,,非彻底删除,https://lucide.dev/icons/rotate-ccw
+12_服务中心,服务中心刷新状态,services.refresh-status,refresh-cw,,,https://lucide.dev/icons/refresh-cw
+12_服务中心,从卡片删除一个服务入口,services.remove-entry,square-minus,,仅移除入口，避免用户理解成卸载应用,https://lucide.dev/icons/square-minus
+12_服务中心,服务中心通用应用图标,services.app-fallback,app-window,,可获取时使用实际应用图标,https://lucide.dev/icons/app-window
+13_时间卡片,极小时间,clock.type.tiny,type,,字号选项共用type，大小在文字/样例上体现,https://lucide.dev/icons/type
+13_时间卡片,小号时间,clock.type.small,type,,,https://lucide.dev/icons/type
+13_时间卡片,中号时间,clock.type.medium,type,,,https://lucide.dev/icons/type
+13_时间卡片,大号时间,clock.type.large,type,,,https://lucide.dev/icons/type
+13_时间卡片,特大时间,clock.type.xl,type,,,https://lucide.dev/icons/type
+13_时间卡片,细体,clock.weight.light,type,,勾选当前状态；粗体选项可单独使用bold,https://lucide.dev/icons/type
+13_时间卡片,粗体,clock.weight.bold,bold,,,https://lucide.dev/icons/bold
+13_时间卡片,时间卡片布局,clock.layout,maximize-2,,,https://lucide.dev/icons/maximize-2
+14_天气卡片,还没选城市,weather.city-unset,map-pin,,空状态也用map-pin，不需要单独空状态图标,https://lucide.dev/icons/map-pin
+14_天气卡片,今日天气,weather.today,cloud-sun,,代表天气页面入口，不代表真实当天的天气状况,https://lucide.dev/icons/cloud-sun
+14_天气卡片,多日天气,weather.multi-day,calendar-range,,,https://lucide.dev/icons/calendar-range
+14_天气卡片,设置城市,weather.set-city,map-pin,,,https://lucide.dev/icons/map-pin
+14_天气卡片,定位信息,weather.location-info,locate-fixed,,定位开关需根据权限状态变化,https://lucide.dev/icons/locate-fixed
+14_天气卡片,天气立即刷新,weather.refresh,refresh-cw,,,https://lucide.dev/icons/refresh-cw
+15_图片剪贴板与文本交接台,图片卡片空占位,clipboard.image-placeholder,image,,保留真实缩略图优先,https://lucide.dev/icons/image
+15_图片剪贴板与文本交接台,复制图片,clipboard.copy-image,copy,,,https://lucide.dev/icons/copy
+15_图片剪贴板与文本交接台,另存为,clipboard.save-as,save,,,https://lucide.dev/icons/save
+15_图片剪贴板与文本交接台,清除剪贴板,clipboard.clear,clipboard-x,,应确认作用于应用剪贴板或系统剪贴板,https://lucide.dev/icons/clipboard-x
+15_图片剪贴板与文本交接台,编辑交接台内容,text-handoff.edit,pencil-line,,,https://lucide.dev/icons/pencil-line
+15_图片剪贴板与文本交接台,仅复制文本,text-handoff.copy-text,copy,,,https://lucide.dev/icons/copy
+16_系统状态CPU_GPU与内存,RAM使用率圆环,system.ram-gauge,gauge,,百分比圆环建议动态绘制而非静态SVG,https://lucide.dev/icons/gauge
+16_系统状态CPU_GPU与内存,磁盘使用率圆环,system.disk-gauge,gauge,,百分比与颜色需由实时数值驱动,https://lucide.dev/icons/gauge
+16_系统状态CPU_GPU与内存,CPU使用率,system.cpu-utilization,gauge,,本次新增；截图为11%，不要把数值写死在SVG,https://lucide.dev/icons/gauge
+16_系统状态CPU_GPU与内存,GPU使用率,system.gpu-utilization,gauge,,本次新增；截图为25%，实时读取,https://lucide.dev/icons/gauge
+16_系统状态CPU_GPU与内存,CPU温度,system.cpu-temperature,thermometer,,数据不可读时显示—，不要用0℃冒充,https://lucide.dev/icons/thermometer
+16_系统状态CPU_GPU与内存,GPU温度,system.gpu-temperature,thermometer,,温度缺失时显示—,https://lucide.dev/icons/thermometer
+16_系统状态CPU_GPU与内存,打开管家清理,system.cleanup,hard-drive,,如需强调清理，也可以使用更贴切的后续专用图标,https://lucide.dev/icons/hard-drive
+17_日历待办,日历回到今天,todo.today,calendar-days,,,https://lucide.dev/icons/calendar-days
+17_日历待办,编辑一天的待办,todo.edit-day,pencil-line,,,https://lucide.dev/icons/pencil-line
+17_日历待办,查看已完成,todo.show-completed,list-check,,,https://lucide.dev/icons/list-check
+17_日历待办,清除已完成,todo.clear-completed,list-x,,危险操作应有确认或可撤销,https://lucide.dev/icons/list-x
+17_日历待办,撤销待办操作,todo.undo,undo-2,,,https://lucide.dev/icons/undo-2
+17_日历待办,卡片删除确认,card.remove-confirm,trash,,和单项删除区分,https://lucide.dev/icons/trash
+17_日历待办,取消,card.cancel,x,,次级动作不一定需要图标,https://lucide.dev/icons/x
+18_大文件夹_卡片目录_桌面页面,解散大文件夹保留文件,folder.dissolve-preserve-files,folder-minus,,这不同于删除文件/文件夹,https://lucide.dev/icons/folder-minus
+18_大文件夹_卡片目录_桌面页面,显示文件数量标识,folder.show-count,hash,,菜单项可使用hash；文件夹内建议直接数字角标,https://lucide.dev/icons/hash
+18_大文件夹_卡片目录_桌面页面,新建卡片窗口关闭,card.gallery.close,x,,,https://lucide.dev/icons/x
+18_大文件夹_卡片目录_桌面页面,大文件夹布局变大,folder.layout-enlarge,maximize-2,,保留具体网格尺寸文字,https://lucide.dev/icons/maximize-2
+18_大文件夹_卡片目录_桌面页面,大文件夹布局变小,folder.layout-shrink,minimize-2,,,https://lucide.dev/icons/minimize-2
+18_大文件夹_卡片目录_桌面页面,添加到桌面,card.gallery.add,plus,,,https://lucide.dev/icons/plus
+18_大文件夹_卡片目录_桌面页面,打开卡片目录,card.gallery.open-directory,folder-open,,,https://lucide.dev/icons/folder-open
+18_大文件夹_卡片目录_桌面页面,在前面新建页面,desktop.page.create-before,plus,,,https://lucide.dev/icons/plus
+18_大文件夹_卡片目录_桌面页面,在后面新建页面,desktop.page.create-after,plus,,,https://lucide.dev/icons/plus
+18_大文件夹_卡片目录_桌面页面,当前页面,desktop.page.current,check,,,https://lucide.dev/icons/check

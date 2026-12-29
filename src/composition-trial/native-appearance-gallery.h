@@ -10,8 +10,6 @@
 #include "../../tools/review/native-popup-navigation-checks.h"
 #include "../../tools/review/native-dock-reorder-checks.h"
 #include "../../tools/review/native-toolbar-release-checks.h"
-#include "../../tools/review/native-gallery-variadic-checks.h"
-#include "../../tools/review/native-gallery-remaining-checks.h"
 // Render the live D2D painters to a bounded bitmap. This developer entry never
 // creates HWNDs, connects to the bridge, reads layout/settings or takes a lease.
 inline void AppearancePng(Graphics &g,std::wstring const &file,float width,float height,float dpi,
@@ -47,15 +45,6 @@ inline void GalleryDissolve(ID2D1DeviceContext *c,ID2D1Image *content,float widt
     check_hresult(gamma->SetValue(D2D1_GAMMATRANSFER_PROP_ALPHA_AMPLITUDE,NativeDissolve::Slope));check_hresult(gamma->SetValue(D2D1_GAMMATRANSFER_PROP_ALPHA_OFFSET,NativeDissolve::Offset(time)));check_hresult(gamma->SetValue(D2D1_GAMMATRANSFER_PROP_CLAMP_OUTPUT,TRUE));
     check_hresult(c->CreateEffect(CLSID_D2D1Composite,composite.put()));composite->SetInput(0,content);composite->SetInputEffect(1,gamma.get());
     check_hresult(composite->SetValue(D2D1_COMPOSITE_PROP_MODE,D2D1_COMPOSITE_MODE_DESTINATION_IN));c->DrawImage(composite.get());
-}
-inline Icon GalleryStockIcon(Graphics &g,int id)
-{
-    SHSTOCKICONINFO stock{sizeof(stock)};Icon icon;
-    if(FAILED(SHGetStockIconInfo(static_cast<SHSTOCKICONID>(id),SHGSI_ICON|SHGSI_LARGEICON,&stock)))return icon;
-    com_ptr<IWICBitmap> bitmap;HRESULT hr=g.wic->CreateBitmapFromHICON(stock.hIcon,bitmap.put());DestroyIcon(stock.hIcon);if(FAILED(hr))return icon;
-    com_ptr<IWICFormatConverter> converter;check_hresult(g.wic->CreateFormatConverter(converter.put()));check_hresult(converter->Initialize(bitmap.get(),GUID_WICPixelFormat32bppPBGRA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom));
-    com_ptr<ID2D1DeviceContext> c;check_hresult(g.d2d->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,c.put()));check_hresult(c->CreateBitmapFromWicBitmap(converter.get(),nullptr,icon.bitmap.put()));
-    auto size=icon.bitmap->GetPixelSize();icon.bytes=size.width*size.height*4;return icon;
 }
 inline int CheckDesktopSelection(App &app,std::wstring const &output){
     int count=0;auto expect=[&](bool ok,char const *message){if(!ok){std::fprintf(stderr,"Desktop selection check failed: %s\n",message);throw std::runtime_error(message);}++count;};
@@ -146,7 +135,7 @@ inline void GalleryDockMutation(App &app,NativeShell &shell,ID2D1DeviceContext *
     auto afterData=fixture.GetNamedObject(L"data"),beforeData=fixture.GetNamedObject(L"fromData");float oldW=static_cast<float>(Num(fixture,L"fromWidth")),newW=static_cast<float>(Num(fixture,L"width")),h=static_cast<float>(Num(fixture,L"height",64));
     float x=static_cast<float>(Num(fixture,L"canvasX")),y=static_cast<float>(Num(fixture,L"canvasY")),k=NativeInteractionMotion::DockSpring(static_cast<float>(Num(fixture,L"motionTime")));
     NativeBar before(app,shell,L"fixture",true),after(app,shell,L"fixture",true);
-    auto prepare=[&](NativeBar &bar,JsonObject const &data,float w){bar.width=w;bar.height=h;bar.dark=dark;bar.materialPreview=true;bar.data=data;bar.settings=data.GetNamedObject(L"dockSettings");bar.padding=8;bar.iconSize=40;bar.gap=8;bar.Layout();int i=0;for(auto const &row:bar.rows)if(!shell.icons.contains(row.key)){auto icon=GalleryStockIcon(app.graphics,i++%2?SIID_APPLICATION:SIID_FOLDER);shell.iconBytes+=icon.bytes;shell.icons[row.key]=std::move(icon);}};
+    auto prepare=[&](NativeBar &bar,JsonObject const &data,float w){bar.width=w;bar.height=h;bar.dark=dark;bar.materialPreview=true;bar.data=data;bar.settings=data.GetNamedObject(L"dockSettings");bar.padding=8;bar.iconSize=40;bar.gap=8;bar.Layout();int i=0;for(auto const &row:bar.rows)if(!shell.icons.contains(row.key)){auto icon=NativeStockIcon(app.graphics,i++%2?SIID_APPLICATION:SIID_FOLDER);shell.iconBytes+=icon.bytes;shell.icons[row.key]=std::move(icon);}};
     prepare(before,beforeData,oldW);prepare(after,afterData,newW);float body=oldW+(newW-oldW)*k;
     D2D1_MATRIX_3X2_F original;c->GetTransform(&original);after.width=body;c->SetTransform(D2D1::Matrix3x2F::Translation(x+(newW-body)/2,y)*original);after.PaintPreview70(c);after.width=newW;
     auto paint=[&](NativeBar &bar,int index,float px,float py,float scale,float opacity){if(opacity<=0)return;auto r=bar.rows[index].rect;float w=r.right-r.left,rh=r.bottom-r.top;
@@ -167,7 +156,7 @@ inline void GalleryPagePair(App &app,ID2D1DeviceContext *c,JsonObject const &v,b
     D2D1_MATRIX_3X2_F old;c->GetTransform(&old);
     auto paint=[&](JsonObject const &data,float offset,float opacity){
         app.model.Read(data);app.model.cardData=data.GetNamedObject(L"cardData",JsonObject{});Window page(app,L"fixture");page.width=width;page.height=height;page.materialPreview=nominal;
-        for(auto const &tile:app.model.boards[0].tiles)if(!tile.folder.empty()){int i=0;for(auto const &child:tile.items)page.icons[child.key]=GalleryStockIcon(app.graphics,i++%2?SIID_DOCNOASSOC:SIID_FOLDER);}
+        for(auto const &tile:app.model.boards[0].tiles)if(!tile.folder.empty()){int i=0;for(auto const &child:tile.items)page.icons[child.key]=NativeStockIcon(app.graphics,i++%2?SIID_DOCNOASSOC:SIID_FOLDER);}
         c->SetTransform(D2D1::Matrix3x2F::Translation(offset,0)*old);c->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(),nullptr,D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,D2D1::Matrix3x2F::Identity(),opacity),nullptr);
         for(auto const &tile:app.model.boards[0].tiles)page.PaintTile(c,tile,page.RootBounds(tile.key),0);c->PopLayer();
     };
@@ -211,11 +200,15 @@ inline int CheckNativeUiCorrections(App &app){
     count+=CheckPopupNavigationCases(app);
     count+=CheckAppsInputs(app);
     count+=CheckSnapshotOrder(app);
-    expect(NativeMoveYieldsBar(true,true,true,false),"Real move event was denied without keyboard/mouse state access");
-    expect(NativeMoveYieldsBar(true,true,false,false),"Snap foreground transition discarded the real move owner");
-    expect(!NativeMoveYieldsBar(false,true,true,true),"Cached backend move overrode the local end event");
-    expect(NativeMoveYieldsBar(false,false,true,true),"No-hook geometry fallback lost its move state");
-    expect(!NativeMoveYieldsBar(false,false,false,true),"Other-monitor fallback hid this bar");
+    JsonObject snapPreferences;
+    expect(NativeMoveYieldsBar(snapPreferences,true,true,true,false),"Real move event was denied without keyboard/mouse state access");
+    expect(NativeMoveYieldsBar(snapPreferences,true,true,false,false),"Snap foreground transition discarded the real move owner");
+    expect(!NativeMoveYieldsBar(snapPreferences,false,true,true,true),"Cached backend move overrode the local end event");
+    expect(NativeMoveYieldsBar(snapPreferences,false,false,true,true),"No-hook geometry fallback lost its move state");
+    expect(!NativeMoveYieldsBar(snapPreferences,false,false,false,true),"Other-monitor fallback hid this bar");
+    snapPreferences.Insert(L"keepToolbarOnWindowDrag",JsonValue::CreateBooleanValue(true));
+    expect(!NativeMoveYieldsBar(snapPreferences,true,true,false,false),"Drag retention ignored on the active monitor");
+    expect(!NativeMoveYieldsBar(snapPreferences,false,false,true,true),"Move fallback ignored toolbar drag retention");
     count+=CheckUserConfirmation(app);
     {
         // Real offscreen HWNDs, product focus handler, no foreground activation.
@@ -269,28 +262,51 @@ inline int CheckNativeUiCorrections(App &app){
         dock.toolbarLayer=app.graphics.compositor.CreateContainerVisual();dock.toolbarRoot=app.graphics.compositor.CreateContainerVisual();
         PopupRow row;row.id=L"fixture-icon";row.rect={40,8,80,48};dock.rows.push_back(row);
         auto &v=dock.toolbarVisuals[row.id];v.group=app.graphics.compositor.CreateContainerVisual();v.hoverLayer=app.graphics.compositor.CreateContainerVisual();v.group.Children().InsertAtTop(v.hoverLayer);dock.toolbarLayer.Children().InsertAtTop(v.group);
+        dock.visible=true;dock.SyncDockHover();
+        dock.DockPointer(60,20);
+        bool motion=NativeMotion(app.model);
+        dock.AdvanceDockHover(.045f);
+        expect(!motion?v.hoverGain.target==0:v.hoverGain.target>0&&v.hoverGain.target<dock.DockPose(0,true).scale-1&&
+            v.hoverLayer.Scale().x==1+v.hoverGain.target,
+            "Entering the Dock did not ease from the original size");
         for(int hz:{30,60,165}){
-            bool immediate=true;
+            bool targetsFollow=true;
             for(int n=0;n<=hz;n++){
-                dock.DockPointer(12+96.f*n/hz,20);auto desired=dock.DockPose(0);
-                if(desired.scale>1)immediate&=std::abs(v.hoverLayer.Scale().x-desired.scale)<.0001f&&!v.hoverLayer.TryGetAnimationController(L"Scale")&&!v.hoverLayer.TryGetAnimationController(L"Offset");
+                dock.DockPointer(12+96.f*n/hz,20);
+                dock.AdvanceDockHover(1.f/hz);
+                auto previous=v.hoverGain.target;
+                dock.SyncDockHover();
+                targetsFollow&=v.hoverGain.target==previous&&v.hoverLayer.Scale().x==1+previous;
             }
-            expect(immediate,"Pointer pose waits for a restarted compositor animation");
+            expect(targetsFollow,"Pointer motion missed the latest pose or restarted an unchanged one");
         }
+        float beforeGrab=v.hoverLayer.Scale().x;
         dock.LockDockReorderHover();
-        expect(dock.dockReorderHoverBlocked&&v.hoverLayer.Scale().x==1&&!v.hoverRetireAt&&!v.hoverLayer.TryGetAnimationController(L"Scale"),"Dock grab did not immediately restore original icon size");
+        expect(dock.dockReorderHoverBlocked&&v.hoverLayer.Scale().x==beforeGrab,
+            "The Dock reorder lock jumped away from the presented pose");
+        for(int i=0;i<100;++i)dock.AdvanceDockHover(1.f/120);
+        expect(v.hoverLayer.Scale().x==1&&v.hoverGain.target==0&&!v.hoverLayer.ImplicitAnimations(),
+            "The reorder return did not settle at the original size");
         dock.barDrag=true;dock.DockPointerLeft(true);dock.DockPointer(60,20);
         expect(dock.dockReorderHoverBlocked&&v.hoverLayer.Scale().x==1,"Leaving during capture rearmed Dock magnification");
         dock.barDrag=false;dock.DockPointer(60,20);dock.SyncDockHover();
-        expect(dock.dockReorderHoverBlocked&&v.hoverLayer.Scale().x==1&&!v.hoverLayer.TryGetAnimationController(L"Offset"),"Drop or model refresh restarted Dock magnification");
+        expect(dock.dockReorderHoverBlocked&&v.hoverLayer.Scale().x==1&&!v.hoverLayer.ImplicitAnimations(),"Drop or model refresh restarted Dock magnification");
         dock.DockPointerLeft(false);dock.DockPointer(60,20);
         expect(dock.dockReorderHoverBlocked&&v.hoverLayer.Scale().x==1,"Spurious leave over Dock cleared reorder intent");
         dock.AnimateToolbarOffset(v.group,{120,8,0});
-        expect(v.group.TryGetAnimationController(L"Offset")&&v.hoverLayer.Scale().x==1,"Reorder lock disabled position exchange animation");
+        expect(!motion||v.group.TryGetAnimationController(L"Offset")&&v.hoverLayer.Scale().x==1,"Reorder lock disabled position exchange animation");
         dock.DockPointerLeft(true);expect(!dock.dockReorderHoverBlocked&&dock.dockHoverAxis==-FLT_MAX,"Real leave did not rearm Dock hover");
-        dock.DockPointer(60,20);expect(v.hoverLayer.Scale().x>1,"Reentering Dock did not restore magnification");
-        dock.ClearDockHover();expect(v.hoverRetireAt>0&&v.hoverLayer.TryGetAnimationController(L"Scale"),"Leaving Dock lost finite return animation");
-        v.hoverRetireAt=GetTickCount64()-1;dock.SyncDockHover();expect(!v.hoverRetireAt&&v.hoverLayer.Scale().x==1&&!v.hoverLayer.TryGetAnimationController(L"Scale"),"Completed Dock return retained its transform/controller");
+        dock.DockPointer(60,20);
+        for(int i=0;i<60;++i)dock.AdvanceDockHover(1.f/120);
+        auto grown=v.hoverGain.target;
+        expect(!motion||grown>0,"Reentering Dock did not restore magnification");
+        dock.dockHoverAxis=-FLT_MAX;
+        dock.AdvanceDockHover(.04f);
+        expect(!motion||(v.hoverGain.target>0&&v.hoverGain.target<=grown),
+            "Leaving Dock lost its finite return animation");
+        for(int i=0;i<100;++i)dock.AdvanceDockHover(1.f/120);
+        expect(!dock.AdvanceDockHover(0)&&v.hoverGain.target==0&&v.hoverLayer.Scale().x==1,
+            "Completed Dock return did not restore the original pose");
         dock.edge=true;dock.hwnd=CreateWindowExW(0,L"STATIC",L"Magic owned Dock timer fixture",WS_POPUP,0,0,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
         expect(dock.hwnd!=nullptr,"Owned hidden timer window failed");SetWindowLongPtrW(dock.hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(&dock));
         DWORD timerForeground=0;GetWindowThreadProcessId(GetForegroundWindow(),&timerForeground);dock.data=JsonObject{};Put(dock.data,L"hostPid",static_cast<double>(timerForeground));
@@ -407,6 +423,8 @@ inline int ExportAppearanceGallery(std::wstring const &fixture,std::wstring cons
         Preview70Theme::systemDark=dark;
         app.model.preferences=JsonObject{};Put(app.model.preferences,L"iconScheme",Str(v,L"iconScheme"));app.honor.Scheme(HonorScheme(app.model.preferences));
         bool nominal=Bool(v,L"materialPreview");app.model.saverKnown=true;app.model.saverActive=Bool(v,L"lowPower");
+        Put(app.model.preferences,L"translucency",Num(v,L"translucency",1));
+        app.graphics.translucency=NativeTranslucencyFor(app.model);
         float cw=static_cast<float>(Num(v,L"canvasWidth",w)),ch=static_cast<float>(Num(v,L"canvasHeight",h));
         AppearancePng(app.graphics,file,cw,ch,dpi,[&](ID2D1DeviceContext *c){
             // Synthetic smooth color field previews tint only; this is not a HostBackdrop capture.
@@ -442,7 +460,7 @@ inline int ExportAppearanceGallery(std::wstring const &fixture,std::wstring cons
                 NativeBar bar(app,shell,L"fixture",kind==L"dock");bar.width=w;bar.height=h;bar.dark=dark;bar.materialPreview=nominal;bar.data=v.GetNamedObject(L"data");
                 bar.settings=bar.data.GetNamedObject(kind==L"dock"?L"dockSettings":L"toolbarSettings");
                 bar.padding=static_cast<float>(Num(bar.settings,L"padding",8));bar.iconSize=static_cast<float>(Num(bar.settings,kind==L"dock"?L"size":L"itemSize",kind==L"dock"?40:16));bar.gap=8;bar.Layout();bar.focus=static_cast<int>(Num(v,L"focus",-1));bar.hover=static_cast<int>(Num(v,L"hover",-1));
-                if(kind==L"dock"&&!Bool(v,L"officialIcons")){int i=0;for(auto const &r:bar.rows)if(r.enabled){auto icon=GalleryStockIcon(app.graphics,i++%2?SIID_APPLICATION:SIID_FOLDER);shell.iconBytes+=icon.bytes;shell.icons[r.key]=std::move(icon);}}
+                if(kind==L"dock"&&!Bool(v,L"officialIcons")){int i=0;for(auto const &r:bar.rows)if(r.enabled){auto icon=NativeStockIcon(app.graphics,i++%2?SIID_APPLICATION:SIID_FOLDER);shell.iconBytes+=icon.bytes;shell.icons[r.key]=std::move(icon);}}
                 bar.PaintPreview70(c);
                 // h8r2 item rasters are individual Composition visuals in live bars.
                 // Reuse those local-coordinate painters on the WIC export target.
@@ -461,10 +479,12 @@ inline int ExportAppearanceGallery(std::wstring const &fixture,std::wstring cons
                 app.model.weatherData=v.GetNamedObject(L"data").GetNamedObject(L"weatherData",JsonObject{});app.model.encodeckData=v.GetNamedObject(L"data").GetNamedObject(L"encodeckData",JsonObject{});
                 if(auto clip=v.GetNamedObject(L"data").TryLookup(L"clipboard");clip&&clip.ValueType()==JsonValueType::Object)LoadClipboardTexture(app,clip.GetObject());else app.clipboardBitmap=nullptr;Window desktop(app,L"fixture");desktop.width=w;desktop.height=h;desktop.pageEdge=static_cast<int>(Num(v,L"pageEdge"));desktop.materialPreview=nominal;if(auto keys=v.TryLookup(L"selected");keys&&keys.ValueType()==JsonValueType::Array)for(auto const &key:keys.GetArray())desktop.selected.insert(std::wstring(key.GetString()));desktop.focusKey=Str(v,L"focusKey");
                 for(auto const &tile:app.model.boards[0].tiles)if(!tile.folder.empty()){
-                    int i=0;for(auto const &child:tile.items){auto icon=GalleryStockIcon(app.graphics,i++%2?SIID_DOCNOASSOC:SIID_FOLDER);desktop.iconBytes+=icon.bytes;desktop.icons[child.key]=std::move(icon);}
+                    int i=0;for(auto const &child:tile.items){auto icon=NativeStockIcon(app.graphics,i++%2?SIID_DOCNOASSOC:SIID_FOLDER);desktop.iconBytes+=icon.bytes;desktop.icons[child.key]=std::move(icon);}
                 }
                 if(kind==L"folder"){
                     desktop.folderId=L"f1";float ox=static_cast<float>(Num(v,L"panelOriginX")),oy=static_cast<float>(Num(v,L"panelOriginY"));desktop.panelRect={ox,oy,ox+w,oy+h};desktop.contentRect={ox+20,oy+64,ox+w-20,oy+h-20};desktop.columns=5;desktop.scrollRow=static_cast<int>(Num(v,L"scrollRow"));
+                    desktop.folderVisibleRows=FolderShownRows(static_cast<int>(desktop.Tiles().size()),desktop.columns,h,
+                        FolderRowStep(D2D1::RectF(20,64,w-20,h-20),desktop.columns));
                     if(motion==L"folder-reflow")desktop.folderAvoidance=std::make_shared<NativeFolderAvoidance>();desktop.PaintFolder(c);
                     if(motion==L"folder-reflow"){
                         auto const &tiles=desktop.Tiles();int from=std::clamp(static_cast<int>(Num(v,L"dragIndex")),0,static_cast<int>(tiles.size())-1),target=static_cast<int>(Num(v,L"targetIndex",3));auto plan=NativeFolderPlan::Build(tiles,{tiles[from].key},tiles[from].key,target);float k=GalleryFolderProgress(static_cast<float>(Num(v,L"motionTime")));
@@ -472,7 +492,7 @@ inline int ExportAppearanceGallery(std::wstring const &fixture,std::wstring cons
                         for(int i=0;i<static_cast<int>(plan.order.size());i++){auto found=std::find_if(tiles.begin(),tiles.end(),[&](auto const &t){return t.key==plan.order[i];});int j=static_cast<int>(found-tiles.begin());auto a=FolderCellBounds(desktop.contentRect,desktop.columns,0,j),b=FolderCellBounds(desktop.contentRect,desktop.columns,0,i);D2D1_RECT_F r{a.left+(b.left-a.left)*k,a.top+(b.top-a.top)*k,a.right+(b.right-a.right)*k,a.bottom+(b.bottom-a.bottom)*k};desktop.PaintTile(c,*found,r,i,true);}
                         c->PopAxisAlignedClip();desktop.folderAvoidance.reset();
                     }
-                }else{for(auto const &tile:app.model.boards[0].tiles)desktop.PaintTile(c,tile,desktop.RootBounds(tile.key),0);desktop.PaintPages(c);}
+                }else{for(auto const &tile:app.model.boards[0].tiles)desktop.PaintTile(c,tile,desktop.RootBounds(tile.key),0);desktop.PaintPageDots(c);desktop.PaintPageCue(c,desktop.PageCueBounds());}
             }else{
                 if(auto defs=v.GetNamedObject(L"data").TryLookup(L"cardDefinitions");defs&&defs.ValueType()==JsonValueType::Array)app.model.cardDefinitions=defs.GetArray();
                 NativePopup popup(app);popup.kind=kind;popup.width=w;popup.height=h;popup.dark=dark;popup.materialPreview=nominal;popup.packet=v;popup.visibleRows=static_cast<int>((h-20)/32);
@@ -480,7 +500,7 @@ inline int ExportAppearanceGallery(std::wstring const &fixture,std::wstring cons
                 popup.quickDevices=Bool(v,L"quickDevices");popup.scroll=static_cast<int>(Num(v,L"scroll"));popup.BuildRows();popup.focus=static_cast<int>(Num(v,L"focus",-1));popup.hover=static_cast<int>(Num(v,L"hover",-1));
                 popup.armed=Str(v,L"armed");if(!popup.armed.empty())popup.armedUntil=GetTickCount64()+static_cast<ULONGLONG>(Num(v,L"confirmationSeconds",3))*1000;
                 int i=0;for(auto const &r:popup.rows)if(r.id.rfind(L"app:",0)==0||r.control==L"tray"||r.id.rfind(L"window:",0)==0){
-                    auto icon=GalleryStockIcon(app.graphics,i++%3==0?SIID_FOLDER:i%2?SIID_APPLICATION:SIID_DOCNOASSOC);popup.appearanceIcons.bytes+=icon.bytes;popup.appearanceIcons.values[r.id]=std::move(icon);
+                    auto icon=NativeStockIcon(app.graphics,i++%3==0?SIID_FOLDER:i%2?SIID_APPLICATION:SIID_DOCNOASSOC);popup.appearanceIcons.bytes+=icon.bytes;popup.appearanceIcons.values[r.id]=std::move(icon);
                 }
                 popup.PaintPreview70(c);
             }

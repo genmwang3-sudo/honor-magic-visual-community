@@ -9,9 +9,45 @@ namespace MagicCommunity;
 // existing identified window merely failed to activate.
 internal sealed class NativeNotificationWindows
 {
+    internal const string CenterUri = "ms-actioncenter:";
+
     internal static bool HasSource(JsonElement provider,string id,string appId) =>
-        id.Length is >0 and <=128 && appId.Length is >0 and <=512 &&
+        id.Length is >0 and <=128 && appId.Length <=512 &&
         Array(provider,"notifications").Any(n=>Text(n,"id")==id&&Text(n,"appId")==appId);
+
+    internal static string? StandardDestination(string appId)
+    {
+        if (appId.Equals(ApplicationIconIdentity.SettingsApp, StringComparison.OrdinalIgnoreCase))
+            return "ms-settings:";
+        string family = appId.Split('!', 2)[0];
+        if (appId.Length == 0 || appId.StartsWith("Windows.SystemToast.", StringComparison.OrdinalIgnoreCase) ||
+            family.Equals("ShellExperienceHost_cw5n1h2txyewy", StringComparison.OrdinalIgnoreCase) ||
+            family.Equals("Microsoft.Windows.ShellExperienceHost_cw5n1h2txyewy", StringComparison.OrdinalIgnoreCase) ||
+            BrowserSource(appId, default, []))
+            return CenterUri;
+        return null;
+    }
+
+    internal static bool BrowserSource(string appId,JsonElement snapshot,IEnumerable<string> targets)
+    {
+        // Browser notifications may have a site-specific activation that only
+        // Windows can dispatch. The listener has the sender, not that action.
+        string family=appId.Split('!',2)[0];
+        if(ApplicationIconIdentity.BrowserExecutable(family)||ApplicationIconIdentity.BrowserExecutable(family+".exe")||
+            family.Equals("MicrosoftEdge",StringComparison.OrdinalIgnoreCase)||
+            family.Equals("MSEdge",StringComparison.OrdinalIgnoreCase)||
+            family.StartsWith("MSEdge.",StringComparison.OrdinalIgnoreCase)||
+            family.StartsWith("Microsoft.MicrosoftEdge.",StringComparison.OrdinalIgnoreCase)||
+            family.StartsWith("Chrome.",StringComparison.OrdinalIgnoreCase)||
+            family.StartsWith("Firefox-",StringComparison.OrdinalIgnoreCase)||
+            family.Equals("org.mozilla.firefox",StringComparison.OrdinalIgnoreCase))
+            return true;
+        bool Browser(string path) => ApplicationIconIdentity.BrowserExecutable(path) ||
+            ApplicationIconIdentity.DedicatedBrowserApp(path, appId);
+        return targets.Any(Browser)||appId.Length>0&&
+            Array(snapshot,"windows").Any(window=>appId.Equals(Text(window,"aumid"),StringComparison.OrdinalIgnoreCase)&&
+                                                   Browser(Text(window,"executable")));
+    }
     private readonly Dictionary<string,long> recent = new(StringComparer.Ordinal);
     private long sequence;
     private readonly object gate = new();
@@ -78,6 +114,35 @@ internal sealed class NativeNotificationWindows
             .OrderByDescending(w=>Flag(w,"focused")).ThenByDescending(w=>order.GetValueOrDefault(Text(w,"id")))
             .ThenBy(w=>Flag(w,"minimized")).ThenBy(w=>Text(w,"id"),StringComparer.Ordinal).FirstOrDefault();
     }
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    private static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string className,string? title);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    private static extern uint RegisterWindowMessage(string name);
+    [DllImport("user32.dll")]
+    private static extern bool PostMessageW(IntPtr window,uint message,IntPtr w,IntPtr l);
+
+    internal static bool RequestQqTrayRegistration(string executable)
+    {
+        if(!System.IO.Path.IsPathFullyQualified(executable) || !IsQq("",[executable]))return false;
+        uint created=RegisterWindowMessage("TaskbarCreated");
+        if(created==0)return false;
+        bool sent=false;
+        IntPtr window=IntPtr.Zero;
+        for(int i=0;i<128;i++){
+            window=FindWindowEx(IntPtr.Zero,window,"Electron_NotifyIconHostWindow",null);
+            if(window==IntPtr.Zero)break;
+            GetWindowThreadProcessId(window,out uint pid);
+            try{
+                using var process=System.Diagnostics.Process.GetProcessById(checked((int)pid));
+                if(!string.Equals(process.MainModule?.FileName,executable,StringComparison.OrdinalIgnoreCase))continue;
+                GetWindowThreadProcessId(window,out uint current);
+                if(current==pid)sent |= PostMessageW(window,created,IntPtr.Zero,IntPtr.Zero);
+            }
+            catch(Exception error) when(error is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or OverflowException){}
+        }
+        return sent;
+    }
+
     internal static string? QqTrayIcon(JsonElement tray,IEnumerable<string> executableTargets)
         => ResidentTrayIcon("QQ",tray,executableTargets);
     internal static string? ResidentTrayIcon(string appId,JsonElement tray,IEnumerable<string> executableTargets)
@@ -101,17 +166,23 @@ internal sealed class NativeNotificationWindows
     }
     // Bounded observation after a user action only. No background polling, no
     // second launch, and never manufacture success from a posted tray callback.
-    internal async Task<JsonElement> WaitForWindow(string appId,IEnumerable<string> targets,
+    internal Task<JsonElement> WaitForWindow(string appId,IEnumerable<string> targets,
         Func<Task<JsonElement>> snapshot,Func<int,Task> delay,Func<JsonElement,string>? windowAppId=null)
     {
-        var paths=targets.ToArray();var timer=System.Diagnostics.Stopwatch.StartNew();
+        var paths=targets.ToArray();
+        return WaitForSelectedWindow(snapshot,delay,current=>Find(appId,current,paths,windowAppId));
+    }
+    internal static async Task<JsonElement> WaitForSelectedWindow(Func<Task<JsonElement>> snapshot,
+        Func<int,Task> delay,Func<JsonElement,JsonElement> select)
+    {
+        var timer=System.Diagnostics.Stopwatch.StartNew();
         for(int attempt=0;attempt<8;attempt++){
             if(attempt>0)await delay(150);
             var remaining=TimeSpan.FromMilliseconds(1600)-timer.Elapsed;
             if(remaining<=TimeSpan.Zero)break;
             JsonElement current;
             try {current=await snapshot().WaitAsync(remaining);}catch(TimeoutException){break;}
-            var target=Find(appId,current,paths,windowAppId);
+            var target=select(current);
             if(target.ValueKind==JsonValueKind.Object)return target;
         }
         return default;

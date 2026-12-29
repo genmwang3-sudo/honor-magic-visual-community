@@ -7,6 +7,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../../src/MagicCommunity/HonorPerformance.cs" Link="HonorPerformance.cs" />
+    <Compile Include="../../../src/MagicCommunity/HonorSensorHost.cs" Link="HonorSensorHost.cs" />
+    <Compile Include="../../../src/MagicCommunity/HonorPcManager.cs" Link="HonorPcManager.cs" />
     <Compile Include="../../../src/MagicCommunity/NativeTrayOrder.cs" Link="NativeTrayOrder.cs" />
     <Compile Include="../../../src/MagicCommunity/NativeWeatherForecast.cs" Link="NativeWeatherForecast.cs" />
     <Compile Include="../../../src/MagicCommunity/NotificationPlacementPreferences.cs" Link="NotificationPlacementPreferences.cs" />
@@ -16,16 +19,42 @@
     <Compile Include="../../../src/MagicCommunity/NativeAcceptancePolicy.cs" Link="NativeAcceptancePolicy.cs" />
     <Compile Include="../../../src/MagicCommunity/InstalledProfileDirectories.cs" Link="InstalledProfileDirectories.cs" />
     <Compile Include="../../../src/MagicCommunity/NativeSystemBarDefaults.cs" Link="NativeSystemBarDefaults.cs" />
+    <Compile Include="../../../src/MagicCommunity/NativeDockPin.cs" Link="NativeDockPin.cs" />
     <Compile Include="../../../src/MagicCommunity/NativeSystemClient.cs" Link="NativeSystemClient.cs" />
+    <Compile Include="../../../src/MagicCommunity/NativeMediaEndpoints.cs" Link="NativeMediaEndpoints.cs" />
+    <Compile Include="../../../src/MagicCommunity/NativeThemeChange.cs" Link="NativeThemeChange.cs" />
     <Compile Include="../../../src/MagicCommunity/NativeSystemPresentation.cs" Link="NativeSystemPresentation.cs" />
+    <Compile Include="../../../src/MagicCommunity/NativeNetworkConnection.cs" Link="NativeNetworkConnection.cs" />
+    <Compile Include="../../../src/MagicCommunity/CommunitySettingsDock.cs" Link="CommunitySettingsDock.cs" />
+    <Compile Include="../../../src/MagicCommunity/ComputerBrand.cs" Link="ComputerBrand.cs" />
     <Compile Include="../../../src/MagicCommunity/NativeToolbarLyrics.cs" Link="NativeToolbarLyrics.cs" />
     <Compile Include="../../../src/MagicCommunity/NativeMusicCardProjection.cs" Link="NativeMusicCardProjection.cs" />
     <Compile Include="../../../src/MagicCommunity/ApplicationIconIdentity.cs" Link="ApplicationIconIdentity.cs" />
     <Compile Include="../../../src/MagicCommunity/NativeToolbarMusic.cs" Link="NativeToolbarMusic.cs" />
+    <Compile Include="../../../src/MagicCommunity/NativeToolbarMusicWidth.cs" Link="NativeToolbarMusicWidth.cs" />
+    <Compile Include="../../../src/MagicCommunity/NativeMediaCardTransport.cs" Link="NativeMediaCardTransport.cs" />
+    <Compile Include="../../../src/MagicCommunity/NativeApplicationAudio.cs" Link="NativeApplicationAudio.cs" />
+    <Compile Include="../../../src/MagicCommunity/NativeApplicationAudioPin.cs" Link="NativeApplicationAudioPin.cs" />
+    <Compile Include="../../../src/MagicCommunity/NativeApplicationAudioDock.cs" Link="NativeApplicationAudioDock.cs" />
+    <Compile Include="../../../src/MagicCommunity/NativeApplicationAudioPanel.cs" Link="NativeApplicationAudioPanel.cs" />
+    <Compile Include="../../../src/MagicCommunity/NativeApplicationAudioActions.cs" Link="NativeApplicationAudioActions.cs" />
+    <Compile Include="../../../src/MagicCommunity/NativeApplicationAudioObserver.cs" Link="NativeApplicationAudioObserver.cs" />
+    <Compile Include="../../../src/MagicCommunity/NativeApplicationAudioDemand.cs" Link="NativeApplicationAudioDemand.cs" />
+    <Compile Include="../../../src/MagicCommunity/NativeApplicationAudioWindows.cs" Link="NativeApplicationAudioWindows.cs" />
+    <Compile Include="../../../src/MagicCommunity/NativeApplicationAudioDisclosure.cs" Link="NativeApplicationAudioDisclosure.cs" />
     <Compile Include="../../../src/MagicCommunity/NativeSystemPresentationSession.cs" Link="NativeSystemPresentationSession.cs" />
     <Compile Include="../../../src/MagicCommunity/NativeInputNotice.cs" Link="NativeInputNotice.cs" />
+    <Compile Include="../../../src/MagicCommunity/NativeSystemUiInputHints.cs" Link="NativeSystemUiInputHints.cs" />
     <Compile Include="../../../src/MagicCommunity/NativeTaskbarLease.cs" Link="NativeTaskbarLease.cs" />
+    <Compile Include="../../../src/MagicCommunity/NativeTaskbarProcessIdentity.cs" Link="NativeTaskbarProcessIdentity.cs" />
   <Compile Include="../../../src/MagicCommunity/NativeSystemPanel.cs" Link="NativeSystemPanel.cs" />
+  <Compile Include="../../../src/MagicCommunity/NativeSystemPanel.Notifications.cs" Link="NativeSystemPanel.Notifications.cs" />
+  <Compile Include="../../../src/MagicCommunity/NativeNotificationQuiet.cs" Link="NativeNotificationQuiet.cs" />
+  <Compile Include="../../../src/MagicCommunity/NativeSystemPanel.Network.cs" Link="NativeSystemPanel.Network.cs" />
+  <Compile Include="../../../src/MagicCommunity/NativeSystemPanel.ControlCenter.cs" Link="NativeSystemPanel.ControlCenter.cs" />
+  <Compile Include="../../../src/MagicCommunity/NativeControlCenter.cs" Link="NativeControlCenter.cs" />
+  <Compile Include="../../../src/MagicCommunity/NativeScreenSnip.cs" Link="NativeScreenSnip.cs" />
+  <Compile Include="../../../src/MagicCommunity/NativeMobileHotspot.cs" Link="NativeMobileHotspot.cs" />
   <Compile Include="../../../src/MagicCommunity/NativeNotificationWindows.cs" Link="NativeNotificationWindows.cs" />
   </ItemGroup>
 </Project>

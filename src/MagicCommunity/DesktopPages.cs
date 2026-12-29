@@ -4,6 +4,12 @@ namespace MagicCommunity;
 
 public sealed class DesktopPage
 {
+    internal DesktopPage WithGrid(DesktopGrid grid)
+    {
+        var view=(DesktopPage)MemberwiseClone();
+        view.Grid=grid;
+        return view;
+    }
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public DesktopGrid Grid { get; set; } = new();
 }
@@ -32,7 +38,7 @@ public static class DesktopPages
     {
         var pages=board.Pages!;
         if(pages.Count==0||pages.Count>MaximumPages||pages.Any(page=>page is null||page.Grid is null)||!pages.Any(page=>page.Id==board.ActivePageId))throw new InvalidDataException("桌面分页结构无效。");
-        foreach(var box in board.Boxes.Where(box=>box.Columns==2&&box.Rows==4)){box.Columns=4;box.Rows=2;}
+        foreach(var box in board.Boxes.Where(box=>box.Columns==2&&box.Rows==4&&box.CoverLayout is null)){box.Columns=4;box.Rows=2;}
         var expected=DesktopGridActions.Expected(board);
         var prior=new Dictionary<string,(DesktopPage? Page,GridRect Rect)>(StringComparer.Ordinal);
         foreach(var page in pages)foreach(var row in page.Grid.Placements)prior.TryAdd(row.Key,(page,row.Value));
@@ -47,7 +53,7 @@ public static class DesktopPages
                 if(expected.TryGetValue(row.Key,out var size)&&row.Value is {} rect&&rect.W==size.W&&rect.H==size.H&&!placed.Contains(row.Key)&&DesktopGridActions.CanFit(page.Grid,rect))
                 {page.Grid.Placements.Add(row.Key,rect);placed.Add(row.Key);}
         }
-        foreach(var row in expected.Where(row=>!placed.Contains(row.Key)).OrderByDescending(row=>row.Value.W*row.Value.H))
+        foreach(var row in expected.Where(row=>!placed.Contains(row.Key)).OrderByDescending(row=>(long)row.Value.W*row.Value.H))
         {
             var old=prior.GetValueOrDefault(row.Key);
             var candidates=new[]{old.Page,pages.Single(page=>page.Id==board.ActivePageId)}.Where(page=>page is not null).Cast<DesktopPage>().Concat(pages).Distinct().ToArray();
@@ -63,11 +69,11 @@ public static class DesktopPages
     public static void Validate(Board board)
     {
         var pages=board.Pages!;var ids=new HashSet<string>(StringComparer.Ordinal);
-        if(pages.Count is <1 or >MaximumPages||(!board.Paged&&pages.Count!=1)||board.Unplaced is null)throw new InvalidDataException("桌面分页数量无效。");
+        if(pages.Count is <1 or >MaximumPages||pages.Any(page=>page is null||page.Grid is null)||(!board.Paged&&pages.Count!=1)||board.Unplaced is null)throw new InvalidDataException("桌面分页数量无效。");
         var expected=DesktopGridActions.Expected(board);var seen=new HashSet<string>(StringComparer.Ordinal);
         foreach(var page in pages)
         {
-            if(page is null||string.IsNullOrWhiteSpace(page.Id)||!ids.Add(page.Id)||page.Grid is not {} grid||grid.Columns is <1 or >128||grid.Rows is <1 or >128||grid.FoldersOnly||!grid.NativeInitialized||grid.Placements is null)throw new InvalidDataException("桌面页网格无效。");
+            if(page is null||string.IsNullOrWhiteSpace(page.Id)||!ids.Add(page.Id)||page.Grid is not {} grid||grid.Columns<1||grid.Rows<1||grid.FoldersOnly||!grid.NativeInitialized||grid.Placements is null)throw new InvalidDataException("桌面页网格无效。");
             if(grid.Columns!=pages[0].Grid.Columns||grid.Rows!=pages[0].Grid.Rows)throw new InvalidDataException("同一屏幕的页面尺寸不一致。");
             foreach(var row in grid.Placements)if(row.Value is not {} rect||!expected.TryGetValue(row.Key,out var size)||rect.W!=size.W||rect.H!=size.H||!seen.Add(row.Key)||!DesktopGridActions.CanFit(grid,rect,row.Key))throw new InvalidDataException("分页网格重叠、越界或重复。");
         }
@@ -121,8 +127,10 @@ public static class DesktopPages
         var rects=keys.Select((key,i)=>sourceFolder is null?source.Grid.Placements[key]:new GridRect(i%columns,i/columns,1,1)).ToArray();
         var origin=rects[Array.IndexOf(keys,anchor)];
         var ignore=keys.ToHashSet(StringComparer.Ordinal);
-        bool Fits(int cx,int cy)=>rects.All(rect=>{var r=rect with{X=cx+rect.X-origin.X,Y=cy+rect.Y-origin.Y};return r.X>=0&&r.Y>=0&&r.X+r.W<=target.Grid.Columns&&r.Y+r.H<=target.Grid.Rows&&target.Grid.Placements.All(row=>ignore.Contains(row.Key)||!UnifiedDesktopGrid.Overlap(r,row.Value));});
-        var slot=Enumerable.Range(0,target.Grid.Rows).SelectMany(cy=>Enumerable.Range(0,target.Grid.Columns).Select(cx=>(X:cx,Y:cy))).OrderBy(point=>Math.Pow((double)point.X-x,2)+Math.Pow((double)point.Y-y,2)).FirstOrDefault(point=>Fits(point.Item1,point.Item2),(-1,-1));
+        var members=rects.Select(rect=>rect with{X=rect.X-origin.X,Y=rect.Y-origin.Y}).ToArray();
+        var point=DesktopGridSearch.Nearest(target.Grid.Columns,target.Grid.Rows,members,
+            target.Grid.Placements.Where(row=>!ignore.Contains(row.Key)).Select(row=>row.Value),x,y);
+        var slot=point??(-1,-1);
         if(slot.Item1<0)throw new LayoutEditException("目标页面没有足够空位，原位置已保留。");
         if(sourceFolder is not null)foreach(var item in items!){board.Boxes.Single(box=>box.Id==sourceFolder).Items.Remove(item);board.RootItems.Add(item);}
         for(int i=0;i<keys.Length;i++){Forget(board,keys[i]);target.Grid.Placements[keys[i]]=rects[i] with{X=slot.Item1+rects[i].X-origin.X,Y=slot.Item2+rects[i].Y-origin.Y};}

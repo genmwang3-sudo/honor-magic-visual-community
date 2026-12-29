@@ -11,46 +11,78 @@ internal sealed class NotificationSessionLease : IDisposable
 {
     private const string Quiet = "Microsoft.QuietHoursProfile.AlarmsOnly";
     private readonly string journal;
+    private readonly Action<string, object> log;
     private Process? guard;
     private EventWaitHandle? restore;
-    private bool attempted, disposed, recovered;
-    internal string Status { get; private set; } = "";
+    private readonly object requests = new();
+    private readonly TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal Task Released => released.Task;
+    private (bool Silence, int RendererPid)? desired;
+    private bool running, disposed, recovered, restorePending;
+    private int guardRendererPid;
     private sealed record LeaseRecord(int Pid, long Created, string Original, bool Active);
 
-    internal NotificationSessionLease(string root) =>
-        journal = Path.Combine(root, "runtime/desktop/notification-session-lease.json");
-
-    internal void Update(bool access, int rendererPid)
+    internal NotificationSessionLease(string root, Action<string, object> log)
     {
-        if (disposed) return;
+        journal = Path.Combine(root, "runtime/desktop/notification-session-lease.json");
+        this.log = log;
+    }
+
+    internal void Request(bool silence, int rendererPid)
+    {
+        lock (requests)
+        {
+            if (disposed || desired == (silence, rendererPid)) return;
+            desired = (silence, rendererPid);
+            StartWorker();
+        }
+    }
+
+    private void StartWorker()
+    {
+        if (running) return;
+        var worker = new Thread(ApplyRequests) { IsBackground = true, Name = "Magic notification banner route" };
+        worker.SetApartmentState(ApartmentState.STA);
+        running = true;
+        worker.Start();
+    }
+
+    private void ApplyRequests()
+    {
+        while (true)
+        {
+            (bool Silence, int RendererPid) request;
+            lock (requests) request = desired!.Value;
+            try { Apply(request.Silence, request.RendererPid); }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            { log("notification_route_unavailable", new { request.Silence, error = error.GetType().Name, error.HResult }); }
+            lock (requests)
+            {
+                if (request != desired) continue;
+                running = false;
+                if (disposed) released.TrySetResult();
+                return;
+            }
+        }
+    }
+
+    private void Apply(bool silence, int rendererPid)
+    {
+        if (guard is not null && (!silence || rendererPid != guardRendererPid || restorePending || guard.HasExited))
+            if (!Release()) return;
         if (!recovered)
         {
-            try { RecoverStaleLease(); recovered = true; }
-            catch (Exception error) { Status = "上次通知设置尚未恢复：" + error.Message; return; }
+            RecoverStaleLease();
+            recovered = true;
         }
-        if (guard is { HasExited: true })
-        {
-            Release();
-            Status = "通知恢复守护已结束；本次会话不再自动切换勿扰。";
-        }
-        if (!access)
-        {
-            Release();
-            Status = "通知监听未获授权，Windows 通知横幅保持原设置。";
-            return;
-        }
-        if (attempted || rendererPid == 0) return;
-        attempted = true;
+        if (!silence || rendererPid == 0 || guard is not null) return;
+
         try
         {
             string original = Profile();
             if (original is not ("Microsoft.QuietHoursProfile.Unrestricted" or "Microsoft.QuietHoursProfile.PriorityOnly" or Quiet))
                 throw new InvalidDataException("Windows 返回了未知的勿扰模式。");
-            if (original == Quiet)
-            {
-                Status = "Windows 勿扰已开启；退出社区桌面时保留原设置。";
-                return;
-            }
+            if (original == Quiet) return;
             using var adapter = Process.GetCurrentProcess();
             using var renderer = Process.GetProcessById(rendererPid);
             var record = new LeaseRecord(adapter.Id, adapter.StartTime.ToFileTimeUtc(), original, true);
@@ -64,15 +96,15 @@ internal sealed class NotificationSessionLease : IDisposable
                 record.Created.ToString(), renderer.Id.ToString(), renderer.StartTime.ToFileTimeUtc().ToString(),
                 id + "-restore", id + "-ready", original }) start.ArgumentList.Add(argument);
             guard = Process.Start(start) ?? throw new IOException("通知恢复守护未能启动。");
+            guardRendererPid = rendererPid;
             using var ended = new ProcessWaitHandle(guard);
             int result = WaitHandle.WaitAny(new WaitHandle[] { ready, ended }, 2000);
             if (result != 0) throw new IOException("Windows 未接受临时勿扰会话。");
-            Status = "Windows 通知横幅已临时静音，退出社区桌面后恢复。";
         }
-        catch (Exception error)
+        catch
         {
             Release();
-            Status = "临时勿扰未启用：" + error.Message;
+            throw;
         }
     }
 
@@ -94,20 +126,37 @@ internal sealed class NotificationSessionLease : IDisposable
         if (Profile() == Quiet) Profile(old.Original);
         StateStore.AtomicWrite(journal, JsonSerializer.Serialize(old with { Active = false }), null);
     }
-    private void Release()
+    private bool Release()
     {
-        if (guard is null) { restore?.Dispose(); restore = null; return; }
+        if (guard is null) { restore?.Dispose(); restore = null; return true; }
+        restorePending = true;
         restore?.Set();
-        if (guard.WaitForExit(2000) && guard.ExitCode == 0)
+        // A timed-out guard retains ownership until it exits. Overlapping guards
+        // could restore the temporary profile as though it were the original one.
+        if (!guard.WaitForExit(2000))
         {
-            try
-            {
-                var old = JsonSerializer.Deserialize<LeaseRecord>(File.ReadAllText(journal));
-                if (old is not null) StateStore.AtomicWrite(journal, JsonSerializer.Serialize(old with { Active = false }), null);
-            }
-            catch (Exception error) { Debug.WriteLine(error); }
+            log("notification_restore_pending", new { });
+            return false;
         }
-        guard.Dispose(); guard = null; restore?.Dispose(); restore = null;
+        int exitCode = guard.ExitCode;
+        bool restored = exitCode == 0;
+        guard.Dispose();
+        guard = null;
+        guardRendererPid = 0;
+        restore?.Dispose();
+        restore = null;
+        restorePending = false;
+        if (restored)
+        {
+            var old = JsonSerializer.Deserialize<LeaseRecord>(File.ReadAllText(journal));
+            if (old is not null) StateStore.AtomicWrite(journal, JsonSerializer.Serialize(old with { Active = false }), null);
+        }
+        else
+        {
+            recovered = false;
+            log("notification_restore_unavailable", new { exitCode });
+        }
+        return restored;
     }
     private static string Profile(string? set = null)
     {
@@ -131,5 +180,15 @@ internal sealed class NotificationSessionLease : IDisposable
         [PreserveSig] int Get(out IntPtr value);
         [PreserveSig] int Set([MarshalAs(UnmanagedType.LPWStr)] string value);
     }
-    public void Dispose() { if (disposed) return; disposed = true; Release(); }
+    public void Dispose()
+    {
+        lock (requests)
+        {
+            if (disposed) return;
+            disposed = true;
+            if (desired is null) { released.TrySetResult(); return; }
+            desired = (false, 0);
+            StartWorker();
+        }
+    }
 }

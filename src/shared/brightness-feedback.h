@@ -11,7 +11,7 @@ inline constexpr std::uint32_t BrightnessFeedbackWindowMs = 2000;
 inline bool RecentBrightnessInput(std::uint32_t now, std::uint32_t last, bool known) {
     return known && static_cast<std::uint32_t>(now-last) <= BrightnessFeedbackWindowMs;
 }
-struct BrightnessFeedbackCursor {
+struct LevelFeedbackCursor {
     std::wstring lastKey;
     bool Consume(std::wstring const &key, double timestamp, std::uint64_t now, bool allowed) {
         if(key.empty() || key==lastKey)return false;

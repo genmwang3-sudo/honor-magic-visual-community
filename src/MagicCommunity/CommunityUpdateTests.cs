@@ -15,6 +15,8 @@ internal static class CommunityUpdateTests
         using(var cancelled=new CancellationTokenSource()){cancelled.Cancel();try{source.Check(cancelled.Token).GetAwaiter().GetResult();throw new Exception("cancel ignored");}catch(OperationCanceledException){Expect(true,"source cancellation");}}
         CheckGitHub(Expect);
         CheckDualSource(Expect);
+        CheckInterconnect(Expect);
+        CommunityContactWindow.CheckContact(output,Expect);
         var release=new CommunityRelease("test-only.1","新增：检查更新窗口\n优化：通知折叠与连续滑动\n修复：所有内容均为离屏测试数据",new("https://github.com/fixture/project/releases/tag/test"));
         CommunityUpdateWindow.ValidateRelease(release);Expect(true,"valid HTTPS GitHub release");
         foreach(string url in new[]{"http://github.com/a/b","https://github.com.evil.test/a","file:///C:/test.exe","https://user@github.com/a/b"}){
@@ -76,6 +78,63 @@ internal static class CommunityUpdateTests
             catch(OperationCanceledException){expect(cancelledCalls==1,"caller cancellation never starts fallback");}
         }
     }
+    private static void CheckInterconnect(Action<bool,string> expect)
+    {
+        const string feed = """
+            <feed xmlns="http://www.w3.org/2005/Atom">
+                <entry><link href="https://github.com/littletaro97-arch/magic-interconnect-android/releases/tag/v0.4.9"/></entry>
+                <entry><link href="https://github.com/littletaro97-arch/magic-interconnect-android/releases/tag/v0.4.10"/></entry>
+                <entry><link href="https://github.com/other/repo/releases/tag/v99.0.0"/></entry>
+                <entry><link href="https://github.com/littletaro97-arch/magic-interconnect-android/releases/tag/..%2F99.0.0"/></entry>
+            </feed>
+            """;
+        int requests = 0;
+        InterconnectRelease? Probe(HttpStatusCode api, string json, string atom = feed, HttpStatusCode feedStatus = HttpStatusCode.OK)
+        {
+            requests = 0;
+            using var http = new HttpClient(new Handler((request, token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                requests++;
+                expect(request.Method == HttpMethod.Get && request.Headers.Authorization is null, "interconnect checks public metadata only");
+                if (requests == 1)
+                {
+                    expect(request.RequestUri?.AbsoluteUri ==
+                        "https://api.github.com/repos/littletaro97-arch/magic-interconnect-android/releases?per_page=100&page=1",
+                        "interconnect is pinned to the Android repository");
+                    return Task.FromResult(new HttpResponseMessage(api) { Content = new StringContent(json) });
+                }
+                expect(requests == 2 && request.RequestUri == GitHubInterconnectUpdates.FeedUrl, "fallback reads only the same repository feed");
+                return Task.FromResult(new HttpResponseMessage(feedStatus) { Content = new StringContent(atom) });
+            }));
+            return GitHubInterconnectUpdates.Check(CancellationToken.None, http).GetAwaiter().GetResult();
+        }
+
+        const string releases = """
+            [{"tag_name":"v0.4.9","prerelease":false},{"tag_name":"v0.4.10","prerelease":true,"html_url":"https://other.invalid"},
+             {"tag_name":"v99.0.0","draft":true},{"tag_name":"invalid"}]
+            """;
+        var latest = Probe(HttpStatusCode.OK, releases);
+        expect(requests == 1 && latest is { Version: "v0.4.10", Prerelease: true } &&
+            latest.Page.AbsoluteUri == "https://github.com/littletaro97-arch/magic-interconnect-android/releases/tag/v0.4.10",
+            "real prerelease flag and numeric ordering are kept with a safe link");
+        expect(Probe(HttpStatusCode.OK, "[]") is null && requests == 1, "empty release list stays empty");
+        expect(Probe(HttpStatusCode.Forbidden, "{}") is { Version: "v0.4.10", Prerelease: false } && requests == 2,
+            "rate limited checks use the public feed and ignore foreign links");
+        try
+        {
+            Probe(HttpStatusCode.Forbidden, "{}", "<!DOCTYPE feed []>" + feed);
+            throw new InvalidOperationException("DTD accepted in release feed");
+        }
+        catch (HttpRequestException) { expect(true, "XML document types are rejected"); }
+        try
+        {
+            Probe(HttpStatusCode.Forbidden, "{}", feedStatus: HttpStatusCode.ServiceUnavailable);
+            throw new InvalidOperationException("Failed releases reported as success");
+        }
+        catch (HttpRequestException) { expect(true, "both unavailable sources give a retryable error"); }
+    }
+
     private static void CheckGitHub(Action<bool,string> expect)
     {
         static object Release(string tag,bool draft=false,bool prerelease=false,string notes="更新说明")=>new{tag_name=tag,draft,prerelease,body=notes,html_url="https://untrusted.invalid/releases",assets=new[]{new{browser_download_url="https://untrusted.invalid/installer.exe"}}};
@@ -103,9 +162,12 @@ internal static class CommunityUpdateTests
         expect(Probe(List(Release("0.4.0",prerelease:true)),"0.3.9").State==CommunityUpdateState.NoRelease,"stable channel respects GitHub prerelease flag");
         expect(Probe(List(Release("9.0.0",draft:true),Release("nonsense"))).State==CommunityUpdateState.NoRelease,"drafts and unsupported tags are not offered");
         expect(Probe(List(Release("0.3.9-preview.16+new-build"))).State==CommunityUpdateState.Latest,"build metadata does not trigger an update");
+        expect(Probe(List(Release("v0.6.6.1"),Release("v0.6.6")),"0.6.6").Release?.Version=="v0.6.6.1","Windows revision is an update to the base release");
+        expect(Probe(List(Release("v0.6.6")),"0.6.6.1").State==CommunityUpdateState.Latest,"base release cannot downgrade a Windows revision");
+        expect(Probe(List(Release("v0.6.6.0")),"0.6.6").State==CommunityUpdateState.Latest,"zero revision equals the base release");
         foreach(var pair in new[]{("1.0.0-alpha","1.0.0-alpha.1"),("1.0.0-alpha.1","1.0.0-alpha.beta"),("1.0.0-alpha.beta","1.0.0-beta"),("1.0.0-beta.2","1.0.0-beta.11"),("1.0.0-rc.1","1.0.0"),("9.0.0","10.0.0"),("1.99999999999999999999.0","1.100000000000000000000.0")})
             expect(GitHubReleaseVersion.Parse(pair.Item1)!.CompareTo(GitHubReleaseVersion.Parse(pair.Item2))<0,"SemVer precedence "+pair);
-        foreach(string tag in new[]{"","v","1.0","01.0.0","1.0.0-01","1.0.0-","1.0.0+","1.0.0+a..b","1.0.0-../x"," 1.0.0","1.0.0.1",new string('1',81)})
+        foreach(string tag in new[]{"","v","1.0","01.0.0","1.0.0-01","1.0.0-","1.0.0+","1.0.0+a..b","1.0.0-../x"," 1.0.0","1.0.0.01","1.0.0.1.2",new string('1',81)})
             expect(GitHubReleaseVersion.Parse(tag) is null,"invalid version rejected "+tag);
         foreach(var code in new[]{HttpStatusCode.NotFound,HttpStatusCode.Forbidden,HttpStatusCode.TooManyRequests,HttpStatusCode.Found,HttpStatusCode.InternalServerError})
         {

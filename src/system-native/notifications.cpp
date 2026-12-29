@@ -1,5 +1,6 @@
 #include "providers.h"
 #include "notification-removal.h"
+#include <algorithm>
 #include <appmodel.h>
 #include <fstream>
 #include <filesystem>
@@ -30,10 +31,29 @@ struct NotificationProvider::Impl
     ULONGLONG nextPoll = 0;
     uint64_t polls = 0;
     std::string fingerprint;
+    JsonObject polledSnapshot{nullptr};ULONGLONG polledAt=0;
+    struct Source {
+        NotificationIdentity identity;
+        winrt::Windows::ApplicationModel::AppInfo app{nullptr};
+        bool appInfoUnavailable = false;
+    };
+    static Source ReadSource(UserNotification const &value)
+    {
+        // These two fields must succeed before optional source metadata is read.
+        Source result{{value.Id(), value.CreationTime().time_since_epoch().count(), L""}};
+        try { result.app = value.AppInfo(); }
+        catch (winrt::hresult_error const &error) {
+            if (error.code() != E_NOTIMPL) throw;
+            result.appInfoUnavailable = true;
+        }
+        // Do not turn a failure of AppUserModelId (or any other getter) into
+        // the specific get_AppInfo compatibility case.
+        if (result.app) result.identity.app = result.app.AppUserModelId();
+        return result;
+    }
     static NotificationIdentity Identity(UserNotification const &value)
     {
-        auto app = value.AppInfo();
-        return {value.Id(), value.CreationTime().time_since_epoch().count(), app ? std::wstring(app.AppUserModelId()) : L""};
+        return ReadSource(value).identity;
     }
     std::vector<NotificationIdentity> Snapshot()
     {
@@ -44,6 +64,7 @@ struct NotificationProvider::Impl
     }
     JsonObject RemoveSnapshot(std::vector<NotificationIdentity> const &targets)
     {
+        polledSnapshot=nullptr;
         auto result = RemoveNotificationSnapshot(targets, [&](uint32_t id) -> NotificationLookup {
             try { auto value = listener.GetNotification(id); return {value ? std::optional(Identity(value)) : std::nullopt}; }
             catch (winrt::hresult_error const &e) { if(e.code()==E_OUTOFMEMORY)throw; return {{},e.code().value}; }
@@ -72,6 +93,7 @@ struct NotificationProvider::Impl
         std::string{}.swap(fingerprint);
         changed.revoke();
         offered.clear();
+        polledSnapshot=nullptr;polledAt=0;
         listener = nullptr;
     }
     ~Impl()
@@ -219,7 +241,7 @@ JsonObject NotificationProvider::Status()
     Flag(result, L"authorizationRequested", false);
     return result;
 }
-JsonObject NotificationProvider::Read()
+JsonObject NotificationProvider::Read(bool forceLive)
 {
     auto status = Status();
     JsonArray rows;
@@ -229,30 +251,75 @@ JsonObject NotificationProvider::Read()
         status.Insert(L"notifications", rows);
         return status;
     }
+    // The fallback poll already read and fingerprinted this snapshot. Deliver
+    // that receipt once instead of issuing a second WinRT enumeration before
+    // the UI can show it. Access is rechecked above; removals invalidate it.
+    if(!forceLive&&impl->polledSnapshot&&GetTickCount64()-impl->polledAt<=impl->EffectiveInterval()){
+        auto cached=impl->polledSnapshot;impl->polledSnapshot=nullptr;
+        for(auto const &entry:impl->Health())cached.Insert(entry.Key(),entry.Value());
+        return cached;
+    }
+    impl->polledSnapshot=nullptr;
     auto all =
         Await(impl->listener.GetNotificationsAsync(NotificationKinds::Toast), impl->state, GetTickCount64() + 4000);
+    // WinRT enumeration order can vary. Keep the newest entries even when
+    // the transport size or record count trims the snapshot.
+    std::vector<std::pair<int64_t, UserNotification>> newest;
+    newest.reserve(all.Size());
+    unsigned unreadableIdentities = 0;
+    HRESULT identityError = S_OK;
+    for (auto const &notification : all)
+        try { newest.emplace_back(notification.CreationTime().time_since_epoch().count(), notification); }
+        catch (winrt::hresult_error const &error) {
+            if (error.code() == E_OUTOFMEMORY) throw;
+            ++unreadableIdentities;
+            identityError = error.code();
+        }
+    std::stable_sort(newest.begin(), newest.end(), [](auto const &first, auto const &second) {
+        return first.first > second.first;
+    });
     std::map<std::wstring, Impl::Offered> offered;
     size_t budget = 0;
     bool truncated = false;
-    for (auto const &notification : all)
+    unsigned unreadableDetails = 0;
+    HRESULT detailsError = S_OK;
+    for (auto const &entry : newest)
     {
+        auto const &notification = entry.second;
         if (offered.size() >= 256)
+        {
+            truncated = true;
             break;
+        }
+        // Keep the same identity policy as deletion, but isolate unreadable
+        // rows in this presentation only. Never offer an unverified identity.
+        Impl::Source source{};
+        try { source = Impl::ReadSource(notification); }
+        catch (winrt::hresult_error const &error) {
+            if (error.code() == E_OUTOFMEMORY) throw;
+            ++unreadableIdentities;
+            identityError = error.code();
+            continue;
+        }
+        auto const &identity = source.identity;
+        std::wstring id = L"notification:" + std::to_wstring(identity.id) + L":" + std::to_wstring(identity.created);
         try
         {
-            auto created = notification.CreationTime().time_since_epoch().count();
-            auto app = notification.AppInfo();
-            std::wstring appId = app ? std::wstring(app.AppUserModelId()) : L"";
-            std::wstring id = L"notification:" + std::to_wstring(notification.Id()) + L":" + std::to_wstring(created);
-            offered.emplace(id, Impl::Offered{notification.Id(), created, appId});
+            auto const &app = source.app;
+            auto const &appId = identity.app;
             JsonObject row;
             Text(row, L"id", id);
-            Text(row, L"createdFileTime", std::to_wstring(created));
+            Text(row, L"createdFileTime", std::to_wstring(identity.created));
             Text(row, L"appId", appId.substr(0, 512));
-            if (app)
+            if (source.appInfoUnavailable) {
+                Flag(row, L"appInfoUnavailable", true);
+                Text(row, L"appName", L"来源信息不可用");
+            } else if (app)
                 Text(row, L"appName", std::wstring(app.DisplayInfo().DisplayName()).substr(0, 512));
             JsonArray text;
-            auto binding = notification.Notification().Visual().GetBinding(KnownNotificationBindings::ToastGeneric());
+            auto content = notification.Notification();
+            auto visual = content ? content.Visual() : NotificationVisual{nullptr};
+            auto binding = visual ? visual.GetBinding(KnownNotificationBindings::ToastGeneric()) : NotificationBinding{nullptr};
             if (binding)
                 for (auto const &element : binding.GetTextElements())
                 {
@@ -265,15 +332,27 @@ JsonObject NotificationProvider::Read()
             budget += winrt::to_string(row.Stringify()).size();
             if (budget > 750000)
             {
-                offered.erase(id);
                 truncated = true;
                 break;
             }
             rows.Append(row);
+            offered.emplace(id, identity);
         }
-        catch (winrt::hresult_error const &)
+        catch (winrt::hresult_error const &error)
         {
+            if (error.code() == E_OUTOFMEMORY) throw;
+            ++unreadableDetails;
+            detailsError = error.code();
         }
+    }
+    if (unreadableIdentities) {
+        Flag(status, L"notificationsIncomplete", true);
+        Number(status, L"unreadableNotificationIdentities", unreadableIdentities);
+        Number(status, L"notificationIdentityError", identityError);
+    }
+    if (unreadableDetails) {
+        Number(status, L"unreadableNotificationDetails", unreadableDetails);
+        Number(status, L"notificationDetailsError", detailsError);
     }
     impl->offered.swap(offered);
     Flag(status, L"truncated", truncated);
@@ -335,7 +414,10 @@ void NotificationProvider::PollIfDue()
     JsonObject snapshot;
     try
     {
-        snapshot = Read();
+        snapshot = Read(true);
+        // A slow enumeration must not make the next poll immediately overdue
+        // and reacquire notificationGate ahead of the waiting UI consumer.
+        impl->nextPoll = GetTickCount64() + impl->EffectiveInterval();
         if (impl->pollError != S_OK) impl->state->Notify(16);
         impl->pollError = S_OK;
     }
@@ -355,6 +437,7 @@ void NotificationProvider::PollIfDue()
     }
     auto next = winrt::to_string(snapshot.GetNamedString(L"access", L"unavailable")) + ":" +
                 winrt::to_string(snapshot.GetNamedArray(L"notifications", JsonArray{}).Stringify());
+    impl->polledSnapshot=snapshot;impl->polledAt=GetTickCount64();
     if (next != impl->fingerprint)
     {
         impl->fingerprint = std::move(next);

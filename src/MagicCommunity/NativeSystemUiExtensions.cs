@@ -9,7 +9,7 @@ internal sealed partial class NativeSystemUiSession
         if(stop.IsCancellationRequested||Volatile.Read(ref closing)!=0||Interlocked.Exchange(ref extensionProjectionQueued,1)!=0)return;
         ui.BeginInvoke(new Action(async()=>{
             Volatile.Write(ref extensionProjectionQueued,0);if(stop.IsCancellationRequested||CurrentView.ValueKind!=JsonValueKind.Object)return;
-            try{await Publish(JsonNode.Parse(CurrentView.GetRawText())!.AsObject(),stop.Token,projectionOnly:true);}catch(Exception e)when(e is not OutOfMemoryException){log("toolbar_extension_projection_failed",new{type=e.GetType().Name});}
+            try{await Publish(JsonObject.Create(CurrentView)!,stop.Token,projectionOnly:true);}catch(Exception e)when(e is not OutOfMemoryException){log("toolbar_extension_projection_failed",new{type=e.GetType().Name});}
         }));
     }
     private void ExtensionRenderState(JsonElement command){
@@ -25,15 +25,43 @@ internal sealed partial class NativeSystemUiSession
             await extensions.Invoke(Text(offered,"nativeExtension"),Text(command,"extensionSession"),revision,Text(command,"extensionAction"));
         }catch(Exception e)when(e is not OutOfMemoryException){if(!stop.IsCancellationRequested)await Notice(e);}
     }
-    private async Task ToggleExtension(string id){
-        if(!Magic.ToolbarExtension.ToolbarProtocol.ValidId(id))throw new InvalidOperationException("扩展标识无效。");
-        if(extensions.Enabled(id)){extensions.SetEnabled(id,false);return;}
+    private async Task ToggleExtension(string id, JsonElement command)
+    {
+        if (!Magic.ToolbarExtension.ToolbarProtocol.ValidId(id)) throw new InvalidOperationException("扩展标识无效。");
         await configurationGate.WaitAsync(stop.Token);
-        try{
-            var read=await backend.Request("configuration-read",new{},stop.Token);var config=JsonNode.Parse(read.GetProperty("configuration").GetRawText())!.AsObject();var groups=config["toolbar"]!["sections"]!.AsObject();
-            bool present=new[]{"left","center","right"}.SelectMany(s=>groups[s]!.AsArray()).Any(v=>v?["kind"]?.GetValue<string>()=="compatibility"&&v?["sourceModuleId"]?.GetValue<string>()==ToolbarExtensions.SourcePrefix+id);
-            if(!present){groups["center"]!.AsArray().Add(new JsonObject{["id"]=ToolbarExtensions.RowId(id),["kind"]="compatibility",["displayName"]=extensions.Label(id),["sourceModuleId"]=ToolbarExtensions.SourcePrefix+id});await SaveConfiguration(config);}
-            extensions.SetEnabled(id,true);
-        }finally{configurationGate.Release();}
+        try
+        {
+            if (!command.TryGetProperty("toolbarSlot", out _) && extensions.Enabled(id))
+            {
+                extensions.SetEnabled(id, false);
+                return;
+            }
+            var read = await backend.Request("configuration-read", new { }, stop.Token);
+            var config = JsonNode.Parse(read.GetProperty("configuration").GetRawText())!.AsObject();
+            var groups = config["toolbar"]!["sections"]!.AsObject();
+            bool enabled = extensions.Enabled(id);
+            var slot = ToolbarInsertion.Read(command, config, CurrentView, enabled);
+            if (enabled) { extensions.SetEnabled(id, false); return; }
+
+            var row = new[] { "left", "center", "right" }.SelectMany(s => groups[s]!.AsArray()).OfType<JsonObject>()
+                .SingleOrDefault(v => v["kind"]?.GetValue<string>() == "compatibility" &&
+                    v["sourceModuleId"]?.GetValue<string>() == ToolbarExtensions.SourcePrefix + id);
+            if (row is not null && slot is null) { extensions.SetEnabled(id, true); return; }
+            var prior = groups.DeepClone();
+            row ??= new JsonObject { ["id"] = ToolbarExtensions.RowId(id), ["kind"] = "compatibility",
+                ["displayName"] = extensions.Label(id), ["sourceModuleId"] = ToolbarExtensions.SourcePrefix + id };
+            if (slot is null) groups["center"]!.AsArray().Add(row);
+            else slot.Insert(row);
+            await SaveConfiguration(config);
+            try { extensions.SetEnabled(id, true); }
+            catch when (!extensions.Enabled(id))
+            {
+                // Provider may have disappeared. Restore only on the revision we just wrote.
+                config["toolbar"]!["sections"] = prior;
+                await SaveConfiguration(config);
+                throw;
+            }
+        }
+        finally { configurationGate.Release(); }
     }
 }

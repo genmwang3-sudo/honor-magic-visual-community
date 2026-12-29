@@ -21,7 +21,7 @@ struct NativeFolderAvoidance {
             if(!layer){layer=g.compositor.CreateContainerVisual();w.folderMotion.Children().InsertAtTop(layer);layer.Size(w.panel.Size());auto clip=g.compositor.CreateInsetClip();clip.LeftInset((w.contentRect.left-w.panelRect.left)*scale);clip.TopInset((w.contentRect.top-w.panelRect.top)*scale);clip.RightInset((w.panelRect.right-w.contentRect.right)*scale);clip.BottomInset((w.panelRect.bottom-w.contentRect.bottom)*scale);layer.Clip(clip);}
             for(int i=0;i<static_cast<int>(plan.order.size());++i){auto const &key=plan.order[i];if(w.folderPreviewKeys.contains(key))continue;
                 auto original=std::find_if(tiles.begin(),tiles.end(),[&](auto const &t){return t.key==key;});if(original==tiles.end())continue;int from=static_cast<int>(original-tiles.begin());
-                auto start=FolderCellBounds(w.contentRect,w.columns,w.scrollRow,from),dest=FolderCellBounds(w.contentRect,w.columns,w.scrollRow,i);
+                auto start=w.FolderMemberBounds(from),dest=w.FolderMemberBounds(i);
                 auto visible=[&](D2D1_RECT_F r){return r.bottom>w.contentRect.top&&r.top<w.contentRect.bottom;};if(!visible(start)&&!visible(dest))continue;
                 float cw=start.right-start.left,ch=start.bottom-start.top;auto found=items.find(key);
                 if(found==items.end()){
@@ -39,9 +39,9 @@ struct NativeFolderAvoidance {
     }
 };
 inline int Window::FolderDropIndex(JsonObject const &drag,float x,float y){
-    auto const &tiles=Tiles();if(tiles.empty())return -1;auto cell=FolderCellBounds(contentRect,columns,scrollRow,0);
+    auto const &tiles=Tiles();if(tiles.empty())return -1;auto cell=FolderMemberBounds(0);
     float cx=x-static_cast<float>(Num(drag,L"grabX"))+(cell.right-cell.left)/2,cy=y-static_cast<float>(Num(drag,L"grabY"))+(cell.bottom-cell.top)/2;
-    int best=0;float distance=FLT_MAX;for(int i=0;i<static_cast<int>(tiles.size());++i){auto r=FolderCellBounds(contentRect,columns,scrollRow,i);float dx=cx-(r.left+r.right)/2,dy=(cy-(r.top+r.bottom)/2)*1.25f,d=dx*dx+dy*dy;if(d<distance){distance=d;best=i;}}return best;
+    int best=0;float distance=FLT_MAX;for(int i=0;i<static_cast<int>(tiles.size());++i){auto r=FolderMemberBounds(i);float dx=cx-(r.left+r.right)/2,dy=(cy-(r.top+r.bottom)/2)*1.25f,d=dx*dx+dy*dy;if(d<distance){distance=d;best=i;}}return best;
 }
 inline void Window::ResetFolderAvoidance(){if(folderAvoidance){folderAvoidance->Release(folderMotion);folderAvoidance.reset();}if(folderPreviewActive)panelStamp.valid=false;folderPreviewActive=folderPreviewCommitted=false;folderPreviewOrder.clear();folderPreviewKeys.clear();folderPreviewStamp.clear();}
 inline bool Window::PreviewFolderDrag(JsonObject const &drag,float x,float y){

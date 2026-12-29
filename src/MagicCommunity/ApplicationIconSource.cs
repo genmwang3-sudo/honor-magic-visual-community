@@ -11,9 +11,12 @@ namespace MagicCommunity;
 // never on the renderer/UI thread; WM_GETICON has a bounded response budget.
 internal sealed record ApplicationIconSource(string Identity,string Path,string Umid,string Image,long Window,bool Application)
 {
-    internal string Stamp => string.Join('|',Identity,Umid,Path,Image,Window,FileStamp(Image),FileStamp(Path));
-    private static string FileStamp(string path){try{var f=new FileInfo(path);return f.Exists?$"{f.Length}:{f.LastWriteTimeUtc.Ticks}":"missing";}catch{return "unavailable";}}
-    internal string? Read(Action<string>? diagnostic=null)
+    internal string CatalogVersion { get; init; } = "";
+    internal string Executable { get; init; } = "";
+    internal string Stamp => string.Join('|',Identity,Umid,Path,Image,Window,CatalogVersion,Executable,
+        FileStamp(Image),FileStamp(Path),Executable.Length==0||Executable.Equals(Path,StringComparison.OrdinalIgnoreCase)?"":FileStamp(Executable));
+    internal static string FileStamp(string path){try{var f=new FileInfo(path);return f.Exists?$"{f.Length}:{f.LastWriteTimeUtc.Ticks}":"missing";}catch{return "unavailable";}}
+    internal string? Read(Action<string>? diagnostic=null,bool customShortcut=false)
     {
         var failures=new List<string>();
         string? Try(string stage,Func<string?> read){try{var value=read();if(value is not null)return value;failures.Add(stage+":empty");}catch(Exception e)when(e is not OutOfMemoryException){failures.Add(stage+":"+e.GetType().Name);}return null;}
@@ -21,8 +24,12 @@ internal sealed record ApplicationIconSource(string Identity,string Path,string 
         if(Image!=Path&&System.IO.Path.GetExtension(Image).ToLowerInvariant() is ".png" or ".ico" or ".jpg" or ".jpeg" or ".bmp")
             if(Try("pack-image",()=>DesktopIcons.Read(new(){Target=Image},true,resizeImage:true)) is { } packed)return packed;
         if(!Application)return Try("tray-image",()=>DesktopIcons.Read(new(){Target=Image},true,resizeImage:true));
+        if(customShortcut&&Try("shortcut-icon",()=>ShellImage(Path)??DesktopIcons.Read(new(){Target=Path},false)) is { } explicitIcon)
+            return explicitIcon;
         if(!string.IsNullOrWhiteSpace(Umid))
             if(Try("application-id-hires",()=>ShellImage(@"shell:AppsFolder\"+Umid)) is { } packageLogo)return packageLogo;
+        if(ApplicationIconIdentity.DedicatedBrowserApp(Executable.Length>0?Executable:Path,Umid))
+            return Window!=0&&IsWindow(new(Window))?Try("web-app-window",()=>WindowIcon(new(Window))):null;
         if(System.IO.Path.IsPathFullyQualified(Path)&&!Path.StartsWith(@"\\",StringComparison.Ordinal)&&File.Exists(Path))
             if(Try("shell-hires",()=>ShellImage(Path)) is { } highResolution)return highResolution;
         if(Window!=0&&IsWindow(new(Window))){
@@ -33,6 +40,8 @@ internal sealed record ApplicationIconSource(string Identity,string Path,string 
             }) is { } module)return module;
         }
         if(Try("executable",()=>ExecutableIcon(Path)) is { } file)return file;
+        if(Executable.Length>0&&!Executable.Equals(Path,StringComparison.OrdinalIgnoreCase))
+            if(Try("resolved-executable",()=>ExecutableIcon(Executable)) is { } resolvedIcon)return resolvedIcon;
         if(System.IO.Path.GetExtension(Path).Equals(".lnk",StringComparison.OrdinalIgnoreCase)&&File.Exists(Path))
             if(Try("shortcut",()=>DesktopIcons.Read(new(){Target=Path},false)) is { } shortcut)return shortcut;
         // Shell virtual entries and ordinary files/directories still use their
@@ -62,10 +71,10 @@ internal sealed record ApplicationIconSource(string Identity,string Path,string 
         }
         return null;
     }
-    internal static string? ShellImage(string path)
+    internal static string? ShellImage(string path, bool thumbnail = false)
     {
-        // Called only by the existing background STA. ICONONLY avoids content
-        // thumbnails; the owned HBITMAP and RCW are released on every path.
+        // Called only by the existing background STA. Thumbnails are opt-in
+        // for desktop images/videos, and the HBITMAP and RCW always stay here.
         const string appsFolder=@"shell:AppsFolder\";
         var iid=typeof(IShellItemImageFactory).GUID;IShellItemImageFactory factory;
         if(path.StartsWith(appsFolder,StringComparison.OrdinalIgnoreCase)){
@@ -85,8 +94,11 @@ internal sealed record ApplicationIconSource(string Identity,string Path,string 
         }else Marshal.ThrowExceptionForHR(SHCreateItemFromParsingName(path,IntPtr.Zero,ref iid,out factory));
         IntPtr bitmap=IntPtr.Zero;
         try{
-            foreach(int edge in new[]{256,128}){
-                int hr=factory.GetImage(new Size(edge,edge),4|1,out bitmap);
+            const uint iconOnly=0x4, thumbnailOnly=0x8, biggerSizeOk=0x1;
+            uint flags=thumbnail ? thumbnailOnly : iconOnly|biggerSizeOk;
+            int edge=thumbnail ? 128 : 256;
+            for(int attempt=0;attempt<(thumbnail?1:2);++attempt,edge/=2){
+                int hr=factory.GetImage(new Size(edge,edge),flags,out bitmap);
                 try{
                     // Preserve valid opaque package logos as well as alpha.
                     if(hr>=0&&NativeMenuBitmap.Encode(bitmap,allowOpaque:true) is { } png)return png;
@@ -112,19 +124,24 @@ internal sealed record ApplicationIconSource(string Identity,string Path,string 
     }
     private static string? WindowIcon(IntPtr window)
     {
-        IntPtr borrowed=IntPtr.Zero;
-        if(SendMessageTimeout(window,0x007f,new(1),IntPtr.Zero,0x0002|0x0020,25,out var result)!=IntPtr.Zero)borrowed=(IntPtr)result;
+        const uint getIcon=0x007f, flags=0x0002|0x0020;
+        IntPtr Message(int size)=>SendMessageTimeout(window,getIcon,new(size),IntPtr.Zero,flags,20,out var result)!=IntPtr.Zero
+            ? (IntPtr)result : IntPtr.Zero;
+        IntPtr borrowed=Message(1);
         if(borrowed==IntPtr.Zero)borrowed=GetClassLongPtr(window,-14);
-        if(borrowed==IntPtr.Zero&&SendMessageTimeout(window,0x007f,IntPtr.Zero,IntPtr.Zero,0x0002|0x0020,25,out result)!=IntPtr.Zero)borrowed=(IntPtr)result;
+        if(borrowed==IntPtr.Zero)borrowed=Message(2);
+        if(borrowed==IntPtr.Zero)borrowed=Message(0);
+        if(borrowed==IntPtr.Zero)borrowed=GetClassLongPtr(window,-34);
         if(borrowed==IntPtr.Zero)return null;IntPtr owned=CopyIcon(borrowed);if(owned==IntPtr.Zero)return null;
         try{return Encode(owned);}finally{DestroyIcon(owned);}
     }
     private static string Encode(IntPtr icon)
     {
+        if(NativeMenuIcon.TryEncodeSmall(icon) is { } small)return small;
         var image=Imaging.CreateBitmapSourceFromHIcon(icon,System.Windows.Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());image.Freeze();
         var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(image));using var output=new MemoryStream();encoder.Save(output);
         if(output.Length>65536)throw new InvalidDataException("Application icon exceeds bound.");
-        return "data:image/png;base64,"+Convert.ToBase64String(output.ToArray());
+        return NativeMenuBitmap.PngUri(output);
     }
     [DllImport("user32.dll")]private static extern bool IsWindow(IntPtr window);
     [DllImport("user32.dll")]private static extern uint GetWindowThreadProcessId(IntPtr window,out uint pid);

@@ -48,7 +48,7 @@ internal sealed class ToolbarExtensions : IAsyncDisposable
     private readonly Dictionary<string,string> statuses=new(StringComparer.Ordinal);
     private readonly List<Task> retiring=[];
     private bool toolbarPresent,preferencesReadOnly;
-    private FileSystemWatcher? watcher;private Task worker=Task.CompletedTask;private int closed;
+    private FileSystemWatcher? watcher;private Task worker=Task.CompletedTask;private int closed;private Process? bundledMonitor;
     internal ToolbarExtensions(string dataDirectory,Action changed,Action<string,object> log,Action<string,string,string?> writePreferences,string? discoveryRoot=null){
         root=Path.GetFullPath(discoveryRoot??DefaultDiscoveryRoot());
         preferencesPath=Path.Combine(dataDirectory,"extensions-v1.json");this.changed=changed;this.log=log;this.writePreferences=writePreferences;
@@ -58,9 +58,22 @@ internal sealed class ToolbarExtensions : IAsyncDisposable
             setupStage="watcher";watcher=new(root,"manifest.json"){IncludeSubdirectories=true,NotifyFilter=NotifyFilters.FileName|NotifyFilters.DirectoryName|NotifyFilters.LastWrite|NotifyFilters.Size};
             watcher.Created+=Watch;watcher.Changed+=Watch;watcher.Deleted+=Watch;watcher.Renamed+=Watch;watcher.Error+=(_,_)=>Pulse();watcher.EnableRaisingEvents=true;
             worker=Task.Run(Work);Pulse();
+            if(discoveryRoot is null)StartBundledMonitor();
         }catch(Exception e)when(e is not OutOfMemoryException){
             var now=DateTimeOffset.UtcNow;discovery=new(0,now,now,0,0,0,0,false,"unavailable",setupStage+":"+DiscoveryError(e),[],null);
             log("toolbar_extensions_unavailable",new{stage=setupStage,code=discovery.Error});watcher?.Dispose();watcher=null;preferencesReadOnly=true;
+        }
+    }
+    private void StartBundledMonitor(){
+        try{
+            string exe=Path.Combine(AppContext.BaseDirectory,"MagicMonitorPlugin.exe");
+            if(!File.Exists(exe))return;
+            var info=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=AppContext.BaseDirectory};
+            if(Environment.ProcessPath is {Length:>0} host){info.ArgumentList.Add("--host-image");info.ArgumentList.Add(host);}
+            bundledMonitor=Process.Start(info);
+            log("toolbar_bundled_monitor_started",new{pid=bundledMonitor?.Id});
+        }catch(Exception e)when(e is not OutOfMemoryException){
+            log("toolbar_bundled_monitor_failed",new{type=e.GetType().Name});
         }
     }
     internal static string FromSource(string source)=>source.StartsWith(SourcePrefix,StringComparison.Ordinal)&&ToolbarProtocol.ValidId(source[SourcePrefix.Length..])?source[SourcePrefix.Length..]:"";
@@ -121,13 +134,14 @@ internal sealed class ToolbarExtensions : IAsyncDisposable
         bool present=projected["monitors"]!.AsArray().OfType<JsonObject>().Any(m=>m["toolbar"]?.GetValue<bool>()==true);
         bool changed;lock(gate){changed=present!=toolbarPresent||!configured.SetEquals(ids);configured=ids;toolbarPresent=present;}if(changed)Pulse();
     }
-    internal void Project(JsonObject projected){
+    internal void Project(JsonObject projected, bool freshCatalog=false){
         lock(gate){
             projected["toolbarExtensionDiscovery"]=JsonSerializer.SerializeToNode(discovery,ToolbarProtocol.Json);
-            var menu=projected["toolbarModules"]!.AsArray();for(int i=menu.Count-1;i>=0;i--)if(menu[i]?["external"]?.GetValue<bool>()==true)menu.RemoveAt(i);
+            var menu=projected["toolbarModules"]!.AsArray();if(!freshCatalog)for(int i=menu.Count-1;i>=0;i--)if(menu[i]?["external"]?.GetValue<bool>()==true)menu.RemoveAt(i);
             foreach(string id in preferences.Keys.Concat(catalog.Keys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)){
                 var p=preferences.GetValueOrDefault(id);var d=catalog.GetValueOrDefault(id);string name=d?.Manifest.DisplayName??p?.DisplayName??id;
-                menu.Add(new JsonObject{["id"]="extension:"+id,["extensionId"]=id,["label"]=name+" · 外部扩展",["icon"]="CgExtensionAdd",["external"]=true,["extensionEnabled"]=p?.Enabled==true,["status"]=slots.GetValueOrDefault(id)?.Status??statuses.GetValueOrDefault(id,"disabled")});
+                var slot = slots.GetValueOrDefault(id);
+                menu.Add(new JsonObject{["id"]="extension:"+id,["extensionId"]=id,["label"]=name+" · 外部扩展",["icon"]="CgExtensionAdd",["external"]=true,["extensionEnabled"]=p?.Enabled==true,["status"]=slot?.Status??statuses.GetValueOrDefault(id,"disabled"),["centerAction"]=ControlCenterAction(slot) is not null});
             }
             foreach(string section in new[]{"left","center","right"})foreach(var row in projected["toolbar"]![section]!.AsArray().OfType<JsonObject>()){
                 string id=FromSource(row["plugin"]?.GetValue<string>()??"");if(id.Length==0)id=row["nativeExtension"]?.GetValue<string>()??"";if(!ToolbarProtocol.ValidId(id))continue;
@@ -146,6 +160,27 @@ internal sealed class ToolbarExtensions : IAsyncDisposable
             slot.States.Writer.TryWrite(true);
         }
     }
+    private static string? ControlCenterAction(Slot? slot)
+    {
+        if (slot?.Granted != true || slot.Snapshot is not { } snapshot) return null;
+        var actions = ToolbarProtocol.Actions(snapshot.Content).Take(2).ToArray();
+        return actions.Length == 1 ? actions[0] : null;
+    }
+
+    internal Task InvokeControlCenter(string id)
+    {
+        string action, session;
+        long revision;
+        lock (gate)
+        {
+            var slot = slots.GetValueOrDefault(id);
+            action = ControlCenterAction(slot) ?? throw new InvalidOperationException("该扩展当前没有可用的单一操作。");
+            session = slot!.Session;
+            revision = slot.Snapshot!.Revision;
+        }
+        return Invoke(id, session, revision, action);
+    }
+
     internal async Task Invoke(string id,string session,long revision,string action){
         ToolbarHostClient client;Slot selected;lock(gate){
             if(!slots.TryGetValue(id,out var slot)||!slot.Granted||slot.Session!=session||slot.Client is null||slot.Snapshot is not {} snapshot||snapshot.Revision!=revision||!ToolbarProtocol.Actions(snapshot.Content).Contains(action))throw new InvalidOperationException("扩展内容已变化，请重新点击。");
@@ -274,8 +309,13 @@ internal sealed class ToolbarExtensions : IAsyncDisposable
         }
     }
     public async ValueTask DisposeAsync(){
-        if(Interlocked.Exchange(ref closed,1)!=0)return;watcher?.Dispose();stop.Cancel();changes.Writer.TryComplete();Slot[] active;lock(gate){active=slots.Values.ToArray();slots.Clear();}foreach(var slot in active)slot.Stop.Cancel();
-        try{await worker;Task[] old;lock(gate)old=retiring.ToArray();await Task.WhenAll(active.Select(Release).Concat(old));}finally{connecting.Dispose();stop.Dispose();}
+        if(Interlocked.Exchange(ref closed,1)!=0)return;
+        var monitor=Interlocked.Exchange(ref bundledMonitor,null);
+        if(monitor is not null){try{if(!monitor.HasExited)monitor.Kill();}catch{}finally{monitor.Dispose();}}
+        watcher?.Dispose();stop.Cancel();changes.Writer.TryComplete();Slot[] active;lock(gate){active=slots.Values.ToArray();slots.Clear();}foreach(var slot in active)slot.Stop.Cancel();
+        try{await worker;Task[] old;lock(gate)old=retiring.ToArray();await Task.WhenAll(active.Select(Release).Concat(old));}finally{
+            connecting.Dispose();stop.Dispose();
+        }
     }
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]private static extern uint GetFinalPathNameByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file,StringBuilder path,uint size,uint flags);
 }

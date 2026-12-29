@@ -1,0 +1,8 @@
+html { color-scheme: dark; background: #171b23; color: #d9dfe9; font: 14px system-ui, sans-serif; }
+body { margin: 0; height: 100dvh; display: grid; place-items: center; overflow: hidden; position: relative; }
+[hidden] { display: none !important; }
+#frame, .cast-surface { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; min-block-size: 0; object-fit: contain; user-select: none; touch-action: none; }
+#frame[data-control], .cast-surface[data-control] { cursor: crosshair; }
+#keyboard { position: absolute; inset: auto auto 16px 16px; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+#empty { display: grid; justify-items: center; gap: 12px; z-index: 1; pointer-events: none; }
+#empty img { inline-size: 28px; block-size: 28px; filter: invert(1); }

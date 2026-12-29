@@ -21,6 +21,28 @@ internal static class NotificationWindowChecks
         Check("resolved-config-executable-path",owner.Find("Other.Id",Snapshot(Window("3",aumid:"")),["c:\\apps\\EXAMPLE.exe"]).GetProperty("id").GetString()=="3");
         Check("window-property-identity",owner.Find("Window.Id",Snapshot(Window("3",aumid:"")),[],_=>"Window.Id").GetProperty("id").GetString()=="3");
         Check("title-or-prefix-is-not-an-application-identity",owner.Find("Example.Other",hidden,[]).ValueKind!=JsonValueKind.Object);
+        Check("edge-web-notification-routes-to-windows-without-a-running-browser",
+            NativeNotificationWindows.BrowserSource("MSEdge",Snapshot(),[]));
+        Check("edge-packaged-web-app-notification-routes-by-the-exact-window-app-id",
+            NativeNotificationWindows.BrowserSource("drive.example_abc!App",Snapshot(Window("web","drive.example_abc!App",@"C:\Owned\msedge.exe")),[]));
+        Check("unrelated-browser-window-does-not-route-native-app-notification",
+            !NativeNotificationWindows.BrowserSource("Example!App",Snapshot(Window("web","MSEdge",@"C:\Owned\msedge.exe")),[]));
+        Check("edge-pwa-shortcut-proxy-is-a-browser-notification-source",
+            NativeNotificationWindows.BrowserSource("Owned.Web.App!Drive",Snapshot(),[@"C:\Owned\msedge_proxy.exe"]));
+        Check("settings-opens-the-system-settings-protocol",
+            NativeNotificationWindows.StandardDestination(ApplicationIconIdentity.SettingsApp.ToUpperInvariant())=="ms-settings:");
+        Check("an-unrelated-settings-name-is-not-a-settings-identity",
+            NativeNotificationWindows.StandardDestination("Owned.Settings!App")==null);
+        string center=NativeNotificationWindows.CenterUri;
+        Check("browser-and-system-notifications-retain-the-windows-action-surface",
+            new[]{"MSEdge._crx_owned", "Chrome._crx_owned", "Windows.SystemToast.TaskbarFixture", "ShellExperienceHost_cw5n1h2txyewy!App", ""}
+                .All(id=>NativeNotificationWindows.StandardDestination(id)==center));
+        var offered=JsonSerializer.SerializeToElement(new{notifications=new[]{
+            new{id="notification:100:1",appId=""},new{id="notification:100:2",appId="MSEdge"}}});
+        Check("a-senderless-windows-notification-still-requires-the-exact-record",
+            NativeNotificationWindows.HasSource(offered,"notification:100:1","")&&
+            !NativeNotificationWindows.HasSource(offered,"notification:100:2","")&&
+            !NativeNotificationWindows.HasSource(offered,"notification:100:3","MSEdge"));
         int activated=0,launched=0;
         owner.Open("Example!App",hidden,[],_=>{activated++;return Task.CompletedTask;},_=>launched++).GetAwaiter().GetResult();
         Check("existing-window-does-not-launch",activated==1&&launched==0);

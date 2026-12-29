@@ -133,18 +133,64 @@ Receipt Clean()
     return receipt;
 }
 
-std::wstring FormatReceipt(Receipt const &r)
+// Responses are UTF-8 bytes: narrowing wchar_t to char would corrupt any
+// non-ASCII path, and an unescaped '\' or '"' would make the JSON unparsable.
+std::string WideToUtf8(std::wstring const &text)
 {
-    wchar_t buffer[512]{};
-    swprintf_s(buffer, L"{\"ok\":true,\"purgeStatus\":%ld,\"emptyStatus\":%ld,"
-                       L"\"privilegeEnabled\":%s,\"privilegeError\":%lu,"
-                       L"\"availableBefore\":%llu,\"availableAfter\":%llu,"
-                       L"\"statusPrivilegeNotHeld\":%s}",
-               r.purgeStatus, r.emptyStatus,
-               r.privilegeEnabled ? L"true" : L"false", r.privilegeError,
-               r.availableBefore, r.availableAfter,
-               (r.purgeStatus == StatusPrivilegeNotHeld || r.emptyStatus == StatusPrivilegeNotHeld) ? L"true" : L"false");
-    return buffer;
+    if (text.empty())
+        return {};
+    int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), nullptr, 0, nullptr, nullptr);
+    if (size <= 0)
+        return {};
+    std::string value(size_t(size), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), value.data(), size, nullptr, nullptr);
+    return value;
+}
+
+std::string JsonEscapeUtf8(std::string const &text)
+{
+    std::string escaped;
+    escaped.reserve(text.size() + 8);
+    for (unsigned char c : text)
+    {
+        switch (c)
+        {
+        case '"': escaped += "\\\""; break;
+        case '\\': escaped += "\\\\"; break;
+        case '\b': escaped += "\\b"; break;
+        case '\f': escaped += "\\f"; break;
+        case '\n': escaped += "\\n"; break;
+        case '\r': escaped += "\\r"; break;
+        case '\t': escaped += "\\t"; break;
+        default:
+            if (c < 0x20)
+            {
+                char code[7]{};
+                snprintf(code, sizeof(code), "\\u%04x", unsigned(c));
+                escaped += code;
+            }
+            else
+                escaped += char(c);
+        }
+    }
+    return escaped;
+}
+
+std::string JsonString(std::wstring const &text)
+{
+    return JsonEscapeUtf8(WideToUtf8(text));
+}
+
+std::string FormatReceipt(Receipt const &r)
+{
+    return "{\"ok\":true,\"purgeStatus\":" + std::to_string(r.purgeStatus) +
+           ",\"emptyStatus\":" + std::to_string(r.emptyStatus) +
+           ",\"privilegeEnabled\":" + (r.privilegeEnabled ? "true" : "false") +
+           ",\"privilegeError\":" + std::to_string(r.privilegeError) +
+           ",\"availableBefore\":" + std::to_string(r.availableBefore) +
+           ",\"availableAfter\":" + std::to_string(r.availableAfter) +
+           ",\"statusPrivilegeNotHeld\":" +
+           ((r.purgeStatus == StatusPrivilegeNotHeld || r.emptyStatus == StatusPrivilegeNotHeld) ? "true" : "false") + "}";
 }
 
 // Only SYSTEM, Administrators and the interactive user may connect. The client
@@ -244,15 +290,12 @@ StopResult StopHostService(std::wstring const &name)
     return result;
 }
 
-std::wstring FormatStop(std::wstring const &name, StopResult const &r)
+std::string FormatStop(std::wstring const &name, StopResult const &r)
 {
-    wchar_t buffer[512]{};
-    swprintf_s(buffer, L"{\"ok\":%s,\"service\":\"%s\",\"before\":%lu,\"after\":%lu,"
-                       L"\"win32Error\":%lu,\"stopped\":%s}",
-               (r.queryAfter == SERVICE_STOPPED ? L"true" : L"false"),
-               name.c_str(), r.queryBefore, r.queryAfter, r.win32Error,
-               (r.queryAfter == SERVICE_STOPPED ? L"true" : L"false"));
-    return buffer;
+    bool stopped = r.queryAfter == SERVICE_STOPPED;
+    return "{\"ok\":" + std::string(stopped ? "true" : "false") + ",\"service\":\"" + JsonString(name) +
+           "\",\"before\":" + std::to_string(r.queryBefore) + ",\"after\":" + std::to_string(r.queryAfter) +
+           ",\"win32Error\":" + std::to_string(r.win32Error) + ",\"stopped\":" + (stopped ? "true" : "false") + "}";
 }
 
 bool DirectoryExists(std::wstring const &path)
@@ -358,38 +401,95 @@ MigrateResult MigrateFolder(std::wstring const &name, std::wstring const &target
     return result;
 }
 
-std::wstring FormatMigrate(std::wstring const &name, MigrateResult const &r)
+std::string FormatMigrate(std::wstring const &name, MigrateResult const &r)
 {
-    wchar_t buffer[1024]{};
-    swprintf_s(buffer, L"{\"ok\":%s,\"folder\":\"%s\",\"moved\":%s,\"junctioned\":%s,"
-                       L"\"rolledBack\":%s,\"win32Error\":%lu,\"source\":\"%s\",\"destination\":\"%s\"}",
-               (r.junctioned ? L"true" : L"false"), name.c_str(),
-               (r.moved ? L"true" : L"false"), (r.junctioned ? L"true" : L"false"),
-               (r.rolledBack ? L"true" : L"false"), r.win32Error,
-               r.source.c_str(), r.destination.c_str());
-    return buffer;
+    return "{\"ok\":" + std::string(r.junctioned ? "true" : "false") + ",\"folder\":\"" + JsonString(name) +
+           "\",\"moved\":" + (r.moved ? "true" : "false") + ",\"junctioned\":" + (r.junctioned ? "true" : "false") +
+           ",\"rolledBack\":" + (r.rolledBack ? "true" : "false") + ",\"win32Error\":" + std::to_string(r.win32Error) +
+           ",\"source\":\"" + JsonString(r.source) + "\",\"destination\":\"" + JsonString(r.destination) + "\"}";
+}
+
+// The pipe handle is overlapped so a pending connect, read or write never
+// delays a service stop: g_stop is waited alongside the request and cancels it.
+struct Pending
+{
+    OVERLAPPED value{};
+    HANDLE event{};
+    Pending() : event(CreateEventW(nullptr, TRUE, FALSE, nullptr)) { value.hEvent = event; }
+    ~Pending() { if (event) CloseHandle(event); }
+    Pending(Pending const &) = delete;
+    Pending &operator=(Pending const &) = delete;
+    // A manual-reset event stays signalled after a finished request, so rearm it every time.
+    bool Arm()
+    {
+        if (!event)
+            return false;
+        ResetEvent(event);
+        value = OVERLAPPED{};
+        value.hEvent = event;
+        return true;
+    }
+};
+
+// Resolves an issued request to a Win32 error: ERROR_SUCCESS when it completed
+// (synchronously or after its event), ERROR_OPERATION_ABORTED when g_stop
+// cancelled it, otherwise the transfer's own error.
+DWORD WaitPending(HANDLE pipe, DWORD error, Pending &pending, DWORD &transferred)
+{
+    if (error == ERROR_IO_PENDING)
+    {
+        HANDLE wakes[]{g_stop, pending.event};
+        if (WaitForMultipleObjects(2, wakes, FALSE, INFINITE) == WAIT_OBJECT_0)
+        {
+            // Let the cancellation land before the OVERLAPPED leaves its scope.
+            CancelIoEx(pipe, &pending.value);
+            GetOverlappedResult(pipe, &pending.value, &transferred, TRUE);
+            return ERROR_OPERATION_ABORTED;
+        }
+        error = ERROR_SUCCESS;
+    }
+    if (error != ERROR_SUCCESS)
+        return error;
+    return GetOverlappedResult(pipe, &pending.value, &transferred, FALSE) ? ERROR_SUCCESS : GetLastError();
+}
+
+// An overlapped handle rejects synchronous ReadFile/WriteFile (ERROR_INVALID_PARAMETER),
+// so every transfer goes through an armed OVERLAPPED and can be cancelled by g_stop.
+DWORD ReadPipe(HANDLE pipe, void *buffer, DWORD capacity, Pending &pending, DWORD &read)
+{
+    if (!pending.Arm())
+        return ERROR_NOT_ENOUGH_MEMORY;
+    BOOL ok = ReadFile(pipe, buffer, capacity, nullptr, &pending.value);
+    return WaitPending(pipe, ok ? ERROR_SUCCESS : GetLastError(), pending, read);
+}
+
+DWORD WritePipe(HANDLE pipe, std::string const &text, Pending &pending)
+{
+    if (!pending.Arm())
+        return ERROR_NOT_ENOUGH_MEMORY;
+    DWORD written = 0;
+    BOOL ok = WriteFile(pipe, text.data(), DWORD(text.size()), nullptr, &pending.value);
+    DWORD error = WaitPending(pipe, ok ? ERROR_SUCCESS : GetLastError(), pending, written);
+    return error == ERROR_SUCCESS && written != text.size() ? ERROR_WRITE_FAULT : error;
 }
 
 bool ServeOne(HANDLE pipe)
 {
+    Pending io;
     if (!SameSession(pipe))
     {
-        const char denied[] = "{\"ok\":false,\"error\":\"session-rejected\"}";
-        DWORD written = 0;
-        WriteFile(pipe, denied, DWORD(sizeof(denied) - 1), &written, nullptr);
+        const std::string denied = "{\"ok\":false,\"error\":\"session-rejected\"}";
+        WritePipe(pipe, denied, io);
         return false;
     }
     char request[MaxRequest]{};
     DWORD read = 0;
-    if (!ReadFile(pipe, request, MaxRequest - 1, &read, nullptr) || read == 0)
+    if (ReadPipe(pipe, request, MaxRequest - 1, io, read) != ERROR_SUCCESS || read == 0)
         return false;
     std::string command(request, read);
     std::string response;
     if (command.find("clean") != std::string::npos)
-    {
-        std::wstring text = FormatReceipt(Clean());
-        response.assign(text.begin(), text.end());
-    }
+        response = FormatReceipt(Clean());
     else if (command.find("migrate-folder:") == 0)
     {
         // NUL-delimited payload; paths may contain '|' or spaces.
@@ -423,10 +523,7 @@ bool ServeOne(HANDLE pipe)
             response = "{\"ok\":false,\"error\":\"folder-not-allowed\"}";
         }
         else
-        {
-            std::wstring text = FormatMigrate(name, MigrateFolder(name, toWide(parts[1]), toWide(parts[2])));
-            response.assign(text.begin(), text.end());
-        }
+            response = FormatMigrate(name, MigrateFolder(name, toWide(parts[1]), toWide(parts[2])));
     }
     else if (command.find("stop-service:") == 0)
     {
@@ -438,23 +535,13 @@ bool ServeOne(HANDLE pipe)
             response = "{\"ok\":false,\"error\":\"service-not-allowed\"}";
         }
         else
-        {
-            std::wstring text = FormatStop(name, StopHostService(name));
-            response.assign(text.begin(), text.end());
-        }
+            response = FormatStop(name, StopHostService(name));
     }
     else if (command.find("health") != std::string::npos)
-    {
         response = "{\"ok\":true,\"service\":\"MagicCommunityMemoryService\",\"version\":1}";
-    }
     else
-    {
         response = "{\"ok\":false,\"error\":\"unknown-command\"}";
-    }
-    DWORD written = 0;
-    if (!WriteFile(pipe, response.data(), DWORD(response.size()), &written, nullptr))
-        return false;
-    return true;
+    return WritePipe(pipe, response, io) == ERROR_SUCCESS;
 }
 
 DWORD WINAPI PipeLoop(void *)
@@ -491,10 +578,11 @@ DWORD WINAPI PipeLoop(void *)
             LocalFree(descriptor);
         descriptor = nullptr;
     }
+    Pending connect;
     while (WaitForSingleObject(g_stop, 0) != WAIT_OBJECT_0)
     {
         HANDLE pipe = CreateNamedPipeW(PipeNameValue().c_str(),
-            PIPE_ACCESS_DUPLEX,
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
             PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
             1, MaxRequest, MaxRequest, 0, &attributes);
         if (pipe == INVALID_HANDLE_VALUE)
@@ -502,30 +590,53 @@ DWORD WINAPI PipeLoop(void *)
             wchar_t detail[64]{};
             swprintf_s(detail, L"create-failed err=%lu", GetLastError());
             trace(detail);
-            Sleep(500);
+            WaitForSingleObject(g_stop, 500);
             continue;
         }
         trace(L"listen");
-        BOOL connected = ConnectNamedPipe(pipe, nullptr);
+        if (!connect.Arm())
+        {
+            trace(L"event-failed");
+            CloseHandle(pipe);
+            break;
+        }
+        BOOL connected = ConnectNamedPipe(pipe, &connect.value);
         DWORD error = connected ? ERROR_SUCCESS : GetLastError();
         if (error == ERROR_PIPE_CONNECTED)
             connected = TRUE;
+        else if (!connected)
+        {
+            DWORD ignored = 0;
+            error = WaitPending(pipe, error, connect, ignored);
+            if (error == ERROR_OPERATION_ABORTED)
+            {
+                CloseHandle(pipe);
+                break;
+            }
+            connected = error == ERROR_SUCCESS;
+        }
         if (!connected)
         {
-            trace(L"connect-failed");
+            wchar_t detail[64]{};
+            swprintf_s(detail, L"connect-failed err=%lu", error);
+            trace(detail);
             CloseHandle(pipe);
-            Sleep(200);
+            WaitForSingleObject(g_stop, 200);
             continue;
         }
         trace(L"connected");
         while (ServeOne(pipe))
         {
         }
-        trace(L"served");
-        FlushFileBuffers(pipe);
+        // ServeOne also returns on an aborted request, so a stop ends the loop here.
+        bool stopping = WaitForSingleObject(g_stop, 0) == WAIT_OBJECT_0;
+        trace(stopping ? L"aborted" : L"served");
         DisconnectNamedPipe(pipe);
         CloseHandle(pipe);
+        if (stopping)
+            break;
     }
+    trace(L"stopped");
     if (descriptor)
         LocalFree(descriptor);
     return 0;

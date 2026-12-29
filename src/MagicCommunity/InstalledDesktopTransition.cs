@@ -37,7 +37,6 @@ internal sealed class InstalledDesktopTransition : IDesktopExitCover
         try
         {
             string executable = CompositionRendererIdentity.Resolve();
-            string media = Path.Combine(AppContext.BaseDirectory, "transitions", "entrance.mp4");
             string folder = InstalledProfileDirectories.PrepareTransitionDirectory(controller.Root);
             string token = Guid.NewGuid().ToString("N");
             transition = new(folder, token);
@@ -50,7 +49,7 @@ internal sealed class InstalledDesktopTransition : IDesktopExitCover
             }
 
             var start = new ProcessStartInfo(executable) { UseShellExecute = false, WorkingDirectory = AppContext.BaseDirectory };
-            foreach (string value in new[] { "--desktop-transition", mode, transition.marker, token, media,
+            foreach (string value in new[] { "--desktop-transition", mode, transition.marker, token,
                 Environment.ProcessId.ToString(), preferences.ReduceOnBatterySaver ? "1" : "0" }) start.ArgumentList.Add(value);
             helper = Process.Start(start) ?? throw new IOException("桌面过渡进程未启动。");
             using var exit = new ProcessExitHandle(helper);
@@ -91,7 +90,7 @@ internal sealed class InstalledDesktopTransition : IDesktopExitCover
             {
                 await helper.WaitForExitAsync().ConfigureAwait(false);
                 string trace = File.Exists(marker + ".trace") ? File.ReadAllText(marker + ".trace") : "";
-                controller.Log("installed_" + mode + "_ended", new { exitCode = helper.ExitCode, firstFrame = trace.Contains("alpha-first-frame"), covered = trace.Contains("opaque-complete") });
+                controller.Log("installed_" + mode + "_ended", new { exitCode = helper.ExitCode, skipped = trace.Contains("cover-skipped"), covered = trace.Contains("opaque-complete") });
             }
             catch (Exception error) when (error is not OutOfMemoryException)
             { controller.Log("installed_" + mode + "_observer_failed", new { error = error.Message }); }

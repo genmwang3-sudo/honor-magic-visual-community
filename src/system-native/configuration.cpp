@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <cmath>
 #include <shobjidl.h>
+#include "window-application-identity.h"
 namespace magic::system
 {
 namespace
@@ -9,11 +10,11 @@ namespace
 constexpr wchar_t ConfigProtocol[] = L"Magic.System.Configuration/1";
 constexpr DWORD ConfigLimit = 256 * 1024;
 constexpr wchar_t const *Modules[] = {
-    L"magic.user",        L"magic.power-menu",   L"magic.clock",   L"magic.tray",           L"magic.bluetooth",
+    L"magic.brand", L"magic.user",        L"magic.power-menu",   L"magic.clock",   L"magic.tray",           L"magic.bluetooth",
     L"magic.keyboard",    L"magic.battery",      L"magic.network", L"magic.quick-settings", L"magic.notifications",
     L"magic.audio",       L"magic.player",       L"magic.start",   L"magic.desktop",        L"magic.recycle",
     L"magic.cpu",         L"magic.memory",       L"magic.gpu",     L"magic.storage",        L"magic.network-usage",
-    L"magic.focused-app", L"magic.focused-title", L"magic.lyrics", L"magic.music", L"magic.pc-manager"};
+    L"magic.focused-app", L"magic.focused-title", L"magic.lyrics", L"magic.music", L"magic.pc-manager", L"magic.ai-web", L"magic.dock-pin", L"magic.stage-manager", L"magic.pages", L"center.screenshot"};
 void BoundedText(JsonObject const &object, wchar_t const *key, size_t max, bool optional = false)
 {
     if (optional && !object.HasKey(key))
@@ -143,7 +144,8 @@ JsonObject ConfigurationProvider::LaunchTargets() const
                     auto item = value.GetObject();
                     if (item.GetNamedString(L"kind", L"") != L"application")
                         continue;
-                    std::wstring target(item.GetNamedString(L"target", L""));
+                    std::wstring target(item.GetNamedString(L"target", L"")), aumid, arguments;
+                    bool customShortcut = false;
                     auto launch = item.GetNamedObject(L"launch", JsonObject{});
                     if (auto executable = launch.GetNamedString(L"executable", L""); !executable.empty())
                         target = executable;
@@ -158,6 +160,20 @@ JsonObject ConfigurationProvider::LaunchTargets() const
                                 winrt::check_hresult(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
                                                                       __uuidof(IShellLinkW), link.put_void()));
                                 winrt::check_hresult(link.as<IPersistFile>()->Load(target.c_str(), STGM_READ));
+                                if (auto properties = link.try_as<IPropertyStore>())
+                                    aumid = PropertyApplicationId(properties.get());
+                                wchar_t args[4097]{};
+                                if (SUCCEEDED(link->GetArguments(args, 4097)))
+                                    arguments = args;
+                                wchar_t icon[32768]{};
+                                int iconIndex = 0;
+                                if (SUCCEEDED(link->GetIconLocation(icon, 32768, &iconIndex)))
+                                {
+                                    auto extension = std::filesystem::path(icon).extension().wstring();
+                                    customShortcut = !_wcsicmp(extension.c_str(), L".ico") || !_wcsicmp(extension.c_str(), L".png") ||
+                                        !_wcsicmp(extension.c_str(), L".jpg") || !_wcsicmp(extension.c_str(), L".jpeg") ||
+                                        !_wcsicmp(extension.c_str(), L".bmp");
+                                }
                                 wchar_t path[32768]{};
                                 if (SUCCEEDED(link->GetPath(path, 32768, nullptr, SLGP_RAWPATH)) && *path)
                                 {
@@ -174,6 +190,9 @@ JsonObject ConfigurationProvider::LaunchTargets() const
                     JsonObject row;
                     Text(row, L"id", item.GetNamedString(L"id"));
                     Text(row, L"target", target);
+                    if (!aumid.empty()) Text(row, L"aumid", aumid);
+                    if (!arguments.empty()) Text(row, L"arguments", arguments);
+                    if (customShortcut) Flag(row, L"customIcon", true);
                     targets.Append(row);
                 }
     JsonObject result;
@@ -284,11 +303,37 @@ void ConfigurationProvider::Validate(JsonObject const &config)
         StyleValue(appearance, 0);
     }
     auto preferences = config.GetNamedObject(L"preferences");
-    Keys(preferences, {L"language", L"dateFormat", L"reduceMotion"});
+    Keys(preferences, {L"language", L"dateFormat", L"reduceMotion", L"dockPinned", L"dockPinnedDisplays", L"stageManagerEnabled", L"stageManagerMonitor", L"pageModuleMigrated", L"screenshotPlacesMigrated"});
+    BoundedText(preferences, L"stageManagerMonitor", 256, true);
     BoundedText(preferences, L"language", 64, true);
     BoundedText(preferences, L"dateFormat", 128, true);
     if (preferences.HasKey(L"reduceMotion"))
         preferences.GetNamedBoolean(L"reduceMotion");
+    if (preferences.HasKey(L"dockPinned"))
+        preferences.GetNamedBoolean(L"dockPinned");
+    if (preferences.HasKey(L"dockPinnedDisplays"))
+    {
+        auto displays = preferences.GetNamedArray(L"dockPinnedDisplays");
+        if (displays.Size() > 64)
+            throw std::invalid_argument("Too many Dock display identities");
+        auto compare = [](std::wstring const &a, std::wstring const &b) {
+            return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_LESS_THAN;
+        };
+        std::set<std::wstring, decltype(compare)> unique(compare);
+        for (auto const &display : displays)
+        {
+            std::wstring id(display.GetString());
+            if (id.empty() || id.size() > 256 || std::any_of(id.begin(), id.end(), [](wchar_t c) { return c < L' '; }) ||
+                !unique.insert(id).second)
+                throw std::invalid_argument("Invalid Dock display identity");
+        }
+    }
+    if (preferences.HasKey(L"screenshotPlacesMigrated"))
+        preferences.GetNamedBoolean(L"screenshotPlacesMigrated");
+    if (preferences.HasKey(L"pageModuleMigrated"))
+        preferences.GetNamedBoolean(L"pageModuleMigrated");
+    if (preferences.HasKey(L"stageManagerEnabled"))
+        preferences.GetNamedBoolean(L"stageManagerEnabled");
     if (winrt::to_string(config.Stringify()).size() > ConfigLimit)
         throw std::invalid_argument("Configuration size exceeds bound");
 }

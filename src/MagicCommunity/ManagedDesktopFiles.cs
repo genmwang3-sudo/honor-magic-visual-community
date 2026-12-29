@@ -73,7 +73,7 @@ public sealed class ManagedDesktopFiles
         }
     }
     private void Save(CollectionOperation operation)=>StateStore.AtomicWrite(Path.Combine(directory,operation.Id+".json"),JsonSerializer.Serialize(operation,StateStore.Json),null);
-    private static HashSet<string> Targets(LayoutState state)=>state.Boards.SelectMany(board=>board.RootItems.Concat(board.Boxes.SelectMany(box=>box.Items))).Select(item=>item.Target).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    private static HashSet<string> Targets(LayoutState state)=>state.Boards.SelectMany(board=>board.RootItems.Select(item=>item.Target).Concat(board.Boxes.SelectMany(box=>VirtualFolderDirectory.References(box).Select(item=>item.Target).Concat(new[] { box.SourceDirectory, box.SourceShortcut?.Target }.OfType<string>())))).ToHashSet(StringComparer.OrdinalIgnoreCase);
     private static bool ForwardSaved(CollectionOperation operation,LayoutState state){var targets=Targets(state);return operation.Kind=="collect"?operation.Files.All(file=>targets.Contains(file.Stored)):operation.Files.All(file=>!targets.Contains(file.Stored));}
     private static (string Before,string After) Paths(CollectionOperation operation,CollectedFile file)=>operation.Kind=="collect"?(file.Original,file.Stored):(file.Stored,file.Original);
     private void Move(string from,string to,CollectedFile file)
