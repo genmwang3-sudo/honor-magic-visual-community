@@ -441,7 +441,7 @@ inline void NativeBar::ScheduleToolbarContrast(){
     const bool transparent=TransparentToolbar();
     const bool glass=app.graphics.translucency!=NativeTranslucency::Low&&NativeGlassAvailable();
     const bool ink=dock?glass&&!Bool(settings,L"showWindowTitle")&&std::any_of(entries.begin(),entries.end(),[](auto const &item){return item.GetNamedArray(L"windows",JsonArray{}).Size()>0;}):NativeContrastPolicy::SampleToolbar(Bool(app.model.preferences,L"toolbarAdaptiveText",true),transparent,glass);
-    const bool tint=!dock&&app.model.desktopRuntime&&!app.model.synthetic&&!transparent&&glass&&
+    const bool tint=!dock&&!FloatingIslands()&&app.model.desktopRuntime&&!app.model.synthetic&&!transparent&&glass&&
         Bool(app.model.preferences,L"toolbarAdaptiveBackground",true);
     if(contrastWork&&((contrastWork->readInk&&!ink)||(contrastWork->strip&&!tint)))
         NativeToolbarContrastWork::Cancel(contrastWork);

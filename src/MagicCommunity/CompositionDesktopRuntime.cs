@@ -195,10 +195,11 @@ public sealed partial class CompositionDesktopRuntime : IDisposable
                 foreach(var card in DesktopCards.Items(board).Where(c=>placements.ContainsKey(DesktopCards.Key(c)))){
                     var definition=definitions.FirstOrDefault(d=>d.Type==card.Type);
                     int stackCount=1+(card.StackedCards?.Count??0);
+                    int stackIndex=stackCount>1?Math.Clamp(card.StackIndex,0,stackCount-1):0;
                     string[]? stackTitles=stackCount>1
                         ?new[]{definition?.Title??"卡片"}.Concat(card.StackedCards!.Select(m=>definitions.FirstOrDefault(d=>d.Type==m.Type)?.Title??"卡片")).ToArray()
                         :null;
-                    tiles.Add(new{key=DesktopCards.Key(card),name=definition?.Title??"卡片",card=new{card.Id,card.Type,card.Columns,card.Rows,Settings=card.Type=="system.handoff"?JsonSerializer.SerializeToElement(new{version=1}):card.Settings,custom=definition?.Custom,stackCount,stackTitles}});
+                    tiles.Add(new{key=DesktopCards.Key(card),name=definition?.Title??"卡片",card=new{card.Id,card.Type,card.Columns,card.Rows,Settings=card.Type=="system.handoff"?JsonSerializer.SerializeToElement(new{version=1}):card.Settings,custom=definition?.Custom,stackCount,stackIndex,stackTitles}});
                 }
                 return new{board.Id,board.Name,screen=bridge?.DesktopSurface(screen)??screen,
                     projection=preview?new{originX=14d,originY=76d,stepX=96d,stepY=96d,scale=scale}:new{originX=projection.OriginX/scale,originY=projection.OriginY/scale,stepX=projection.StepX/scale,stepY=projection.StepY/scale,scale=scale},
