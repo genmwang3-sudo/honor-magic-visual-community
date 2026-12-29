@@ -48,7 +48,7 @@ inline std::wstring NativeDockTooltipText(std::wstring text){
     if(ends.size()>10)text=text.substr(0,ends[8])+L"…";return text;
 }
 inline float NativeBar::ToolbarGroupWidth(std::vector<JsonObject> const &items){
-    float result=0;std::wstring previous;for(size_t i=0;i<items.size();++i){auto compound=CompoundOwner(items[i]);if(i&&(compound.empty()||compound!=previous))result+=iconSize*.25f;if(!compound.empty()&&compound!=previous)result+=padding;result+=ItemWidth(items[i]);previous=compound;}return result;
+    float result=0;std::wstring previous;for(size_t i=0;i<items.size();++i){auto compound=CompoundOwner(items[i]);if(i&&(compound.empty()||compound!=previous))result+=ToolbarItemGap(items[i-1],items[i]);if(!compound.empty()&&compound!=previous)result+=padding;result+=ItemWidth(items[i]);previous=compound;}return result;
 }
 inline bool NativeBar::PresentedDockPin(int index)const {
     if(Bool(data,L"dockPinDisplayChoice"))return monitorDockPinned;
@@ -61,6 +61,53 @@ inline void NativeBar::PaintToolbarItem(ID2D1DeviceContext *c,int index) {
     auto row=rows[index];auto item=entries[index];NativePaint p(c,app.graphics,ToolbarItemDark(index));auto &theme=p.theme;
     theme.whiteInk=TransparentToolbar()&&theme.dark;
     if(Str(item,L"type")==L"Extension"){PaintExtensionItem(c,index);return;}
+    if(row.control==L"dynamic-pill"){
+        float pw=row.rect.right-row.rect.left,ph=row.rect.bottom-row.rect.top;
+        if(!FloatingIslands())p.Fill({0,1.f,pw,ph-1.f},theme.Raised(),std::max(8.f,(ph-2.f)*0.5f));
+        auto pillState=Str(item,L"pillState");
+        if(pillState==L"media"){
+            p.Icon(L"music",{6.f,(ph-14.f)*0.5f,20.f,(ph+14.f)*0.5f},theme.Accent());
+            auto text=Str(item,L"label");
+            auto fmt=p.graphics.Format(iconSize*.8f,false,500);
+            com_ptr<IDWriteTextLayout> tl;
+            float space=std::max(12.f,pw-44.f);
+            check_hresult(p.graphics.text->CreateTextLayout(text.c_str(),static_cast<UINT32>(text.size()),fmt,space,ph,tl.put()));
+            tl->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            tl->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};
+            com_ptr<IDWriteInlineObject> sign;
+            check_hresult(p.graphics.text->CreateEllipsisTrimmingSign(fmt,sign.put()));
+            tl->SetTrimming(&trim,sign.get());
+            c->DrawTextLayout({24.f,0.f},tl.get(),p.Color(theme.Ink()),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            float bx=pw-16.f,cy=ph*0.5f;
+            float heights[3]={5.f,10.f,7.f};
+            for(int bi=0;bi<3;++bi){
+                float bh=std::min(heights[bi],std::max(4.f,ph-10.f));
+                p.Fill({bx+bi*4.f,cy-bh*0.5f,bx+bi*4.f+2.f,cy+bh*0.5f},theme.Accent(),1.f);
+            }
+        }else if(pillState==L"notify"){
+            p.Fill({8.f,(ph-7.f)*0.5f,15.f,(ph+7.f)*0.5f},theme.Accent(),3.5f);
+            p.Text(Str(item,L"label"),{21.f,0.f,pw-6.f,ph},iconSize*.8f,theme.Ink(),500,DWRITE_TEXT_ALIGNMENT_LEADING);
+        }else{
+            float cy=ph*0.5f;
+            D2D1_COLOR_F softMuted=theme.Muted();softMuted.a=std::min(softMuted.a,0.55f);
+            D2D1_COLOR_F dotColor=(index==focus)?theme.Accent():softMuted;
+            p.Fill({pw*0.5f-22.f,cy-2.5f,pw*0.5f-17.f,cy+2.5f},dotColor,2.5f);
+            p.Fill({pw*0.5f-11.f,cy-2.f,pw*0.5f+17.f,cy+2.f},softMuted,2.f);
+        }
+        return;
+    }
+    if(row.control==L"dynamic-pill-badge"){
+        float pw=row.rect.right-row.rect.left,ph=row.rect.bottom-row.rect.top;
+        if(!FloatingIslands())p.Fill({0,1.f,pw,ph-1.f},theme.Raised(),std::max(8.f,(ph-2.f)*0.5f));
+        auto badgeText=Str(item,L"label");
+        float textW=MeasureToolbarText(badgeText,iconSize*.78f);
+        float contentW=7.f+5.f+textW;
+        float startX=std::max(6.f,(pw-contentW)*0.5f);
+        p.Fill({startX,(ph-7.f)*0.5f,startX+7.f,(ph+7.f)*0.5f},theme.Accent(),3.5f);
+        p.Text(badgeText,{startX+12.f,0.f,pw-4.f,ph},iconSize*.78f,theme.Ink(),600,DWRITE_TEXT_ALIGNMENT_LEADING);
+        return;
+    }
     auto module=Str(item,L"nativeModule");
     if(module==L"center.screenshot"){
         float x=(row.rect.right-row.rect.left-iconSize)/2,y=(row.rect.bottom-row.rect.top-iconSize)/2;
@@ -103,6 +150,9 @@ inline void NativeBar::PaintToolbarItem(ID2D1DeviceContext *c,int index) {
     auto badge=Str(item,L"badge");if(!badge.empty()){
         float bw=std::max(12.f,MeasureToolbarText(badge,iconSize*.625f));D2D1_RECT_F r{w-bw,0,w,12};
         p.Fill(r,theme.Accent(),iconSize);p.Text(badge,r,iconSize*.625f,theme.OnAccent(),500,DWRITE_TEXT_ALIGNMENT_CENTER);
+    }else if(module==L"magic.notifications"&&Bool(item,L"hasNotifications")){
+        D2D1_RECT_F dot{w-7.f,2.f,w-1.f,8.f};
+        p.Fill(dot,theme.Accent(),3.f);
     }
 }
 inline void NativeBar::AnimateToolbarOffset(Visual const &visual,float3 offset,bool drop) {
@@ -163,7 +213,7 @@ inline void NativeBar::SyncToolbarVisuals() {
         auto raster=NativeBarRaster::Fit(pw,ph,demand,NativeBarRaster::Budget-std::min(NativeBarRaster::Budget,bytes-v.bytes));
         size_t size=raster.bytes;
         auto item=entries[i];auto source=dock?Str(item,L"key"):Str(item,L"module");if(source.empty())source=row.id;
-        JsonObject ink;for(auto field:{L"label",L"icon",L"imageVersion",L"plugin",L"type",L"separatorVisible",L"hasPlayer",L"playing",L"lyricsText",L"musicDisplayText",L"musicTextLimit",L"musicAutoWidth",L"musicWidthConfigured",L"canPlay",L"canPause",L"canPrevious",L"canNext",L"artist",L"badge",L"trashCount",L"glyph",L"passive",L"squareIcon",L"batteries",L"acLineStatus",L"dockVolume",L"dockMuted",L"dockConnected",L"dockLanguage",L"dockKeyboard",L"dockDnd",L"dockOnline",L"dockWifi",L"batteryPercent",L"bluetoothOn",L"wifiSignal",L"hasNotifications",L"networkStateKnown",L"networkMedium",L"stageManagerEnabled",L"customIcon",L"iconExecutable",L"iconIdentity",L"extensionSession",L"extensionRevision",L"extensionGranted"})if(auto value=item.TryLookup(field))ink.Insert(field,value);
+        JsonObject ink;for(auto field:{L"label",L"pillState",L"icon",L"imageVersion",L"plugin",L"type",L"separatorVisible",L"hasPlayer",L"playing",L"lyricsText",L"musicDisplayText",L"musicTextLimit",L"musicAutoWidth",L"musicWidthConfigured",L"canPlay",L"canPause",L"canPrevious",L"canNext",L"artist",L"badge",L"trashCount",L"glyph",L"passive",L"squareIcon",L"batteries",L"acLineStatus",L"dockVolume",L"dockMuted",L"dockConnected",L"dockLanguage",L"dockKeyboard",L"dockDnd",L"dockOnline",L"dockWifi",L"batteryPercent",L"bluetoothOn",L"wifiSignal",L"hasNotifications",L"networkStateKnown",L"networkMedium",L"stageManagerEnabled",L"customIcon",L"iconExecutable",L"iconIdentity",L"extensionSession",L"extensionRevision",L"extensionGranted"})if(auto value=item.TryLookup(field))ink.Insert(field,value);
         if(IsDockPin(item))ink.Insert(L"dockPinned",JsonValue::CreateBooleanValue(PresentedDockPin(i)));
         if(dock){auto windows=item.GetNamedArray(L"windows",JsonArray{});Put(ink,L"instances",static_cast<double>(windows.Size()));if(Bool(settings,L"showWindowTitle")&&windows.Size())Put(ink,L"title",Str(windows.GetAt(0).GetObject(),L"title"));}
         std::wstring signature=HonorScheme(app.model.preferences)+std::wstring(ink.Stringify())+L":"+std::to_wstring(pw)+L":"+std::to_wstring(ph)+L":"+std::to_wstring(raster.width)+L":"+std::to_wstring(raster.height)+L":"+std::to_wstring(dpi)+L":"+std::to_wstring(ToolbarItemDark(i))+L":"+std::to_wstring(paintedTransparentToolbar)+L":"+std::to_wstring(Preview70Theme::revision)+L":"+std::to_wstring(dock&&i==focus&&!barDrag)+L":"+std::to_wstring(!dock&&downId==row.id)+L":"+std::to_wstring(!dock&&i==focus?mediaHover:-1)+L":"+std::to_wstring(!dock&&downId==row.id?mediaDown:-1)+L":"+std::wstring(ToolbarContent(item).Stringify());

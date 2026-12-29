@@ -34,19 +34,23 @@ internal static class NativeWindowMaterial
         bool glass = false;
         if (handle != IntPtr.Zero)
         {
-            int dark = theme.Dark ? 1 : 0, corner = 2, backdrop = applyGlass ? 3 : 1;
+            int dark = theme.Dark ? 1 : 0;
             DwmSetWindowAttribute(handle, 20, ref dark, 4);
-            DwmSetWindowAttribute(handle, 33, ref corner, 4);
-            int applied = DwmSetWindowAttribute(handle, 38, ref backdrop, 4);
-            var margin = new Margins { Left = applyGlass ? -1 : 0, Right = applyGlass ? -1 : 0, Top = applyGlass ? -1 : 0, Bottom = applyGlass ? -1 : 0 };
-            int frame = DwmExtendFrameIntoClientArea(handle, ref margin);
-            glass = applyGlass && applied == 0 && frame == 0;
-            if (applyGlass && !glass)
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
             {
-                backdrop = 1;
-                DwmSetWindowAttribute(handle, 38, ref backdrop, 4);
-                margin = new();
-                DwmExtendFrameIntoClientArea(handle, ref margin);
+                int corner = 2, backdrop = applyGlass ? 3 : 1;
+                DwmSetWindowAttribute(handle, 33, ref corner, 4);
+                int applied = DwmSetWindowAttribute(handle, 38, ref backdrop, 4);
+                var margin = new Margins { Left = applyGlass ? -1 : 0, Right = applyGlass ? -1 : 0, Top = applyGlass ? -1 : 0, Bottom = applyGlass ? -1 : 0 };
+                int frame = DwmExtendFrameIntoClientArea(handle, ref margin);
+                glass = applyGlass && applied == 0 && frame == 0;
+                if (applyGlass && !glass)
+                {
+                    backdrop = 1;
+                    DwmSetWindowAttribute(handle, 38, ref backdrop, 4);
+                    margin = new();
+                    DwmExtendFrameIntoClientArea(handle, ref margin);
+                }
             }
             if (HwndSource.FromHwnd(handle)?.CompositionTarget is {} target) target.BackgroundColor = Colors.Transparent;
         }
@@ -65,6 +69,7 @@ internal static class NativeWindowMaterial
     internal static void ResetBackdrop(Window window)
     {
         var handle=new WindowInteropHelper(window).Handle;if(handle==IntPtr.Zero)return;
+        if(!OperatingSystem.IsWindowsVersionAtLeast(10,0,22000))return;
         int none=1;DwmSetWindowAttribute(handle,38,ref none,4);
         var margin=new Margins();DwmExtendFrameIntoClientArea(handle,ref margin);
     }

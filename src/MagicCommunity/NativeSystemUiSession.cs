@@ -589,6 +589,20 @@ internal sealed partial class NativeSystemUiSession : IDisposable
             await OpenNotification(Text(command, "notificationId"), Text(command, "appId"));
             return;
         }
+        if(verb=="notification-dismiss"){
+            string nid = Text(command, "notificationId");
+            if (nid.Length > 0)
+            {
+                if (nid.StartsWith("capture:", StringComparison.Ordinal))
+                    await DismissCaptureNotification(nid, "");
+                else
+                {
+                    try { await backend.Request("notifications-remove", new { notificationId = nid }, stop.Token); }
+                    catch (NativeSystemRequestException) { }
+                }
+            }
+            return;
+        }
         if(verb=="extension-action"){_ = ExtensionInvoke(command);return;}
         if (id == "__measure-popup") { await Open(Text(command, "widget"), command); return; }
         if ((id is "bar:toolbar" or "bar:dock") && verb == "windows-authorization") { await RevealWindowsTaskbar(id == "bar:dock" ? "dock-menu" : "toolbar-menu"); return; }

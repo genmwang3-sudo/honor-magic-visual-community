@@ -11,7 +11,7 @@ namespace MagicCommunity;
 
 internal sealed class WhatsNewWindow : CommunityWindow
 {
-    internal const string CurrentReleaseId = "0.8.2-r3-custom.1";
+    internal const string CurrentReleaseId = "0.8.2-r3-custom.2";
     private static WhatsNewWindow? active;
 
     private readonly AppController controller;
@@ -166,10 +166,10 @@ internal sealed class WhatsNewWindow : CommunityWindow
         // Feature cards
         var items = new (string Icon, string Title, string Detail, string ActionLabel, string Page)[]
         {
-            ("palette", "液态玻璃 & 悬浮玻璃岛顶栏", "支持三段悬浮玻璃岛与实时液态玻璃参数调节", "去外观", "外观"),
-            ("search", "快速启动与剪贴板历史", $"{HotkeySpec.FormatDisplay(controller.ActiveLaunchShortcut)} 呼出统一搜索与剪贴板浮窗（可在设置自定义快捷键与模式）", "去桌面", "桌面"),
-            ("gauge", "内存治理合一 & 桌面清理卡片", "新增桌面「内存清理」卡片，后台服务支持一键授权安装", "去省电", "省电"),
-            ("blocks", "内置硬件监控 & AI 插件 Skill 包", "顶栏实时展示硬件与网速，插件页支持导出 Skill 压缩包", "去插件", "插件")
+            ("palette", "多药丸悬浮玻璃岛 & 灵动岛", "顶栏支持独立药丸与动态中心胶囊，与悬浮玻璃岛联动启停", "去外观", "外观"),
+            ("scan-line", "验证码识别、拖出药丸与 OCR", "通知自动提取验证码一键复制，截图/下载可直接拖出，Alt+V 支持图片 OCR 取字", "去桌面", "桌面"),
+            ("download", "Windows 10 兼容 & Gitee 检查更新", "支持 Windows 10 (19041+) 安装与运行，设置内直连 Gitee 检查与下载更新", "去关于", "关于"),
+            ("blocks", "AI 额度 & 硬件监控增强", "新增 AI 额度顶栏插件与国内桌面播放器适配，硬件监控左键直达任务管理器", "去插件", "插件")
         };
 
         foreach (var item in items)

@@ -9,6 +9,14 @@ public sealed partial class CommunitySettingsWindow
     private string? notificationEditingMonitor;
     private void RenderNotificationPlacement()
     {
+        if (preferences.EffectiveDynamicCenterPill)
+        {
+            var modeGroup = Group("显示方式", "map-pin");
+            Row(modeGroup, "当前使用中间动态药丸",
+                subtitle: "所有已开启的提醒统一在顶部居中动态呈现；关闭外观中的「中间动态药丸」可恢复自定义角落位置");
+            RenderNotificationHints();
+            return;
+        }
         var prefs = preferences.NotificationPlacement;
         var screens = controller.Screens.OrderByDescending(s => s.Primary).ToArray();
         var group = Group("位置", "map-pin");
@@ -69,6 +77,9 @@ public sealed partial class CommunitySettingsWindow
         Add("亮度调节", NotificationHintKind.Brightness, p => p.Brightness);
         Add("应用通知", NotificationHintKind.Application, p => p.Application, "关闭后由 Windows 弹出通知，受免打扰设置约束");
         Add("浏览器网站通知", NotificationHintKind.Browser, p => p.Browser, "适用于通过 Windows 发送的浏览器通知，关闭后交回 Windows");
+        Row(group, "通知静默药丸模式",
+            subtitle: "新通知不弹横幅，仅在顶栏通知药丸亮起提示点与未读数，点击展开通知中心",
+            control: Toggle(preferences.NotificationQuietPillOnly, v => preferences.NotificationQuietPillOnly = v));
         group.Children.Add(message);
 
         void Add(string title, NotificationHintKind kind, Func<NotificationHintPreferences, bool> read, string subtitle = "")

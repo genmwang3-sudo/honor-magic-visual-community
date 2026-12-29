@@ -170,7 +170,8 @@ inline void PrepareNativeGlassWindow(HWND hwnd){
     // host transparent before sampling; Composition-only tray hosts discard
     // redirection at creation and use the same backdrop opt-in.
     MARGINS frame{-1,-1,-1,-1};check_hresult(DwmExtendFrameIntoClientArea(hwnd,&frame));
-    BOOL allow=TRUE;check_hresult(DwmSetWindowAttribute(hwnd,17,&allow,sizeof(allow)));
+    // DWMWA_USE_HOSTBACKDROPBRUSH (17) is Windows 11+ only; tolerate E_INVALIDARG on Windows 10.
+    BOOL allow=TRUE;(void)DwmSetWindowAttribute(hwnd,17,&allow,sizeof(allow));
 }
 // The content surface and blur halo share the existing 8 MiB bound. Long
 // functional panels use a shorter viewport with scrolling rather than losing

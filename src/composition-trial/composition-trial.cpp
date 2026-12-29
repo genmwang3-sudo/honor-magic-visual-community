@@ -3294,6 +3294,10 @@ void App::Packet(std::string const &bytes)
             RefreshRenderPolicy();
         return;
     }
+    if(Str(p,L"type")==L"dynamic-pill-yield"){
+        if(shell){shell->externalPillActive=Bool(p,L"active");shell->RefreshDynamicPills();}
+        return;
+    }
     if(Str(p,L"type")==L"recovery-view"){if(recovery&&recovery->hwnd)recovery->Set(p.GetNamedObject(L"data"));return;}
     if(Str(p,L"type")==L"resource-probe"){
         JsonObject data;JsonObject packets;for(auto const &[kind,count]:packetCounts)Put(packets,kind.c_str(),static_cast<double>(count));data.Insert(L"packetCounts",packets);Put(data,L"waitWakes",static_cast<double>(waitWakes));JsonObject counts;for(auto const &[id,count]:messageCounts)Put(counts,std::to_wstring(id).c_str(),static_cast<double>(count));data.Insert(L"messageCounts",counts);auto epoch=p.TryLookup(L"expectedInputEpoch");bool interrupted=epoch&&epoch.ValueType()==JsonValueType::Number&&static_cast<long long>(epoch.GetNumber())!=inputEpoch;
@@ -3472,7 +3476,7 @@ void App::Packet(std::string const &bytes)
         for(auto const &window:windows)if(window->hwnd)window->DrawCards(true,L"system.weibo");return;
     }
     if(Str(p,L"type")==L"media-data"){
-        model.mediaData=p.GetNamedObject(L"data");LoadNativeMediaArtwork(*this,model.mediaData);QueueMusicChoices(*this);for(auto const &window:windows)if(window->hwnd){if(!window->mediaSeekKey.empty()&&!window->MediaSeekCurrent())window->CancelMediaSeek();window->SyncMediaTitles();window->DrawCards(true,L"system.media");window->UpdateCardClock();}return;
+        model.mediaData=p.GetNamedObject(L"data");LoadNativeMediaArtwork(*this,model.mediaData);QueueMusicChoices(*this);for(auto const &window:windows)if(window->hwnd){if(!window->mediaSeekKey.empty()&&!window->MediaSeekCurrent())window->CancelMediaSeek();window->SyncMediaTitles();window->DrawCards(true,L"system.media");window->UpdateCardClock();}if(shell&&NativeDynamicPillEnabled(model.preferences))shell->RefreshDynamicPills();return;
     }
     if(type==L"peripheral-notice"){
         // A connection edge is delivered once, never projected into later shell snapshots.

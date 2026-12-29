@@ -85,6 +85,12 @@ public sealed partial class CompositionDesktopRuntime : IDisposable
         if(!preview&&InterconnectTopDrop.SessionDirectory is {} topdropSession)interconnectHost.Attach(topdropSession);
         if(!preview)interconnectHost.AutoStartIfEnabled();
         CommunityPreferences.TranslucencyChanged+=AppearancePreferencesChanged;
+        ClipboardCapturePillWindow.DynamicPillYieldChanged+=OnDynamicPillYieldChanged;
+    }
+    private void OnDynamicPillYieldChanged(bool active)
+    {
+        if (disposed || !connected) return;
+        _ = Send(new { type = "dynamic-pill-yield", active });
     }
     private void InterconnectIntegrationChanged(string root){if(string.Equals(root,controller.Root,StringComparison.OrdinalIgnoreCase))ui.BeginInvoke(new Action(QueueSnapshot));}
     private CommunityPreferences InterconnectPreferences(){var preferences=CommunityPreferences.Load(controller.Root);preferences.InterconnectContextMenu=interconnectHost.ContextMenuEnabled;return preferences;}
@@ -167,7 +173,7 @@ public sealed partial class CompositionDesktopRuntime : IDisposable
             _=bilibili.ReleaseRemoved();
         }
         var bilibiliView=bilibili.Projection;
-        independentSystem?.MediaCardDemand(!preview&&visibleTypes.Contains("system.media",StringComparer.Ordinal));independentSystem?.EncoCardDemand(!preview&&visibleTypes.Contains("system.encodeck",StringComparer.Ordinal));weibo.Demand(!preview&&visibleTypes.Contains("system.weibo",StringComparer.Ordinal));data.Demand(pickerShowsStatus?visibleTypes.Append("system.status"):visibleTypes);handoff.Demand(visibleCards);honorServices.Demand(honorSignedIn&&!preview&&visibleTypes.Contains("system.honor-service",StringComparer.Ordinal));
+        independentSystem?.MediaCardDemand(!preview&&(visibleTypes.Contains("system.media",StringComparer.Ordinal)||CommunityPreferences.Load(controller.Root).EffectiveDynamicCenterPill));independentSystem?.EncoCardDemand(!preview&&visibleTypes.Contains("system.encodeck",StringComparer.Ordinal));weibo.Demand(!preview&&visibleTypes.Contains("system.weibo",StringComparer.Ordinal));data.Demand(pickerShowsStatus?visibleTypes.Append("system.status"):visibleTypes);handoff.Demand(visibleCards);honorServices.Demand(honorSignedIn&&!preview&&visibleTypes.Contains("system.honor-service",StringComparer.Ordinal));
         return new{session,desktopDirectory=preview?"":Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),iconIdentityVersion=bridge?.NativeIconIdentityVersion??previewIcons?.IdentityVersion??0,revision=controller.State.Revision,recoveryCount=DesktopDisplayRecovery.Offline(controller.State,controller.Screens).Sum(b=>DesktopGridActions.Expected(b).Count),components=true,desktopRuntime=!preview,fileDropAllowed=!preview&&!controller.Store.ReadOnly&&!controller.FilesBusy,syntheticIcons=false,workspaceVersion=bridge?.NativeWorkspaceVersion??0,
             batteryPower=batteryShown?battery!.Projection:new{},recorderData=recorderShown?recorder!.Projection:new{},screenUsage=usageShown&&usage!=null?usage.Projection:new{},
             bilibiliData=bilibiliView.ValueKind==JsonValueKind.Undefined?(object)new{}:bilibiliView,handoffData=handoff.Projection(visibleCards),honorData=honorServices.Projection(bridge is null?null:bridge.NativeIcon),todoData=visibleTypes.Any(NativeTodoCards.IsTodo)?todos.Projection(controller.State):new{},preferences=InterconnectPreferences(),recycleBinFull=RecycleBinWatch.CurrentFull,frontendVersion=AppController.Version,fixtureRoot=diagnostics,honorSignedIn,cardDefinitions=definitions.Where(d=>honorSignedIn||d.Type!="system.honor-service").ToArray(),cardCatalogVersion=bridge?.NativeCardCatalogVersion??0,boards=boards.Select(board=>{
@@ -1257,7 +1263,7 @@ public sealed partial class CompositionDesktopRuntime : IDisposable
         if(disposed)return;disposed=true;
         // Once connected the system session owns orderly window restoration.
         if(independentSystem is null)entranceAccess?.Dispose();
-        DisposeTools();peripherals?.Dispose();CommunityPreferences.TranslucencyChanged-=AppearancePreferencesChanged;interconnectHost.Dispose();entrance?.Complete(false);gridEditor.Clear();independentSystem?.Dispose();popups?.Dispose();aiWebPopups?.Dispose();shell?.Dispose();if(bridge is not null){bridge.NativePopups=null;bridge.NativeShell=null;bridge.NativeProbe=null;}bridge?.Dispose();controller.Changed-=QueueSnapshot;controller.MonitorLayoutNotice-=MonitorLayoutNotice;
+        DisposeTools();peripherals?.Dispose();CommunityPreferences.TranslucencyChanged-=AppearancePreferencesChanged;ClipboardCapturePillWindow.DynamicPillYieldChanged-=OnDynamicPillYieldChanged;interconnectHost.Dispose();entrance?.Complete(false);gridEditor.Clear();independentSystem?.Dispose();popups?.Dispose();aiWebPopups?.Dispose();shell?.Dispose();if(bridge is not null){bridge.NativePopups=null;bridge.NativeShell=null;bridge.NativeProbe=null;}bridge?.Dispose();controller.Changed-=QueueSnapshot;controller.MonitorLayoutNotice-=MonitorLayoutNotice;
         if(bridge is not null){bridge.NativeIconsReady-=IconsReady;bridge.NativeIconInvalidated-=IconInvalidated;bridge.NativeImageInvalidated-=ImageInvalidated;bridge.NativeWorkspaceChanged-=QueueSnapshot;}
         controller.ApplyKeyboardPreferences=null;controller.AuthorizeDesktopWindows=null;handoff.Dispose();honorServices.Dispose();todos.Dispose();bilibili.Dispose();encodeck.Dispose();weather.Dispose();weibo.Dispose();clipboardImage.Dispose();data.Dispose();previewIcons?.Dispose();stop.Cancel();pipe.Dispose();client?.Dispose();identity?.Dispose();child?.Dispose();
     }

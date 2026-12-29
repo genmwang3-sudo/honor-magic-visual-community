@@ -613,7 +613,7 @@ struct NativePopup
     std::set<std::wstring> functionalPinned;
     float functionalTop=58,functionalBottom=0,functionalOverflow=0,functionalExtent=0;
     NativeOfficialPanelSvg officialPanelIcons;
-    D2D1_RECT_F RangeTrack(PopupRow const &row)const{auto r=row.rect;if(MusicView()&&row.id==L"music-custom-text-limit")return {r.left+14,r.top+6,r.right-14,r.bottom-6};if(kind==L"@magic/media-popup"&&row.id.starts_with(L"volume:")&&row.id!=L"volume:microphone")return {r.left+46,r.top+6,r.right-16,r.bottom-6};bool compact=!Flyout()&&(kind==L"@magic/media-popup"||kind==L"@magic/quick-settings"&&!PowerView()&&!DisplayView());return {r.left+(compact?52:12),r.bottom-34,r.right-(compact?54:12),r.bottom-6};}
+    D2D1_RECT_F RangeTrack(PopupRow const &row)const{auto r=row.rect;if(DynamicPill())return {r.left+4,r.top+6,r.right-4,r.bottom-6};if(MusicView()&&row.id==L"music-custom-text-limit")return {r.left+14,r.top+6,r.right-14,r.bottom-6};if(kind==L"@magic/media-popup"&&row.id.starts_with(L"volume:")&&row.id!=L"volume:microphone")return {r.left+46,r.top+6,r.right-16,r.bottom-6};bool compact=!Flyout()&&(kind==L"@magic/media-popup"||kind==L"@magic/quick-settings"&&!PowerView()&&!DisplayView());return {r.left+(compact?52:12),r.bottom-34,r.right-(compact?54:12),r.bottom-6};}
     float ContentTop()const{return AiWeb()?14.f:kind==L"@magic/quick-settings"&&!PowerView()&&!DisplayView()?14.f:kind==L"@magic/apps-menu"?18.f:54.f;}
     void LayoutPreview70();
     bool UpdateAppearanceIconSource(JsonObject const &row,std::wstring const &key);
@@ -710,7 +710,7 @@ struct NativePopup
     std::set<std::wstring> revealedInputs;
     std::wstring bluetoothExpanded; // Local disclosure only; device commands remain authenticated.
     bool generic = false, passive = false, measurement = false;
-    std::function<void()> passiveClick,passiveCaptureCopy;
+    std::function<void()> passiveClick,passiveCaptureCopy,passiveDismiss;
     Preview70Icons captureImages;
     std::map<std::wstring,JsonObject> captureNoticeRows;
     std::wstring capturePreviewToken;
@@ -726,6 +726,8 @@ struct NativePopup
     bool CapturePreviewPointer(UINT,WPARAM,LPARAM);
     void UpdateCapturePreview(JsonObject const &);
     bool Flyout()const{return kind==L"@magic/flyouts";}
+    bool DynamicPill()const{return Flyout()&&Bool(Data(),L"dynamicPill");}
+    bool CompactPill()const{return DynamicPill()&&Bool(Data(),L"compactPill");}
     bool flyoutExpanded=false,flyoutOverflow=false,flyoutDragging=false,flyoutInFlight=false,flyoutPending=false;
     float flyoutFullHeight=0,flyoutScroll=0,flyoutBodyLimit=240;D2D1_RECT_F flyoutBody{};
     Icon notificationIcon;D2D1_RECT_F flyoutIconBounds{};
@@ -831,8 +833,8 @@ struct NativePopup
     }
     bool Glass()const{return app.graphics.translucency!=NativeTranslucency::Low&&!NativeLowPower(app.model)&&(materialVisual||glassSheet.root||materialPreview);}
     NativeMaterial MaterialTier()const{return LocalContext()||LocalTooltip()||LocalPicker()||Flyout()||ToolbarDropdown()||kind==L"@magic/power-menu"?NativeMaterial::Menu:NativeMaterial::Panel;}
-    float MaterialRadius()const{return NotificationDrawer()?NativeMetrics::FloatingRadius:LocalContext()?(ContextChildView()?NativeContextLayout::ChildRadius:NativeContextLayout::RootRadius):NativePanelLayout::Reference(kind)||LocalPicker()?NativePanelLayout::ReferenceRadius:Flyout()?28.f:LocalTooltip()||LocalDockPreview()||LocalContext()&&Str(Data(),L"menuStyle")==L"toolbar"?10.f:NativeMetrics::FloatingRadius;}
-    D2D1_RECT_F MaterialBounds()const{return LocalContext()?D2D1::RectF(4,4,width-4,height-4):LocalTooltip()||LocalDockPreview()?D2D1::RectF(0,0,width,height):D2D1::RectF(10,10,width-10,height-10);}
+    float MaterialRadius()const{return NotificationDrawer()?NativeMetrics::FloatingRadius:LocalContext()?(ContextChildView()?NativeContextLayout::ChildRadius:NativeContextLayout::RootRadius):NativePanelLayout::Reference(kind)||LocalPicker()?NativePanelLayout::ReferenceRadius:DynamicPill()?(CompactPill()?std::max(12.f,(height-2.f)*0.5f):22.f):Flyout()?28.f:LocalTooltip()||LocalDockPreview()||LocalContext()&&Str(Data(),L"menuStyle")==L"toolbar"?10.f:NativeMetrics::FloatingRadius;}
+    D2D1_RECT_F MaterialBounds()const{return CompactPill()?D2D1::RectF(0,1,width,height-1):LocalContext()?D2D1::RectF(4,4,width-4,height-4):LocalTooltip()||LocalDockPreview()?D2D1::RectF(0,0,width,height):D2D1::RectF(10,10,width-10,height-10);}
     void PaintPanelSurface(ID2D1DeviceContext *);
     bool DividerPanel()const{return ConnectivityPanel()||kind==L"@magic/user-menu"||kind==L"@magic/notifications"||
         kind==L"@magic/keyboard-selector"||kind==L"@magic/quick-settings"||kind==L"@magic/media-popup"&&!MusicView();}
@@ -1021,7 +1023,7 @@ struct NativePopup
         SetTimer(app.relay, 74, 2000, nullptr);
         if(tooltip){DestroyWindow(tooltip);tooltip=nullptr;}
         officialPanelIcons.documents.clear();functionalFrames.clear();functionalSections.clear();functionalPinned.clear();
-        captureImages.Clear();captureNoticeRows.clear();capturePreviewRequests.clear();capturePreviewToken.clear();capturePressed.clear();passiveCaptureCopy={};
+        captureImages.Clear();captureNoticeRows.clear();capturePreviewRequests.clear();capturePreviewToken.clear();capturePressed.clear();passiveCaptureCopy={};passiveDismiss={};
         appearanceIcons.Clear();notificationIcon={};flyoutIconBounds={};tooltipLayout.text=nullptr;iconRequests.clear();pendingAppearanceIcons.clear();appearanceIconRetries.Clear();imageSources.clear();resolvedExecutables.clear();startIconRows.clear();iconReady=false;
         pickerConfirm=pickerDetail=pickerAddPending=pickerFlightHidden=false;pickerType.clear();pickerQuery.clear();pickerCategory=L"added";
         pickerX=pickerY=pickerMaxX=pickerMaxY=pickerGalleryX=pickerGalleryY=0;
@@ -1376,7 +1378,13 @@ struct NativePopup
             if(CenterPanel())bottom=std::max(bottom,functionalExtent);
             height=FunctionalPanel()||kind==L"@magic/system-tray"?FunctionalHeight(available.rcWork,scale):std::min(std::max(130.f,bottom+(kind==L"@magic/quick-settings"?58:18)),(available.rcWork.bottom-available.rcWork.top)/scale-20);
         }
-        if(Flyout()){width=std::min(380.f,(available.rcWork.right-available.rcWork.left)/scale-20);flyoutBodyLimit=std::max(40.f,std::min(280.f,(available.rcWork.bottom-available.rcWork.top)/scale-180));BuildFlyout();}
+        if(Flyout()){
+            float maxW=(available.rcWork.right-available.rcWork.left)/scale-20;
+            width=std::min(Bool(data,L"dynamicPill")?340.f:380.f,maxW);
+            flyoutBodyLimit=std::max(40.f,std::min(280.f,(available.rcWork.bottom-available.rcWork.top)/scale-180));
+            BuildFlyout();
+            width=std::min(width,maxW);
+        }
         if(FunctionalPanel()){
             float limit=NativeGlassHeightLimit(width,scale,MaterialTier(),dark,app.graphics.translucency);
             if(limit>=220)height=std::min(height,limit);
@@ -1413,7 +1421,11 @@ struct NativePopup
             auto bounds=LocalPicker()?pickerBounds:previewLayout.bounds;
             x=bounds.left;y=bounds.top;pw=bounds.right-x;ph=bounds.bottom-y;
         }
-        if(Flyout()){auto origin=NativeHintPlacement::Origin(payload,monitor.rcWork,pw,ph);x=origin.x;y=origin.y;}
+        if(Flyout()){
+            RECT clampRect=DynamicPill()?monitor.rcMonitor:monitor.rcWork;
+            auto origin=NativeHintPlacement::Origin(payload,clampRect,pw,ph);
+            x=origin.x;y=origin.y;
+        }
         centeredAtTrigger=false;motionAnchorX=-1;
         if(ToolbarDropdown()&&(Str(payload,L"alignY")==L"Start"||Str(payload,L"alignY")==L"End")) {auto placement=NativePlacePopup(ax,pw,monitor.rcWork,Str(payload,L"alignX"),scale);x=placement.x;centeredAtTrigger=placement.centered;motionAnchorX=placement.origin;}
         previewOrigin={static_cast<float>((Num(payload,L"previewAnchorX",ax)-x)/scale),Str(payload,L"alignY")==L"End"?height:Str(payload,L"alignY")==L"Start"?0.f:static_cast<float>((Num(payload,L"previewAnchorY",ay)-y)/scale)};

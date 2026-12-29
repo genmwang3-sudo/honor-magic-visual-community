@@ -105,6 +105,30 @@ internal sealed class NativeToolbarMusic : IDisposable
             mediaAvailable = Flag(media, "available");
             var available = Array(media, "sessions").Where(r => Text(r, "id").Length > 0)
                 .DistinctBy(r => Text(r, "id")).Take(32).Select(row=>NamedSource(row,applicationNames)).ToArray();
+            if (!available.Any(r => Number(r, "status") == 4)) {
+                var fallback = NativeDesktopMediaFallback.TryDetect();
+                if (fallback is not null) {
+                    string stem = Path.GetFileNameWithoutExtension(fallback.ExeName);
+                    if (!available.Any(r => Text(r, "appId").Contains(stem, StringComparison.OrdinalIgnoreCase))) {
+                        var synthetic = JsonSerializer.SerializeToElement(new {
+                            id = "desktop-fallback:" + fallback.ExeName,
+                            appId = fallback.ExeName,
+                            applicationName = fallback.AppName,
+                            title = fallback.Title,
+                            artist = fallback.Artist,
+                            status = 4,
+                            current = true,
+                            trackId = fallback.Title + "|" + fallback.Artist,
+                            canPlay = false,
+                            canPause = false,
+                            canPrevious = false,
+                            canNext = false
+                        });
+                        available = [.. available, synthetic];
+                        mediaAvailable = true;
+                    }
+                }
+            }
             var ids = available.Select(r => Text(r, "id")).ToHashSet(StringComparer.Ordinal);
             order.RemoveAll(id => !ids.Contains(id));
             int Rank(JsonElement row) { int i = System.Array.IndexOf(savedOrder, Text(row, "appId")); return i < 0 ? int.MaxValue : i; }

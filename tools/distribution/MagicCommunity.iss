@@ -27,7 +27,7 @@ PrivilegesRequired=admin
 SetupArchitecture=x64
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-MinVersion=10.0.22000
+MinVersion=10.0.19041
 DefaultGroupName=Magic 视界社区版
 DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\MagicNativeEntry.exe
@@ -316,7 +316,7 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var Code: Integer; Gate: String;
 begin
   Gate := ExpandConstant('{tmp}\Win32Install.ps1');
-#if (ReleaseVersion == "0.8.1.5") || (ReleaseVersion == "0.8.2") || (ReleaseVersion == "0.8.2.2") || (ReleaseVersion == "0.8.2.3") || (ReleaseVersion == "0.8.2.4")
+#if (ReleaseVersion == "0.8.1.5") || (ReleaseVersion == "0.8.2") || (ReleaseVersion == "0.8.2.2") || (ReleaseVersion == "0.8.2.3") || (ReleaseVersion == "0.8.2.4") || (ReleaseVersion == "0.8.2.5")
   if (CurStep = ssDone) and InstallationVerified then
     RetireR4Images(ExpandConstant('{app}'));
 #endif

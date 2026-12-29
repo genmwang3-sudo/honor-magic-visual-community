@@ -447,6 +447,13 @@ JsonObject MakeRun(std::wstring const& text, bool bold = false) {
     return run;
 }
 
+void OpenTaskManager() {
+    wchar_t sysDir[MAX_PATH]{};
+    UINT n = GetSystemDirectoryW(sysDir, MAX_PATH);
+    std::wstring path = (n > 0 && n < MAX_PATH) ? (std::wstring(sysDir) + L"\\taskmgr.exe") : L"taskmgr.exe";
+    ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
 JsonObject MakeSegment(std::wstring const& id, std::vector<JsonObject> const& runs,
                        std::wstring const& indicatorSemantic = L"") {
     JsonObject seg;
@@ -460,8 +467,8 @@ JsonObject MakeSegment(std::wstring const& id, std::vector<JsonObject> const& ru
         ind.Insert(L"size", JsonValue::CreateNumberValue(6));
         seg.Insert(L"indicator", ind);
     }
-    seg.Insert(L"clickAction", JsonValue::CreateStringValue(L"toggle-mode"));
-    seg.Insert(L"contextAction", JsonValue::CreateStringValue(L"show-detail"));
+    seg.Insert(L"clickAction", JsonValue::CreateStringValue(L"open-taskmgr"));
+    seg.Insert(L"contextAction", JsonValue::CreateStringValue(L"toggle-mode"));
     return seg;
 }
 
@@ -1027,10 +1034,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                 auto actId = payload.GetNamedString(L"id", L"");
                 HardwareSnapshot snapCopy;
                 bool validAction = false;
+                bool openTaskMgr = false;
                 {
                     std::lock_guard<std::mutex> lock(stateMutex);
                     if (granted && actRev == revision) {
-                        if (actId == L"toggle-mode") {
+                        if (actId == L"open-taskmgr") {
+                            openTaskMgr = true;
+                            validAction = true;
+                        } else if (actId == L"toggle-mode") {
                             compact = !compact;
                             validAction = true;
                         } else if (actId == L"show-detail") {
@@ -1044,7 +1055,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                     }
                 }
                 if (validAction) {
-                    publish(snapCopy, true);
+                    if (openTaskMgr) OpenTaskManager();
+                    else publish(snapCopy, true);
                     ok = true;
                 } else {
                     reason = L"stale-or-unoffered-action";

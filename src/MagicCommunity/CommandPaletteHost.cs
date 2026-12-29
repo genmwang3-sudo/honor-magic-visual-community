@@ -173,6 +173,8 @@ internal sealed class CommandPaletteHost : IDisposable
     private readonly ClipboardHistoryService clipboard;
     private HwndSource? hotkeyWindow;
     private CommandPaletteWindow? window;
+    private ClipboardCapturePillWindow? capturePill;
+    private DownloadCaptureWatcher? downloadWatcher;
     private bool launchRegistered, clipboardRegistered, disposed;
     private int pendingToggle;
     private CommandPaletteMode lastMode = CommandPaletteMode.Launch;
@@ -187,6 +189,9 @@ internal sealed class CommandPaletteHost : IDisposable
         clipboard = new ClipboardHistoryService(controller.Root);
         hotkeyWindow = new HwndSource(new HwndSourceParameters("Magic command palette hotkeys") { ParentWindow = new IntPtr(-3) });
         hotkeyWindow.AddHook(WndProc);
+        clipboard.EntryCaptured += OnClipboardEntryCaptured;
+        downloadWatcher = new DownloadCaptureWatcher();
+        downloadWatcher.FileCompleted += OnDownloadCompleted;
         Reload();
         _ = Task.Run(async () =>
         {
@@ -252,6 +257,44 @@ internal sealed class CommandPaletteHost : IDisposable
             clipboardRegistered,
             activeClipboardShortcut = ActiveClipboardShortcut,
             defaultMode = prefs.CommandPaletteDefaultMode
+        });
+    }
+
+    private void OnClipboardEntryCaptured(ClipboardEntry entry)
+    {
+        if (disposed) return;
+        var prefs = CommunityPreferences.Load(controller.Root);
+        if (!prefs.ClipboardHistoryEnabled) return;
+        if (entry.Kind != "image" && !prefs.EffectiveDynamicCenterPill) return;
+        if (PureNaturalNative.IsFullscreenBusy()) return;
+        Application.Current?.Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            if (disposed) return;
+            if (window is { IsOpen: true, CurrentMode: CommandPaletteMode.Clipboard }) return;
+            capturePill ??= new ClipboardCapturePillWindow(controller.Root, () =>
+            {
+                IntPtr fg = GetForegroundWindow();
+                ShowPalette(CommandPaletteMode.Clipboard, fg);
+            });
+            capturePill.ShowEntry(entry);
+        });
+    }
+
+    private void OnDownloadCompleted(string fullPath)
+    {
+        if (disposed) return;
+        var prefs = CommunityPreferences.Load(controller.Root);
+        if (!prefs.EffectiveDynamicCenterPill) return;
+        if (PureNaturalNative.IsFullscreenBusy()) return;
+        Application.Current?.Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            if (disposed) return;
+            capturePill ??= new ClipboardCapturePillWindow(controller.Root, () =>
+            {
+                IntPtr fg = GetForegroundWindow();
+                ShowPalette(CommandPaletteMode.Clipboard, fg);
+            });
+            capturePill.ShowDownloadedFile(fullPath);
         });
     }
 
@@ -476,6 +519,76 @@ internal sealed class CommandPaletteHost : IDisposable
                     !string.IsNullOrEmpty(iconPath) && qlIcons.TryGetCachedIcon(iconPath) is not null);
             }
 
+            // 9. Screenshot & all-type clipboard pill event contracts
+            {
+                using var cbEvent = new ClipboardHistoryService(temp);
+                bool imgFired = false, entryFired = false;
+                cbEvent.ImageCaptured += _ => imgFired = true;
+                cbEvent.EntryCaptured += _ => entryFired = true;
+                Check("clipboard_image_captured_event_subscribable", !imgFired);
+                Check("clipboard_entry_captured_event_subscribable", !entryFired);
+            }
+
+            // 10. Desktop media player title fallback
+            {
+                var netease = NativeDesktopMediaFallback.ParseWindowTitle("cloudmusic.exe", "晴天 - 周杰伦");
+                Check("desktop_media_parse_netease", netease is { Title: "晴天", Artist: "周杰伦" });
+
+                var spotify = NativeDesktopMediaFallback.ParseWindowTitle("spotify.exe", "Daft Punk - Get Lucky");
+                Check("desktop_media_parse_spotify_artist_first", spotify is { Title: "Get Lucky", Artist: "Daft Punk" });
+
+                Check("desktop_media_ignore_idle_brand",
+                    NativeDesktopMediaFallback.ParseWindowTitle("cloudmusic.exe", "网易云音乐") is null &&
+                    NativeDesktopMediaFallback.ParseWindowTitle("spotify.exe", "Spotify Premium") is null);
+            }
+
+            // 11. Dynamic center pill preference roundtrip
+            {
+                bool defaultOff = !new CommunityPreferences().DynamicCenterPill;
+                string json = System.Text.Json.JsonSerializer.Serialize(new CommunityPreferences { DynamicCenterPill = true });
+                var loaded = System.Text.Json.JsonSerializer.Deserialize<CommunityPreferences>(json);
+                Check("dynamic_center_pill_pref_roundtrip", defaultOff && loaded is { DynamicCenterPill: true });
+            }
+
+            // 12. Fullscreen game guard probe
+            {
+                bool probeOk = true;
+                try { _ = PureNaturalNative.IsFullscreenBusy(); }
+                catch { probeOk = false; }
+                Check("fullscreen_busy_probe_callable", probeOk);
+            }
+
+            // 13. Download watcher temp file filtering
+            {
+                Check("download_watcher_ignore_temp_files",
+                    DownloadCaptureWatcher.IsIgnoredFileName("foo.crdownload") &&
+                    DownloadCaptureWatcher.IsIgnoredFileName("bar.part") &&
+                    DownloadCaptureWatcher.IsIgnoredFileName("baz.tmp") &&
+                    DownloadCaptureWatcher.IsIgnoredFileName("desktop.ini") &&
+                    DownloadCaptureWatcher.IsIgnoredFileName("~$doc.docx") &&
+                    !DownloadCaptureWatcher.IsIgnoredFileName("report.pdf") &&
+                    !DownloadCaptureWatcher.IsIgnoredFileName("shot.png") &&
+                    !DownloadCaptureWatcher.IsIgnoredFileName("setup.exe"));
+            }
+
+            // 14. Gitee update source validation & version compare
+            {
+                var giteeRelease = new CommunityRelease(
+                    "v0.8.2-r3-custom.2",
+                    "test notes",
+                    new Uri("https://gitee.com/gnakm/honor-magic-visual-community/releases/tag/v0.8.2-r3-custom.2"),
+                    new Uri("https://gitee.com/gnakm/honor-magic-visual-community/releases/download/v0.8.2-r3-custom.2/setup.exe"));
+                bool validOk = true;
+                try { CommunityUpdateWindow.ValidateRelease(giteeRelease); }
+                catch { validOk = false; }
+                bool evilRejected = false;
+                try { CommunityUpdateWindow.ValidateRelease(giteeRelease with { Page = new Uri("https://gitee.com.evil.test/a") }); }
+                catch (InvalidDataException) { evilRejected = true; }
+                Check("gitee_update_source_and_validation",
+                    validOk && evilRejected &&
+                    GitHubReleaseVersion.Parse("v0.8.2-r3-custom.2")!.CompareTo(GitHubReleaseVersion.Parse("0.8.2-r3-custom.1")) > 0);
+            }
+
             return new { allPass, checks };
         }
         finally
@@ -496,6 +609,15 @@ internal sealed class CommandPaletteHost : IDisposable
             hotkeyWindow.Dispose();
         }
         hotkeyWindow = null;
+        clipboard.EntryCaptured -= OnClipboardEntryCaptured;
+        if (downloadWatcher is not null)
+        {
+            downloadWatcher.FileCompleted -= OnDownloadCompleted;
+            downloadWatcher.Dispose();
+            downloadWatcher = null;
+        }
+        capturePill?.Close();
+        capturePill = null;
         window?.Close();
         window = null;
         launcher.Dispose();

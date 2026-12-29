@@ -50,6 +50,13 @@ public sealed class CommunityPreferences
     internal static event Action<string>? CornerSmoothingChanged;
     public bool ToolbarOutline{get;set;}=true;
     public bool ToolbarFloatingIslands{get;set;}=false;
+    public bool ToolbarMusicPill{get;set;}=true;
+    public bool ToolbarNotificationPill{get;set;}=true;
+    public bool ToolbarExtensionPills{get;set;}=true;
+    public bool NotificationQuietPillOnly{get;set;}=false;
+    public bool DynamicCenterPill{get;set;}=false;
+    [JsonIgnore]
+    internal bool EffectiveDynamicCenterPill=>ToolbarFloatingIslands&&DynamicCenterPill;
     public bool ToolbarAdaptiveText{get;set;}=true;
     public bool ToolbarAdaptiveBackground{get;set;}=true;
     public bool TransparentToolbar{get;set;}=false;
