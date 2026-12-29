@@ -304,13 +304,20 @@ struct NativeBar : NativePopup
     std::vector<SpriteVisual> islandVisuals;
     std::vector<D2D1_RECT_F> islandRects;
     bool FloatingIslands()const{return !dock&&Bool(app.model.preferences,L"toolbarFloatingIslands");}
+    bool BarGlass()const{
+        if(Glass())return true;
+        if(FloatingIslands()&&app.graphics.translucency!=NativeTranslucency::Low&&!NativeLowPower(app.model))
+            for(auto const &iv:islandVisuals)if(iv)return true;
+        return false;
+    }
     int IslandPrefMask()const{
         if(!FloatingIslands())return 0;
         int mask=NativeDynamicPillEnabled(app.model.preferences)?16:0;
         return mask|1
             |(Bool(app.model.preferences,L"toolbarMusicPill",true)?2:0)
             |(Bool(app.model.preferences,L"toolbarNotificationPill",true)?4:0)
-            |(Bool(app.model.preferences,L"toolbarExtensionPills",true)?8:0);
+            |(Bool(app.model.preferences,L"toolbarExtensionPills",true)?8:0)
+            |(NativeDynamicPillAttached(app.model.preferences)?32:0);
     }
     bool IsDetachedToolbarPill(JsonObject const &item)const{
         if(!FloatingIslands())return false;
@@ -373,7 +380,7 @@ struct NativeBar : NativePopup
         if(!FloatingIslands())return L"0";
         std::wstring s=L"1|"+std::to_wstring(islandRects.size());
         for(auto const &r:islandRects)
-            s+=L"|"+std::to_wstring(static_cast<int>(std::lround(r.left*2)))+L","+std::to_wstring(static_cast<int>(std::lround(r.right*2)));
+            s+=L"|"+std::to_wstring(static_cast<int>(std::lround(r.left*2)))+L","+std::to_wstring(static_cast<int>(std::lround(r.top*2)))+L","+std::to_wstring(static_cast<int>(std::lround(r.right*2)));
         return s;
     }
     bool TransparentToolbar()const{return !dock&&!FloatingIslands()&&!NativeLowPower(app.model)&&Bool(app.model.preferences,L"transparentToolbar")&&!toolbarCoveredByApplication;}
@@ -1638,7 +1645,7 @@ inline void NativeBar::Update(JsonObject const &snapshot, JsonObject const &scre
     width = w;
     height = h;
     bool bottomBar = dock || Str(settings, L"position") == L"Bottom";
-    int margin=FloatingIslands()?std::max(sizing.margin,static_cast<int>(std::lround(4*scale))):sizing.margin;
+    int margin=FloatingIslands()?(NativeDynamicPillAttached(app.model.preferences)?0:std::max(sizing.margin,static_cast<int>(std::lround(4*scale)))):sizing.margin;
     auto side=Str(settings,L"position");
     auto next=NativeBarSizing::Place(area,dock,side,std::max(1,static_cast<int>(std::lround(w*scale))),
         std::max(1,static_cast<int>(std::lround(h*scale))),margin);
@@ -2213,8 +2220,25 @@ inline void NativeBar::PaintPreview70(ID2D1DeviceContext *c)
     }else if(FloatingIslands()){
         bool outline=Bool(app.model.preferences,L"toolbarOutline",true);
         float ir=IslandRadius();
-        for(auto const &irRect:islandRects)
-            p.Material(irRect,NativeMaterial::Bar,Glass(),ir,outline);
+        bool barGlass=BarGlass();
+        for(auto const &irRect:islandRects){
+            p.Material(irRect,NativeMaterial::Bar,barGlass,ir,outline);
+            if(dark)p.Fill(irRect,D2D1::ColorF(0xffffff,.065f),ir);
+            if(outline){
+                D2D1_RECT_F rimRect{irRect.left+.5f,irRect.top+.5f,irRect.right-.5f,irRect.bottom-.5f};
+                if(dark){
+                    const D2D1_GRADIENT_STOP rimStops[]={{0,D2D1::ColorF(0xffffff,.28f)},{.5f,D2D1::ColorF(0xffffff,.12f)},{1,D2D1::ColorF(0xffffff,.16f)}};
+                    com_ptr<ID2D1GradientStopCollection> cols;
+                    com_ptr<ID2D1LinearGradientBrush> rimBrush;
+                    if(SUCCEEDED(c->CreateGradientStopCollection(rimStops,3,cols.put()))&&
+                       SUCCEEDED(c->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({rimRect.left,rimRect.top},{rimRect.left,rimRect.bottom}),cols.get(),rimBrush.put()))){
+                        c->DrawRoundedRectangle(D2D1::RoundedRect(rimRect,ir,ir),rimBrush.get(),1.f);
+                    }
+                }else{
+                    c->DrawRoundedRectangle(D2D1::RoundedRect(rimRect,ir,ir),p.Color(D2D1::ColorF(0x000000,.11f)),1.f);
+                }
+            }
+        }
     }else if(!TransparentToolbar()){
         p.Material({0,0,width,height},NativeMaterial::Bar,Glass(),radius,Bool(app.model.preferences,L"toolbarOutline",true));
     }
@@ -2260,7 +2284,7 @@ inline void NativeBar::Draw()
             (dock||!paintedTransparentToolbar)&&!NativeLowPower(app.model),visual,0,dark);
     }
     {SyncToolbarVisuals();auto key=std::to_wstring(static_cast<int>(app.graphics.translucency))+L":"+
-        std::to_wstring(app.graphics.liquidGeneration)+L":"+std::to_wstring(width)+L":"+std::to_wstring(height)+L":"+std::to_wstring(dpi)+L":"+std::to_wstring(dark)+L":"+std::to_wstring(-1)+L":"+std::to_wstring(!downId.empty())+L":"+std::to_wstring(rows.empty())+L":"+std::to_wstring(Preview70Theme::revision)+L":"+std::to_wstring(Glass())+L":"+std::to_wstring(paintedTransparentToolbar)+L":"+std::to_wstring(Bool(app.model.preferences,L"transparentToolbarMask"))+L":"+std::to_wstring(Bool(app.model.preferences,L"toolbarOutline",true))+L":"+IslandSignature();if(key==toolbarBackgroundKey&&surface){ApplyDockReflow();return;}toolbarBackgroundKey=key;}
+        std::to_wstring(app.graphics.liquidGeneration)+L":"+std::to_wstring(width)+L":"+std::to_wstring(height)+L":"+std::to_wstring(dpi)+L":"+std::to_wstring(dark)+L":"+std::to_wstring(-1)+L":"+std::to_wstring(!downId.empty())+L":"+std::to_wstring(rows.empty())+L":"+std::to_wstring(Preview70Theme::revision)+L":"+std::to_wstring(BarGlass())+L":"+std::to_wstring(paintedTransparentToolbar)+L":"+std::to_wstring(Bool(app.model.preferences,L"transparentToolbarMask"))+L":"+std::to_wstring(Bool(app.model.preferences,L"toolbarOutline",true))+L":"+IslandSignature();if(key==toolbarBackgroundKey&&surface){ApplyDockReflow();return;}toolbarBackgroundKey=key;}
     RECT rect{};
     GetClientRect(hwnd, &rect);
     int w = dock?static_cast<int>(std::ceil(width*dpi/96)):rect.right, h = dock?static_cast<int>(std::ceil(height*dpi/96)):rect.bottom;

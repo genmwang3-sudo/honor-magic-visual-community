@@ -613,10 +613,20 @@ internal sealed class CommandPaletteHost : IDisposable
                 DesktopCards.Fuse(state, board, c2.Id, board, c1.Id);
                 bool fused = board.Cards!.Count == 1 && c1.StackedCards?.Count == 1 && !grid.Placements.ContainsKey(DesktopCards.Key(c2));
                 DesktopCards.SwitchStack(board, c1.Id, 1);
-                bool switched = c1.Type == "system.status" && c1.StackedCards![0].Type == "system.clock";
-                var unfused = DesktopCards.UnfuseActive(board, c1.Id);
-                bool unfusedOk = board.Cards.Count == 2 && c1.StackedCards is null && c1.Type == "system.clock" && unfused.Type == "system.status";
-                Check("desktop_card_fuse_switch_unfuse_dissolve", fused && switched && unfusedOk);
+                bool switched = c1.Type == "system.status" && c1.StackedCards![0].Type == "system.clock" && c1.StackIndex == 1;
+                var c3 = new DesktopCard { Id = Guid.NewGuid().ToString("N"), Type = "system.weather", Columns = 2, Rows = 2 };
+                board.Cards.Add(c3);
+                grid.Placements[DesktopCards.Key(c3)] = new(4, 0, 2, 2);
+                DesktopCards.Fuse(state, board, c3.Id, board, c1.Id);
+                DesktopCards.SwitchStack(board, c1.Id, 1);
+                bool ring2 = c1.Type == "system.clock" && c1.StackIndex == 2;
+                DesktopCards.SwitchStack(board, c1.Id, 1);
+                bool ring0 = c1.Type == "system.weather" && c1.StackIndex == 0;
+                DesktopCards.SwitchStack(board, c1.Id, 1);
+                bool ring1 = c1.Type == "system.status" && c1.StackIndex == 1;
+                DesktopCards.DissolveStack(board, c1.Id);
+                bool dissolvedOk = board.Cards.Count == 3 && c1.StackedCards is null && c1.StackIndex == 0;
+                Check("desktop_card_fuse_switch_unfuse_dissolve", fused && switched && ring2 && ring0 && ring1 && dissolvedOk);
             }
 
             // 17. Clipboard retention policy & frequency sort

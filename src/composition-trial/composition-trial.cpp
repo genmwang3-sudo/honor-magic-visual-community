@@ -484,15 +484,16 @@ void Window::PaintTile(ID2D1DeviceContext *c, Tile const &tile, D2D1_RECT_F r, i
     if(tile.card){
         PaintCard(c,tile,r,detached?NativeCardRenderPurpose::Detached:NativeCardRenderPurpose::Desktop);
         if(int stackCount=static_cast<int>(Num(tile.card,L"stackCount",1));stackCount>1&&!detached){
-            float dotR=2.5f,dotGap=5.f;
-            float pillW=stackCount*(dotR*2.f)+(stackCount-1)*dotGap+12.f,pillH=10.f;
-            float cx=(r.left+r.right)*0.5f,py=r.bottom-pillH-6.f;
+            int stackIndex=std::clamp(static_cast<int>(Num(tile.card,L"stackIndex",0)),0,stackCount-1);
+            float dotR=2.0f,dotGap=4.5f;
+            float pillW=stackCount*(dotR*2.f)+(stackCount-1)*dotGap+10.f,pillH=7.f;
+            float cx=(r.left+r.right)*0.5f,py=r.bottom-pillH-2.5f;
             D2D1_RECT_F pill{cx-pillW*0.5f,py,cx+pillW*0.5f,py+pillH};
             NativePaint sp(c,app.graphics,Preview70Theme::systemDark);
-            sp.Fill(pill,D2D1::ColorF(0x0f172a,.58f),pillH*0.5f);
-            float dx=pill.left+6.f;
+            sp.Fill(pill,D2D1::ColorF(0x0f172a,.62f),pillH*0.5f);
+            float dx=pill.left+5.f;
             for(int si=0;si<stackCount;++si){
-                auto col=si==0?D2D1::ColorF(0x3b82f6,1.f):D2D1::ColorF(0xffffff,.45f);
+                auto col=si==stackIndex?D2D1::ColorF(0x3b82f6,1.f):D2D1::ColorF(0xffffff,.45f);
                 sp.Fill({dx,py+(pillH-dotR*2.f)*0.5f,dx+dotR*2.f,py+(pillH+dotR*2.f)*0.5f},col,dotR);
                 dx+=dotR*2.f+dotGap;
             }

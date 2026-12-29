@@ -1093,7 +1093,8 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
                             {
                                 string name = item.TryGetProperty("displayName", out var dn) ? dn.GetString() ?? "" : "";
                                 string target = item.TryGetProperty("target", out var tg) ? tg.GetString() ?? "" : "";
-                                if (name.Length > 0) pinned.Add((name, target));
+                                string friendly = FriendlyPinnedName(name, target);
+                                if (friendly.Length > 0) pinned.Add((friendly, target));
                             }
                         }
                     }
@@ -1109,6 +1110,22 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
         }
         foreach (var (name, target) in pinned)
             Row(group, name, subtitle: string.IsNullOrEmpty(target) ? null : target);
+    }
+    private static string FriendlyPinnedName(string displayName, string target)
+    {
+        string exeStem = !string.IsNullOrWhiteSpace(target) ? Path.GetFileNameWithoutExtension(target) : "";
+        if (!string.IsNullOrEmpty(exeStem) && char.IsLower(exeStem[0]))
+            exeStem = char.ToUpper(exeStem[0]) + exeStem[1..];
+        if (string.IsNullOrWhiteSpace(displayName)) return exeStem;
+        if (displayName.Contains(" - ", StringComparison.Ordinal))
+        {
+            if ((displayName.EndsWith("...", StringComparison.Ordinal) || displayName.Length > 24) && !string.IsNullOrEmpty(exeStem))
+                return exeStem;
+            int idx = displayName.LastIndexOf(" - ", StringComparison.Ordinal);
+            string suffix = displayName[(idx + 3)..].Trim();
+            if (suffix.Length > 0) return suffix;
+        }
+        return displayName;
     }
     private void RenderMemory()
     {

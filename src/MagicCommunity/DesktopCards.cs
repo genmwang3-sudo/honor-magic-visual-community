@@ -13,6 +13,8 @@ public sealed class DesktopCard
     public JsonElement Settings{get;set;}=JsonSerializer.SerializeToElement(new{});
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public List<DesktopCard>? StackedCards{get;set;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int StackIndex{get;set;}
 }
 public sealed record DesktopCardSize(int Columns,int Rows);
 // Optional built-in prototype. Sizes keeps legacy preferred ordering and is also
@@ -198,6 +200,7 @@ public static class DesktopCards
             throw new LayoutEditException($"卡片组最多支持 {MaxStackSize} 张小组件。");
         target.StackedCards??=[];
         target.StackedCards.AddRange(incoming);
+        target.StackIndex=Math.Clamp(target.StackIndex,0,currentTotal+incoming.Count-1);
         sourceBoard.Cards!.Remove(source);
         DesktopPages.Forget(sourceBoard,Key(source));
         state.SchemaVersion=Math.Max(5,state.SchemaVersion);
@@ -206,15 +209,26 @@ public static class DesktopCards
     {
         var card=Require(board,cardId);
         var stack=card.StackedCards;
-        if(stack is null||stack.Count==0)return;
+        if(stack is null||stack.Count==0){card.StackIndex=0;return;}
         int total=1+stack.Count;
-        int targetSlot=absolute
+        int current=((card.StackIndex%total)+total)%total;
+        int next=absolute
             ?Math.Clamp(deltaOrIndex,0,total-1)
-            :((deltaOrIndex%total)+total)%total;
-        if(targetSlot==0)return;
-        var chosen=stack[targetSlot-1];
-        (card.Type,chosen.Type)=(chosen.Type,card.Type);
-        (card.Settings,chosen.Settings)=(chosen.Settings,card.Settings);
+            :((current+deltaOrIndex)%total+total)%total;
+        int shift=((next-current)%total+total)%total;
+        if(shift==0){card.StackIndex=next;return;}
+        var ring=new (string Type,JsonElement Settings)[total];
+        ring[0]=(card.Type,card.Settings);
+        for(int i=0;i<stack.Count;i++)ring[i+1]=(stack[i].Type,stack[i].Settings);
+        card.Type=ring[shift].Type;
+        card.Settings=ring[shift].Settings;
+        for(int i=0;i<stack.Count;i++)
+        {
+            var src=ring[(shift+1+i)%total];
+            stack[i].Type=src.Type;
+            stack[i].Settings=src.Settings;
+        }
+        card.StackIndex=next;
     }
     public static DesktopCard UnfuseActive(Board board,string cardId)
     {
@@ -235,7 +249,8 @@ public static class DesktopCards
         stack.RemoveAt(0);
         card.Type=next.Type;
         card.Settings=next.Settings.Clone();
-        if(stack.Count==0)card.StackedCards=null;
+        if(stack.Count==0){card.StackedCards=null;card.StackIndex=0;}
+        else card.StackIndex=card.StackIndex%(1+stack.Count);
         (board.Cards??=[]).Add(released);
         board.Grid.Placements.Add(Key(released),rect);
         return released;
@@ -265,6 +280,7 @@ public static class DesktopCards
             moved++;
         }
         card.StackedCards=null;
+        card.StackIndex=0;
         return moved;
     }
     public static void Transfer(Board source,Board destination,string id,int? x=null,int? y=null)

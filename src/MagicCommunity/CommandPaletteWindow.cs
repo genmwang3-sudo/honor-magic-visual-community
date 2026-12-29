@@ -924,6 +924,7 @@ internal sealed class CommandPaletteWindow : CommunityWindow
                 "toggle-theme" => ("sun", Tint(255, 217, 119, 6)),
                 "appearance" => ("palette", Tint(255, 124, 58, 237)),
                 "power" => ("battery-charging", Tint(255, 14, 165, 233)),
+                "focus-timer" => ("clock", Tint(255, 249, 115, 22)),
                 _ => ("settings", Tint(255, 34, 37, 44))
             };
             return new Border
@@ -988,6 +989,23 @@ internal sealed class CommandPaletteWindow : CommunityWindow
             });
             return host;
         }
+        if (entry.Kind is "web" or "everything" or "file")
+        {
+            var (iconName, bg) = entry.Kind switch
+            {
+                "web" => ("search", Tint(255, 37, 99, 235)),
+                "everything" => ("search", Tint(255, 14, 116, 144)),
+                _ => (Directory.Exists(entry.Target) ? "folder" : "file", Tint(255, 71, 85, 105))
+            };
+            return new Border
+            {
+                Width = size,
+                Height = size,
+                CornerRadius = new(size * 0.28),
+                Background = bg,
+                Child = CenterIcon(iconName, size * 0.52, Brushes.White)
+            };
+        }
         return new Border
         {
             Width = size,
@@ -1034,7 +1052,13 @@ internal sealed class CommandPaletteWindow : CommunityWindow
         Grid.SetColumn(text, 1);
         grid.Children.Add(text);
 
-        string badgeText = entry.Pinned ? "已固定" : entry.Kind == "calc" ? "Enter 复制" : entry.Kind == "builtin" ? "内置" : "";
+        string badgeText = entry.Pinned ? "已固定"
+            : entry.Kind == "calc" ? "Enter 复制"
+            : entry.Kind == "builtin" ? "内置"
+            : entry.Kind == "web" ? "网页搜索"
+            : entry.Kind == "everything" ? "Everything"
+            : entry.Kind == "file" ? "本地文件"
+            : "";
         if (!string.IsNullOrEmpty(badgeText))
         {
             var pill = new Border
