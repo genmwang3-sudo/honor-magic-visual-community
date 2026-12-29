@@ -85,6 +85,21 @@ inline void NativeBar::PaintToolbarItem(ID2D1DeviceContext *c,int index) {
                 float bh=std::min(heights[bi],std::max(4.f,ph-10.f));
                 p.Fill({bx+bi*4.f,cy-bh*0.5f,bx+bi*4.f+2.f,cy+bh*0.5f},theme.Accent(),1.f);
             }
+        }else if(pillState==L"focus"){
+            p.Fill({8.f,(ph-7.f)*0.5f,15.f,(ph+7.f)*0.5f},D2D1::ColorF(0xf97316,1.f),3.5f);
+            auto label=Str(item,L"label");
+            auto fmt=p.graphics.Format(iconSize*.8f,false,600);
+            com_ptr<IDWriteTextLayout> tl;
+            if(SUCCEEDED(p.graphics.text->CreateTextLayout(label.c_str(),static_cast<UINT32>(label.size()),fmt,std::max(12.f,pw-28.f),ph,tl.put()))){
+                com_ptr<IDWriteTypography> typo;
+                if(SUCCEEDED(p.graphics.text->CreateTypography(typo.put()))){
+                    typo->AddFontFeature({DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,1});
+                    tl->SetTypography(typo.get(),{0,static_cast<UINT32>(label.size())});
+                }
+                tl->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                tl->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                c->DrawTextLayout({21.f,0.f},tl.get(),p.Color(theme.Ink()),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            }
         }else if(pillState==L"notify"){
             p.Fill({8.f,(ph-7.f)*0.5f,15.f,(ph+7.f)*0.5f},theme.Accent(),3.5f);
             p.Text(Str(item,L"label"),{21.f,0.f,pw-6.f,ph},iconSize*.8f,theme.Ink(),500,DWRITE_TEXT_ALIGNMENT_LEADING);
@@ -141,7 +156,24 @@ inline void NativeBar::PaintToolbarItem(ID2D1DeviceContext *c,int index) {
     if(Str(item,L"type")==L"Tray") {bitmap(row.id,{x,y,x+iconSize,y+iconSize},Bool(item,L"glyph"));return;}
     for(auto const &v:ToolbarContent(item)){
         auto span=v.GetObject();auto kind=Str(span,L"kind"),value=Str(span,L"value");
-        if(kind==L"text") {float size=MeasureToolbarText(value,iconSize*.8f);p.Text(value,{x,0,x+size+.25f,h},iconSize*.8f,theme.Ink(),500);x+=size;}
+        if(kind==L"text") {
+            float size=MeasureToolbarText(value,iconSize*.8f);
+            bool tabular=Bool(item,L"clock")||Str(item,L"nativeModule")==L"magic.cpu"||Str(item,L"nativeModule")==L"magic.gpu"||Str(item,L"nativeModule")==L"magic.memory"||Str(item,L"nativeModule")==L"magic.storage"||Str(item,L"nativeModule")==L"magic.network-usage";
+            if(tabular){
+                com_ptr<IDWriteTextLayout> tl;
+                if(SUCCEEDED(p.graphics.text->CreateTextLayout(value.c_str(),static_cast<UINT32>(value.size()),p.graphics.Format(iconSize*.8f,false,500),size+4.f,h,tl.put()))){
+                    com_ptr<IDWriteTypography> typo;
+                    if(SUCCEEDED(p.graphics.text->CreateTypography(typo.put()))){
+                        typo->AddFontFeature({DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,1});
+                        tl->SetTypography(typo.get(),{0,static_cast<UINT32>(value.size())});
+                    }
+                    tl->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                    tl->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                    c->DrawTextLayout({x,0.f},tl.get(),p.Color(theme.Ink()),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                }else p.Text(value,{x,0,x+size+.25f,h},iconSize*.8f,theme.Ink(),500);
+            }else p.Text(value,{x,0,x+size+.25f,h},iconSize*.8f,theme.Ink(),500);
+            x+=size;
+        }
         else {auto r=D2D1::RectF(x,y,x+iconSize,y+iconSize);
             if(Str(item,L"nativeModule")==L"magic.user"&&PaintNativeUserAvatar(app,p,r)){}
             else if(kind==L"icon"){auto official=HonorModuleGlyph(item);if(NativeToolbarSvg::Brand(official)&&app.honor.Draw(app.graphics,c,HonorDockFile(item,HonorScheme(app.model.preferences)),r)){}else if(!toolbarSvg.Draw(c,official.empty()?value:official,r,theme.Ink()))toolbarSvg.Draw(c,L"TbDeviceUnknown",r,theme.Ink());}

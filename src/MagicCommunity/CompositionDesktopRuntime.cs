@@ -86,6 +86,11 @@ public sealed partial class CompositionDesktopRuntime : IDisposable
         if(!preview)interconnectHost.AutoStartIfEnabled();
         CommunityPreferences.TranslucencyChanged+=AppearancePreferencesChanged;
         ClipboardCapturePillWindow.DynamicPillYieldChanged+=OnDynamicPillYieldChanged;
+        controller.DynamicPillFocus = (action, minutes) =>
+        {
+            if (disposed || !connected) return;
+            _ = Send(new { type = "dynamic-pill-focus", action, minutes });
+        };
     }
     private void OnDynamicPillYieldChanged(bool active)
     {
@@ -189,7 +194,11 @@ public sealed partial class CompositionDesktopRuntime : IDisposable
                 }).ToList();
                 foreach(var card in DesktopCards.Items(board).Where(c=>placements.ContainsKey(DesktopCards.Key(c)))){
                     var definition=definitions.FirstOrDefault(d=>d.Type==card.Type);
-                    tiles.Add(new{key=DesktopCards.Key(card),name=definition?.Title??"卡片",card=new{card.Id,card.Type,card.Columns,card.Rows,Settings=card.Type=="system.handoff"?JsonSerializer.SerializeToElement(new{version=1}):card.Settings,custom=definition?.Custom}});
+                    int stackCount=1+(card.StackedCards?.Count??0);
+                    string[]? stackTitles=stackCount>1
+                        ?new[]{definition?.Title??"卡片"}.Concat(card.StackedCards!.Select(m=>definitions.FirstOrDefault(d=>d.Type==m.Type)?.Title??"卡片")).ToArray()
+                        :null;
+                    tiles.Add(new{key=DesktopCards.Key(card),name=definition?.Title??"卡片",card=new{card.Id,card.Type,card.Columns,card.Rows,Settings=card.Type=="system.handoff"?JsonSerializer.SerializeToElement(new{version=1}):card.Settings,custom=definition?.Custom,stackCount,stackTitles}});
                 }
                 return new{board.Id,board.Name,screen=bridge?.DesktopSurface(screen)??screen,
                     projection=preview?new{originX=14d,originY=76d,stepX=96d,stepY=96d,scale=scale}:new{originX=projection.OriginX/scale,originY=projection.OriginY/scale,stepX=projection.StepX/scale,stepY=projection.StepY/scale,scale=scale},
@@ -613,6 +622,56 @@ public sealed partial class CompositionDesktopRuntime : IDisposable
                     string board=Text(request,"board"),key=Text(request,"key");
                     if(!key.StartsWith("item:",StringComparison.Ordinal))throw new InvalidDataException("不是文件引用。");
                     await Call("/grid-action",new{monitorId=board,revision=beforeRevision,kind="open",itemId=key[5..]});break;
+                }
+                case "quicklook":{
+                    if(preview)break;
+                    string board=Text(request,"board"),key=Text(request,"key");
+                    string? folder=Optional(request,"folder");
+                    var (targetPath, siblings) = await ui.InvokeAsync(() =>
+                    {
+                        var foundTarget = ReferenceTarget(board, folder, key);
+                        if (string.IsNullOrWhiteSpace(foundTarget)) return ((string?)null, new List<string>());
+                        var list = (ReferenceItems(Board(board), folder) ?? [])
+                            .Where(i => !string.IsNullOrWhiteSpace(i.Target) && (File.Exists(i.Target) || Directory.Exists(i.Target)))
+                            .Select(i => i.Target)
+                            .ToList();
+                        return ((string?)foundTarget, list);
+                    });
+                    if (!string.IsNullOrWhiteSpace(targetPath))
+                    {
+                        await ui.InvokeAsync(() => QuickLookWindow.ShowFor(controller.Root, targetPath, siblings));
+                    }
+                    break;
+                }
+                case "card-fuse":{
+                    string destBoardId=Text(request,"board"),sourceBoardId=Optional(request,"sourceBoard")??destBoardId;
+                    string sourceKey=Text(request,"sourceKey"),targetKey=Text(request,"targetKey");
+                    if(!sourceKey.StartsWith("card:",StringComparison.Ordinal)||!targetKey.StartsWith("card:",StringComparison.Ordinal))
+                        throw new InvalidDataException("只能融合桌面小组件。");
+                    await ui.InvokeAsync(()=>controller.Commit(state=>
+                    {
+                        var sb=state.Boards.Single(b=>b.Id==sourceBoardId);
+                        var tb=state.Boards.Single(b=>b.Id==destBoardId);
+                        DesktopCards.Fuse(state,sb,sourceKey[5..],tb,targetKey[5..]);
+                    },"已将小组件融合为卡片组。"));
+                    break;
+                }
+                case "card-stack-switch":{
+                    string board=Text(request,"board"),cardId=Text(request,"cardId");
+                    bool abs=request.TryGetProperty("absolute",out var a)&&a.ValueKind==JsonValueKind.True;
+                    int delta=request.TryGetProperty("delta",out var d)?d.GetInt32():1;
+                    await ui.InvokeAsync(()=>controller.Commit(state=>DesktopCards.SwitchStack(state.Boards.Single(b=>b.Id==board),cardId,delta,abs),"已切换卡片组内容。"));
+                    break;
+                }
+                case "card-stack-unfuse":{
+                    string board=Text(request,"board"),cardId=Text(request,"cardId");
+                    await ui.InvokeAsync(()=>controller.Commit(state=>DesktopCards.UnfuseActive(state.Boards.Single(b=>b.Id==board),cardId),"已拆出当前小组件。"));
+                    break;
+                }
+                case "card-stack-dissolve":{
+                    string board=Text(request,"board"),cardId=Text(request,"cardId");
+                    await ui.InvokeAsync(()=>controller.Commit(state=>DesktopCards.DissolveStack(state.Boards.Single(b=>b.Id==board),cardId),"已解散卡片组。"));
+                    break;
                 }
                 case "remove-missing-reference":{
                     if(preview)throw new LayoutEditException("隔离预览不修改真实引用。");

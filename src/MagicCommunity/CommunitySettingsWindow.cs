@@ -850,6 +850,41 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
                 controller.SetStatus($"已清理 {removed} 条剪贴板历史（已保留收藏项）。");
             };
             Row(paletteGroup, "清理剪贴板历史", subtitle: "仅清理未收藏的记录", control: clearClipBtn);
+            Row(paletteGroup, "默认网页搜索引擎", subtitle: "Alt+Space 输入关键词后的兜底搜索",
+                control: SettingsChoice("settings-search-engine", "默认网页搜索引擎",
+                    [("baidu", "百度"), ("bing", "Bing"), ("google", "Google")],
+                    () => preferences.SearchEngine,
+                    value => preferences.SearchEngine = value));
+            Row(paletteGroup, "剪贴板保留时长",
+                control: SettingsChoice("settings-clip-retention", "剪贴板保留时长",
+                    [("0", "永久"), ("1", "1 天"), ("7", "7 天"), ("30", "30 天")],
+                    () => preferences.ClipboardRetentionDays.ToString(),
+                    value => { preferences.ClipboardRetentionDays = int.TryParse(value, out int d) ? d : 0; controller.ReloadCommandPalette?.Invoke(); }));
+            Row(paletteGroup, "剪贴板排序",
+                control: SettingsChoice("settings-clip-sort", "剪贴板排序",
+                    [("recent", "最近复制"), ("most-used", "使用频次")],
+                    () => preferences.ClipboardSortOrder,
+                    value => { preferences.ClipboardSortOrder = value; controller.ReloadCommandPalette?.Invoke(); }));
+            Row(paletteGroup, "退出时清空未收藏剪贴板",
+                control: Toggle(preferences.ClipboardClearOnExit, v => { preferences.ClipboardClearOnExit = v; controller.ReloadCommandPalette?.Invoke(); }));
+            var clipTypesGrid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new(0, 6, 0, 4) };
+            Border CompactToggleTile(string label, bool initial, Action<bool> onChanged)
+            {
+                var tile = new Border { Margin = new(0, 2, 8, 2), Padding = new(10, 6, 8, 6), CornerRadius = new(8), Background = ShellTint(dark ? (byte)16 : (byte)10, dark ? (byte)255 : (byte)0, dark ? (byte)255 : (byte)0, dark ? (byte)255 : (byte)0) };
+                var dock = new DockPanel();
+                var sw = Toggle(initial, onChanged);
+                DockPanel.SetDock(sw, Dock.Right);
+                dock.Children.Add(sw);
+                dock.Children.Add(new TextBlock { Text = label, FontSize = 12.5, Foreground = ink, VerticalAlignment = VerticalAlignment.Center });
+                tile.Child = dock;
+                return tile;
+            }
+            clipTypesGrid.Children.Add(CompactToggleTile("记录文本", preferences.ClipboardCaptureText, v => { preferences.ClipboardCaptureText = v; controller.ReloadCommandPalette?.Invoke(); }));
+            clipTypesGrid.Children.Add(CompactToggleTile("记录链接", preferences.ClipboardCaptureLinks, v => { preferences.ClipboardCaptureLinks = v; controller.ReloadCommandPalette?.Invoke(); }));
+            clipTypesGrid.Children.Add(CompactToggleTile("记录图片", preferences.ClipboardCaptureImages, v => { preferences.ClipboardCaptureImages = v; controller.ReloadCommandPalette?.Invoke(); }));
+            clipTypesGrid.Children.Add(CompactToggleTile("记录文件", preferences.ClipboardCaptureFiles, v => { preferences.ClipboardCaptureFiles = v; controller.ReloadCommandPalette?.Invoke(); }));
+            paletteGroup.Children.Add(clipTypesGrid);
+            RenderDockPinnedSummary();
         }else if(page=="外观"){
             string levelLabel = preferences.Translucency switch { SurfaceTranslucency.High => "高", SurfaceTranslucency.Medium => "中", _ => "低" };
             string glassSummary = preferences.LiquidGlass.Enabled && LiquidGlassPreferences.Available
@@ -860,6 +895,50 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
                 ("通透程度", levelLabel, null, false),
                 ("液态玻璃", glassSummary, null, preferences.LiquidGlass.Enabled && LiquidGlassPreferences.Available),
                 ("顶栏", barSummary, null, false));
+            var presets = Group("一键风格预设", "palette");
+            var presetRow = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3, Margin = new(0, 6, 0, 4) };
+            Border PresetCard(string title, string desc, bool active, Action apply)
+            {
+                var card = new NativeSmoothBorder
+                {
+                    CornerRadius = new(10),
+                    Padding = new(12, 10, 12, 10),
+                    Margin = new(0, 0, 8, 0),
+                    Cursor = System.Windows.Input.Cursors.Hand,
+                    Background = active ? ShellTint(dark ? (byte)42 : (byte)24, 59, 130, 246) : ShellTint(dark ? (byte)18 : (byte)12, dark ? (byte)255 : (byte)0, dark ? (byte)255 : (byte)0, dark ? (byte)255 : (byte)0),
+                    BorderBrush = active ? ShellTint(220, 59, 130, 246) : divider,
+                    BorderThickness = new(1)
+                };
+                var sp = new StackPanel();
+                sp.Children.Add(new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = ink });
+                sp.Children.Add(new TextBlock { Text = desc, FontSize = 11, Foreground = muted, Margin = new(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap });
+                card.Child = sp;
+                card.MouseLeftButtonUp += (_, _) => { apply(); preferences.SaveAppearance(controller); Render(); };
+                return card;
+            }
+            bool isMinimal = preferences.Translucency == SurfaceTranslucency.Low && !preferences.LiquidGlass.Enabled && !preferences.ToolbarFloatingIslands;
+            bool isLiquid = preferences.LiquidGlass.Enabled && !preferences.ToolbarFloatingIslands;
+            bool isIsland = preferences.ToolbarFloatingIslands && preferences.DynamicCenterPill;
+            presetRow.Children.Add(PresetCard("极简纯享", "低通透 · 轻占用", isMinimal, () => {
+                preferences.Translucency = SurfaceTranslucency.Low;
+                preferences.LiquidGlass.Enabled = false;
+                preferences.ToolbarFloatingIslands = false;
+                preferences.DynamicCenterPill = false;
+            }));
+            presetRow.Children.Add(PresetCard("液态玻璃", "中通透 · 玻璃折射", isLiquid, () => {
+                preferences.Translucency = SurfaceTranslucency.Medium;
+                preferences.LiquidGlass.Enabled = true;
+                preferences.ToolbarFloatingIslands = false;
+                preferences.DynamicCenterPill = false;
+                preferences.TransparentToolbar = true;
+            }));
+            presetRow.Children.Add(PresetCard("悬浮灵动岛", "玻璃岛 · 动态药丸", isIsland, () => {
+                preferences.Translucency = SurfaceTranslucency.Medium;
+                preferences.LiquidGlass.Enabled = true;
+                preferences.ToolbarFloatingIslands = true;
+                preferences.DynamicCenterPill = true;
+            }));
+            presets.Children.Add(presetRow);
             var theme=Group("材质与显示", "sun");Row(theme,"深色模式",subtitle:"与 Windows 及控制中心的显示与亮度同步",control:Toggle(NativeWpfTheme.Personalization("AppsUseLightTheme",1)==0,v=>NativeAppearanceSettings.SetDark(v)));
             Row(theme, "通透程度", subtitle: "顶栏、Dock、菜单与面板的底色\n节电时自动使用低档",
                 control: TranslucencyControl());
@@ -886,8 +965,13 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
             pillRows.Children.Add(Divider());
             var pillContent = new StackPanel();
             dynamicPillToggle = Toggle(preferences.EffectiveDynamicCenterPill, v => preferences.DynamicCenterPill = v);
-            Row(pillContent,"中间动态药丸",subtitle:"顶部居中动态显示音量、亮度、输入法、通知与复制内容，遵循「通知与提示」开关",
+            Row(pillContent,"中间动态药丸",subtitle:"顶部居中动态显示音量、亮度、输入法、专注倒计时、通知与复制内容",
                 control:dynamicPillToggle);
+            Row(pillContent,"药丸形态",subtitle:"悬浮胶囊居中悬浮，贴顶刘海无缝衔接屏幕顶边",
+                control:SettingsChoice("settings-dynamic-pill-style","药丸形态",
+                    [("floating","悬浮胶囊"),("attached","贴顶刘海")],
+                    ()=>preferences.DynamicPillStyle,
+                    value=>preferences.DynamicPillStyle=value));
             pillRows.Children.Add(pillContent);
             dynamicPillSection = new(pillRows, preferences.ToolbarFloatingIslands);
             topbar.Children.Add(dynamicPillSection.Host);
@@ -987,6 +1071,44 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
             var g=Group("了解 magic 视界", "info");Link(g,"查看本版新功能",()=>controller.ShowWhatsNew?.Invoke());Link(g,"magic 视界官方版本",()=>Open("https://www.honor.com/cn/tech/magic-vision/"));Link(g,"magic 视界社区版介绍",()=>Open(new Uri(Path.Combine(AppContext.BaseDirectory,"community-intro.html")).AbsoluteUri+"?version="+Uri.EscapeDataString(AppController.Version)));Row(Group("版本", "tag"),"当前版本",AppController.Version);var links=Group("支持", "message-square-text");Link(links,"检查更新",()=>CommunityUpdateWindow.Open(controller.Root));Link(links,"建议和反馈",()=>{var feedback=new FeedbackWindow(controller,this);feedback.Show();});Link(links,"第三方组件说明",()=>Open(Path.Combine(AppContext.BaseDirectory,"community-licenses.html")));
             Link(links,"联系我们",()=>CommunityContactWindow.Open(controller.Root));
         }
+    }
+    private void RenderDockPinnedSummary()
+    {
+        if (gallery) return;
+        string cfgPath = Path.Combine(controller.Root, "data", "native-system", "configuration.json");
+        var pinned = new List<(string Name, string Target)>();
+        try
+        {
+            if (File.Exists(cfgPath))
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(cfgPath));
+                if (doc.RootElement.TryGetProperty("dock", out var dock) && dock.TryGetProperty("sections", out var secs))
+                {
+                    foreach (string s in new[] { "left", "center", "right" })
+                    {
+                        if (!secs.TryGetProperty(s, out var arr) || arr.ValueKind != System.Text.Json.JsonValueKind.Array) continue;
+                        foreach (var item in arr.EnumerateArray())
+                        {
+                            if (item.TryGetProperty("pinned", out var p) && p.ValueKind == System.Text.Json.JsonValueKind.True)
+                            {
+                                string name = item.TryGetProperty("displayName", out var dn) ? dn.GetString() ?? "" : "";
+                                string target = item.TryGetProperty("target", out var tg) ? tg.GetString() ?? "" : "";
+                                if (name.Length > 0) pinned.Add((name, target));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        catch { }
+        var group = Group("Dock 置顶应用", "pin");
+        if (pinned.Count == 0)
+        {
+            Row(group, "当前无固定应用", subtitle: "在 Dock 上右键运行中的应用选择「固定」即可添加");
+            return;
+        }
+        foreach (var (name, target) in pinned)
+            Row(group, name, subtitle: string.IsNullOrEmpty(target) ? null : target);
     }
     private void RenderMemory()
     {

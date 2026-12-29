@@ -390,6 +390,13 @@ struct NativeDesktopMenu : std::enable_shared_from_this<NativeDesktopMenu> {
         for(auto const &value:custom.GetObject().GetNamedObject(L"content").GetNamedArray(L"items"))
           rows.Append(Row(L"shortcut:"+std::to_wstring(index++),L"打开 "+Str(value.GetObject(),L"label"),L"open"));
       }
+      if(Num(tile->card,L"stackCount",1)>1){
+        if(rows.Size()&&Str(rows.GetObjectAt(rows.Size()-1),L"control")!=L"separator")
+          rows.Append(Row(L"stack-divider",L"",L"",false,L"separator"));
+        rows.Append(Row(L"card-stack-next",L"切换下一张卡片",L"refresh"));
+        rows.Append(Row(L"card-stack-unfuse",L"拆出当前卡片",L"open"));
+        rows.Append(Row(L"card-stack-dissolve",L"解散卡片组",L"ungroup"));
+      }
       if(rows.Size()&&Str(rows.GetObjectAt(rows.Size()-1),L"control")!=L"separator")
         rows.Append(Row(L"card-divider",L"",L"",false,L"separator"));
       rows.Append(Row(L"card-remove", L"移除卡片", L"delete",true,L"danger"));
@@ -1182,6 +1189,15 @@ struct NativeDesktopMenu : std::enable_shared_from_this<NativeDesktopMenu> {
       }
       if(id.rfind(L"shortcut:",0)==0){
         w->CardAction(tile->key,L"shortcut",_wtoi(id.substr(9).c_str()));
+        return;
+      }
+      if (id == L"card-stack-next" || id == L"card-stack-unfuse" || id == L"card-stack-dissolve") {
+        JsonObject stackReq;
+        Put(stackReq, L"op", id == L"card-stack-next" ? L"card-stack-switch" : id);
+        Put(stackReq, L"board", w->boardId);
+        Put(stackReq, L"cardId", Str(tile->card, L"id"));
+        if (id == L"card-stack-next") Put(stackReq, L"delta", 1.0);
+        w->app.Request(stackReq);
         return;
       }
       if (id == L"card-cleanup" || id == L"card-remove") {

@@ -21,6 +21,7 @@ internal sealed class ClipboardEntry
     public string Hash { get; set; } = "";
     public bool Pinned { get; set; }
     public long CreatedUnix { get; set; }
+    public int UseCount { get; set; }
     public string SourceApp { get; set; } = "";
     public int ImageWidth { get; set; }
     public int ImageHeight { get; set; }
@@ -46,6 +47,10 @@ internal sealed class ClipboardHistoryService : IDisposable
     private uint excludeFormat, ignoreFormat, historyFlagFormat;
     private bool enabled, suppressNext, disposed;
     private uint lastSequence;
+    private int retentionDays;
+    private bool clearOnExit;
+    private string sortOrder = "recent";
+    private bool captureText = true, captureLinks = true, captureImages = true, captureFiles = true;
 
     internal event Action? Changed;
     internal event Action<ClipboardEntry>? ImageCaptured;
@@ -82,6 +87,43 @@ internal sealed class ClipboardHistoryService : IDisposable
             StateStore.AtomicWrite(storePath, JsonSerializer.Serialize(snap, StateStore.Json), null);
         }
         catch { }
+    }
+
+    internal void ApplyPolicy(CommunityPreferences prefs)
+    {
+        retentionDays = prefs.ClipboardRetentionDays is 1 or 7 or 30 ? prefs.ClipboardRetentionDays : 0;
+        clearOnExit = prefs.ClipboardClearOnExit;
+        sortOrder = prefs.ClipboardSortOrder == "most-used" ? "most-used" : "recent";
+        captureText = prefs.ClipboardCaptureText;
+        captureLinks = prefs.ClipboardCaptureLinks;
+        captureImages = prefs.ClipboardCaptureImages;
+        captureFiles = prefs.ClipboardCaptureFiles;
+        PruneExpired();
+    }
+
+    internal int PruneExpired(long? nowUnix = null)
+    {
+        if (retentionDays <= 0) return 0;
+        long cutoff = (nowUnix ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds()) - retentionDays * 86400L;
+        List<string> removed = [];
+        int count = 0;
+        lock (gate)
+        {
+            for (int i = entries.Count - 1; i >= 0; i--)
+            {
+                if (entries[i].Pinned || entries[i].CreatedUnix >= cutoff) continue;
+                if (!string.IsNullOrEmpty(entries[i].ImagePath)) removed.Add(entries[i].ImagePath);
+                entries.RemoveAt(i);
+                count++;
+            }
+        }
+        if (count > 0)
+        {
+            DeleteOrphanImages(removed);
+            Save();
+            Changed?.Invoke();
+        }
+        return count;
     }
 
     internal void SetEnabled(bool value)
@@ -169,7 +211,7 @@ internal sealed class ClipboardHistoryService : IDisposable
             lastSequence = seq;
             (hasFiles, hasImage, hasText) = flags;
 
-            if (hasFiles)
+            if (hasFiles && captureFiles)
             {
                 if (TryClipboardRead(() => Clipboard.GetFileDropList().Cast<string>().Where(f => !string.IsNullOrWhiteSpace(f)).Take(64).ToList(), out var files) && files.Count > 0)
                 {
@@ -194,7 +236,7 @@ internal sealed class ClipboardHistoryService : IDisposable
                 }
             }
 
-            if (hasImage)
+            if (hasImage && captureImages)
             {
                 var img = TryReadClipboardImage();
                 if (img is not null && img.PixelWidth > 0 && img.PixelHeight > 0 && (long)img.PixelWidth * img.PixelHeight <= 25_000_000)
@@ -231,6 +273,7 @@ internal sealed class ClipboardHistoryService : IDisposable
                 if (text.Length > MaxTextLength) text = text[..MaxTextLength];
                 string trimmed = text.Trim();
                 string kind = Uri.TryCreate(trimmed, UriKind.Absolute, out var u) && u.Scheme is "http" or "https" ? "link" : "text";
+                if ((kind == "link" && !captureLinks) || (kind == "text" && !captureText)) return;
                 var textEntry = new ClipboardEntry
                 {
                     Id = Guid.NewGuid().ToString("N"),
@@ -576,7 +619,10 @@ internal sealed class ClipboardHistoryService : IDisposable
             });
         }
 
-        return filtered.OrderByDescending(e => e.Pinned).ThenByDescending(e => e.CreatedUnix).Take(limit).ToList();
+        return (sortOrder == "most-used"
+            ? filtered.OrderByDescending(e => e.Pinned).ThenByDescending(e => e.UseCount).ThenByDescending(e => e.CreatedUnix)
+            : filtered.OrderByDescending(e => e.Pinned).ThenByDescending(e => e.CreatedUnix))
+            .Take(limit).ToList();
     }
 
     internal bool TogglePin(string id)
@@ -683,7 +729,16 @@ internal sealed class ClipboardHistoryService : IDisposable
                 ok = TryClipboardAction(() => Clipboard.SetText(entry.Text));
             }
 
-            if (ok) lastSequence = GetClipboardSequenceNumber();
+            if (ok)
+            {
+                lastSequence = GetClipboardSequenceNumber();
+                lock (gate)
+                {
+                    var match = entries.FirstOrDefault(e => e.Id == entry.Id);
+                    if (match is not null) match.UseCount++;
+                }
+                Save();
+            }
             else suppressNext = false;
         }
         catch { suppressNext = false; return; }
@@ -705,6 +760,7 @@ internal sealed class ClipboardHistoryService : IDisposable
         if (disposed) return;
         disposed = true;
         Detach();
+        if (clearOnExit) ClearUnpinned();
     }
 
     private static void SendCtrlV()

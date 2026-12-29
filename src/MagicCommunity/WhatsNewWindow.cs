@@ -11,7 +11,7 @@ namespace MagicCommunity;
 
 internal sealed class WhatsNewWindow : CommunityWindow
 {
-    internal const string CurrentReleaseId = "0.8.2-r3-custom.2";
+    internal const string CurrentReleaseId = "0.8.2-r3-custom.3";
     private static WhatsNewWindow? active;
 
     private readonly AppController controller;
@@ -166,10 +166,10 @@ internal sealed class WhatsNewWindow : CommunityWindow
         // Feature cards
         var items = new (string Icon, string Title, string Detail, string ActionLabel, string Page)[]
         {
-            ("palette", "多药丸悬浮玻璃岛 & 灵动岛", "顶栏支持独立药丸与动态中心胶囊，与悬浮玻璃岛联动启停", "去外观", "外观"),
-            ("scan-line", "验证码识别、拖出药丸与 OCR", "通知自动提取验证码一键复制，截图/下载可直接拖出，Alt+V 支持图片 OCR 取字", "去桌面", "桌面"),
-            ("download", "Windows 10 兼容 & Gitee 检查更新", "支持 Windows 10 (19041+) 安装与运行，设置内直连 Gitee 检查与下载更新", "去关于", "关于"),
-            ("blocks", "AI 额度 & 硬件监控增强", "新增 AI 额度顶栏插件与国内桌面播放器适配，硬件监控左键直达任务管理器", "去插件", "插件")
+            ("layout-grid", "小组件磁吸融合卡片组", "拖动独立小组件靠近另一张出现蓝色光晕后松手自动融合，滚轮/右键切换或拆出", "去桌面", "桌面"),
+            ("palette", "灵动岛贴顶刘海 & 番茄专注", "支持悬浮胶囊与贴顶刘海双形态，Alt+Space 输入「番茄专注」即可在顶部倒计时", "去外观", "外观"),
+            ("search", "QuickLook 空格预览 & Spotlight", "桌面选中文件按 Space 零锁秒开预览；Alt+Space 支持本地文件/Everything/网页搜索", "去桌面", "桌面"),
+            ("sliders-horizontal", "剪贴板保留策略 & 设置预设卡", "新增保留时长、频次排序、按类型记录、外观一键风格预设与 Dock 置顶列表", "去外观", "外观")
         };
 
         foreach (var item in items)

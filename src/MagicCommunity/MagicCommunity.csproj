@@ -7,8 +7,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <PlatformTarget>x64</PlatformTarget>
     <AssemblyName>MagicCommunity</AssemblyName>
-    <Version>0.8.2-r3-custom.2</Version>
-    <FileVersion>0.8.2.5</FileVersion>
+    <Version>0.8.2-r3-custom.3</Version>
+    <FileVersion>0.8.2.6</FileVersion>
     <BilibiliServiceDirectory Condition="'$(BilibiliServiceDirectory)' == ''">$(MSBuildThisFileDirectory)..\..\artifacts\bilibili-card-service\BiliDynamicCardService</BilibiliServiceDirectory>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>../../assets/community/application.ico</ApplicationIcon>

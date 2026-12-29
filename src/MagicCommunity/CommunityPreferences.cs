@@ -55,6 +55,7 @@ public sealed class CommunityPreferences
     public bool ToolbarExtensionPills{get;set;}=true;
     public bool NotificationQuietPillOnly{get;set;}=false;
     public bool DynamicCenterPill{get;set;}=false;
+    public string DynamicPillStyle{get;set;}="floating";
     [JsonIgnore]
     internal bool EffectiveDynamicCenterPill=>ToolbarFloatingIslands&&DynamicCenterPill;
     public bool ToolbarAdaptiveText{get;set;}=true;
@@ -80,6 +81,14 @@ public sealed class CommunityPreferences
     public bool QuickLaunchEnabled{get;set;}=true;
     public bool ClipboardHistoryEnabled{get;set;}=true;
     public bool ClipboardAutoPaste{get;set;}=true;
+    public int ClipboardRetentionDays{get;set;}=0;
+    public bool ClipboardClearOnExit{get;set;}=false;
+    public string ClipboardSortOrder{get;set;}="recent";
+    public bool ClipboardCaptureText{get;set;}=true;
+    public bool ClipboardCaptureLinks{get;set;}=true;
+    public bool ClipboardCaptureImages{get;set;}=true;
+    public bool ClipboardCaptureFiles{get;set;}=true;
+    public string SearchEngine{get;set;}="bing";
     public string CommandPaletteHotkey{get;set;}="Alt+Space";
     public string ClipboardDirectHotkey{get;set;}="Alt+V";
     public string CommandPaletteDefaultMode{get;set;}="launch";
@@ -107,6 +116,14 @@ public sealed class CommunityPreferences
         ClipboardDirectHotkey ??= "";
         if (CommandPaletteDefaultMode is not ("launch" or "clipboard" or "last"))
             CommandPaletteDefaultMode = "launch";
+        if (DynamicPillStyle is not ("floating" or "attached"))
+            DynamicPillStyle = "floating";
+        if (ClipboardRetentionDays is not (0 or 1 or 7 or 30))
+            ClipboardRetentionDays = 0;
+        if (ClipboardSortOrder is not ("recent" or "most-used"))
+            ClipboardSortOrder = "recent";
+        if (SearchEngine is not ("baidu" or "bing" or "google"))
+            SearchEngine = "bing";
         return this;
     }
     internal const string RelativePath="data/ui-preferences.json";
