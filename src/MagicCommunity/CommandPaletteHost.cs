@@ -589,6 +589,16 @@ internal sealed class CommandPaletteHost : IDisposable
                     GitHubReleaseVersion.Parse("v0.8.2-r3-custom.2")!.CompareTo(GitHubReleaseVersion.Parse("0.8.2-r3-custom.1")) > 0);
             }
 
+            // 15. Pill OLE drop source contract (STA off-UI drag)
+            {
+                var src = new ClipboardCapturePillWindow.PillDropSource();
+                Check("pill_drop_source_contract",
+                    src.QueryContinueDrag(1, 1u) == ClipboardCapturePillWindow.PillDropSource.DragDropSCancel &&
+                    src.QueryContinueDrag(0, 0u) == ClipboardCapturePillWindow.PillDropSource.DragDropSDrop &&
+                    src.QueryContinueDrag(0, 1u) == ClipboardCapturePillWindow.PillDropSource.SOk &&
+                    src.GiveFeedback(1u) == ClipboardCapturePillWindow.PillDropSource.DragDropSUseDefaultCursors);
+            }
+
             return new { allPass, checks };
         }
         finally
