@@ -483,6 +483,20 @@ void Window::PaintTile(ID2D1DeviceContext *c, Tile const &tile, D2D1_RECT_F r, i
     if(file&&!retained&&!GridEditing())NativeFileSelection::Paint(c,r,radius,selected.contains(tile.key),false,focusKey==tile.key);
     if(tile.card){
         PaintCard(c,tile,r,detached?NativeCardRenderPurpose::Detached:NativeCardRenderPurpose::Desktop);
+        if(int stackCount=static_cast<int>(Num(tile.card,L"stackCount",1));stackCount>1&&!detached){
+            float dotR=2.5f,dotGap=5.f;
+            float pillW=stackCount*(dotR*2.f)+(stackCount-1)*dotGap+12.f,pillH=10.f;
+            float cx=(r.left+r.right)*0.5f,py=r.bottom-pillH-6.f;
+            D2D1_RECT_F pill{cx-pillW*0.5f,py,cx+pillW*0.5f,py+pillH};
+            NativePaint sp(c,app.graphics,Preview70Theme::systemDark);
+            sp.Fill(pill,D2D1::ColorF(0x0f172a,.58f),pillH*0.5f);
+            float dx=pill.left+6.f;
+            for(int si=0;si<stackCount;++si){
+                auto col=si==0?D2D1::ColorF(0x3b82f6,1.f):D2D1::ColorF(0xffffff,.45f);
+                sp.Fill({dx,py+(pillH-dotR*2.f)*0.5f,dx+dotR*2.f,py+(pillH+dotR*2.f)*0.5f},col,dotR);
+                dx+=dotR*2.f+dotGap;
+            }
+        }
         paintSelection();
         if(!detached&&folderId.empty()&&!GridEditing()&&!renaming&&
            ((tile.key==folderResizeGrip&&tile.key==focusKey)||tile.key==activityHover)){
@@ -1664,6 +1678,14 @@ void Window::Key(UINT key)
 {
     if((key==VK_RETURN||key==VK_SPACE)&&!(GetKeyState(VK_CONTROL)&0x8000))if(auto tile=Find(focusKey);tile&&tile->card&&Str(tile->card,L"type")==NativeStartSearchCard::Type){BeginStartSearch(tile->key);return;}
     if((key==VK_RETURN||key==VK_SPACE)&&!(GetKeyState(VK_CONTROL)&0x8000))if(auto tile=Find(focusKey);tile&&tile->card&&Str(tile->card,L"type")==L"system.handoff"){CardAction(tile->key,L"handoff-copy");return;}
+    if(key==VK_SPACE&&!GridEditing()&&!renaming&&!edit&&!(GetKeyState(VK_CONTROL)&0x8000)&&!(GetKeyState(VK_SHIFT)&0x8000)&&selected.size()==1){
+        auto const &selKey=*selected.begin();
+        if(selKey.starts_with(L"item:")){
+            JsonObject req;Put(req,L"op",std::wstring(L"quicklook"));Put(req,L"board",boardId);Put(req,L"key",selKey);
+            if(!folderId.empty())Put(req,L"folder",folderId);
+            AllowSetForegroundWindow(app.parent);app.Request(req);return;
+        }
+    }
     if(folderMorph&&key!=VK_ESCAPE){ResetFolderMorph();Draw(false);}
     if(GridEditing()){GridKey(key);return;}
     if(marquee&&key==VK_ESCAPE){marquee=false;MarqueePreview();selected=marqueeBase;marqueeBase.clear();if(GetCapture()==hwnd)ReleaseCapture();Draw();NotifySelection();return;}
@@ -2318,6 +2340,25 @@ Tile const *Window::DropContainerTarget(JsonObject const &drag,float x,float y)
         [&](auto const &key){return std::wstring_view(key.GetString())==hit->key;}))return nullptr;
     return !hit->folder.empty()||hit->isFolder||hit->target.find(L"645FF040")!=std::wstring::npos?hit:nullptr;
 }
+Tile const *Window::DropCardFusionTarget(JsonObject const &drag,float x,float y)
+{
+    if(!folderId.empty()||GridEditing()||!Str(drag,L"folder").empty())return nullptr;
+    auto members=drag.GetNamedArray(L"keys",JsonArray{});
+    if(members.Size()!=1)return nullptr;
+    std::wstring dragKey(members.GetAt(0).GetString());
+    if(!dragKey.starts_with(L"card:"))return nullptr;
+    auto board=app.model.Find(boardId);if(!board)return nullptr;
+    constexpr float magnetPad=14.f;
+    for(auto const &tile:board->tiles){
+        if(!tile.card||tile.key==dragKey)continue;
+        if(Num(tile.card,L"stackCount",1)>=8)continue;
+        auto box=CardBounds(tile.key);
+        if(box.right<=box.left||box.bottom<=box.top)continue;
+        if(x>=box.left-magnetPad&&x<=box.right+magnetPad&&y>=box.top-magnetPad&&y<=box.bottom+magnetPad)
+            return &tile;
+    }
+    return nullptr;
+}
 std::optional<std::wstring> Window::ExternalDropFolder(float x,float y)
 {
     if(FolderDropOpen())return Inside(contentRect,x,y)?std::optional(folderId):std::nullopt;
@@ -2346,6 +2387,7 @@ bool Window::CanDrop(JsonObject const &drag,float x,float y,bool forecast)
     if(GridEditing())return false;
     if (DropScope(FolderDropOpen(), panelRect, x, y) == FolderDropScope::Desktop){
         auto board=app.model.Find(boardId);if(!board)return false;
+        if(DropCardFusionTarget(drag,x,y))return true;
         if(DropContainerTarget(drag,x,y))return true;
         auto places=DropPlaces(drag,x,y,forecast);if(places.empty())return false;
         std::set<std::wstring> ignored;if(Str(drag,L"board")==boardId&&Str(drag,L"folder").empty()&&(Str(drag,L"page").empty()||Str(drag,L"page")==board->pageId))for(auto const &k:drag.GetNamedArray(L"keys"))ignored.insert(std::wstring(k.GetString()));
@@ -2427,6 +2469,21 @@ void Window::Drop(JsonObject const &drag, POINTL point, DWORD *effect, DWORD key
     // Drop may carry a newer pointer position than the last DragOver.
     if(FolderDropOpen()&&DropScope(true,panelRect,x,y)==FolderDropScope::Desktop)DragPreview(true);
     if(!CanDrop(drag,x,y,false))return;
+    if(DropScope(FolderDropOpen(),panelRect,x,y)==FolderDropScope::Desktop){
+        if(auto fuse=DropCardFusionTarget(drag,x,y)){
+            auto members=drag.GetNamedArray(L"keys",JsonArray{});
+            if(members.Size()==1){
+                JsonObject req;Put(req,L"op",std::wstring(L"card-fuse"));Put(req,L"board",boardId);
+                Put(req,L"sourceBoard",Str(drag,L"board"));Put(req,L"sourceKey",std::wstring(members.GetAt(0).GetString()));
+                Put(req,L"targetKey",fuse->key);
+                if(image&&image->AwaitingLanding())image->Hide();
+                HideDropGuide(true);
+                app.Request(req);
+                *effect=DROPEFFECT_MOVE;
+                return;
+            }
+        }
+    }
     bool inside = DropScope(FolderDropOpen(), panelRect, x, y) == FolderDropScope::Folder;
     auto destination=DropFolder(drag,x,y);
     bool fileFolder=app.model.desktopRuntime&&FileDrag(drag)&&!destination.empty();
@@ -2822,6 +2879,14 @@ LRESULT Window::Message(UINT m, WPARAM w, LPARAM l)
         HideFileHover();
         {POINT point{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hwnd,&point);if(DrawerWheel(point.x*96/dpi,point.y*96/dpi,static_cast<float>(GET_WHEEL_DELTA_WPARAM(w))))return 0;}
         {POINT cursor{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hwnd,&cursor);if(auto tile=Find(Hit(cursor.x*96/dpi,cursor.y*96/dpi));tile&&tile->card&&Str(tile->card,L"type")==L"system.honor-service"){HonorPage(*tile,GET_WHEEL_DELTA_WPARAM(w)>0?-1:1);return 0;}}
+        if(folderId.empty()&&!pressed){POINT cursor{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hwnd,&cursor);if(auto tile=Find(Hit(cursor.x*96/dpi,cursor.y*96/dpi));tile&&tile->card&&Num(tile->card,L"stackCount",1)>1){
+            auto t=Str(tile->card,L"type");
+            if(t!=L"system.todo"&&t!=L"system.week"&&t!=L"system.bilibili"&&t!=L"system.honor-service"){
+                JsonObject req;Put(req,L"op",std::wstring(L"card-stack-switch"));Put(req,L"board",boardId);
+                Put(req,L"cardId",Str(tile->card,L"id"));Put(req,L"delta",static_cast<double>(GET_WHEEL_DELTA_WPARAM(w)>0?-1:1));
+                app.Request(req);return 0;
+            }
+        }}
 
         if(folderId.empty()&&!pressed){POINT point{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hwnd,&point);auto tile=Find(Hit(point.x*96/dpi,point.y*96/dpi));
             if(tile&&tile->card&&(Str(tile->card,L"type")==L"system.todo"||Str(tile->card,L"type")==L"system.week")){
@@ -3296,6 +3361,16 @@ void App::Packet(std::string const &bytes)
     }
     if(Str(p,L"type")==L"dynamic-pill-yield"){
         if(shell){shell->externalPillActive=Bool(p,L"active");shell->RefreshDynamicPills();}
+        return;
+    }
+    if(Str(p,L"type")==L"dynamic-pill-focus"){
+        if(shell){
+            auto action=Str(p,L"action");
+            int minutes=static_cast<int>(Num(p,L"minutes",25));
+            if(action==L"start")shell->StartFocus(minutes);
+            else if(action==L"cancel")shell->CancelFocus();
+            else shell->ToggleFocus(minutes);
+        }
         return;
     }
     if(Str(p,L"type")==L"recovery-view"){if(recovery&&recovery->hwnd)recovery->Set(p.GetNamedObject(L"data"));return;}

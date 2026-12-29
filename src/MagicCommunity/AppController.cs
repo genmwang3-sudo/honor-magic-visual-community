@@ -62,6 +62,7 @@ public sealed partial class AppController
     internal Action<string?>? OpenSettingsPage {get;set;}
     internal Action? NotifyPaletteClosed {get;set;}
     internal Action? ShowWhatsNew {get;set;}
+    internal Action<string,int>? DynamicPillFocus {get;set;}
     public event Action? Changed;
     internal event Action<string>? MonitorLayoutNotice;
     internal void PublishMonitorLayoutNotice(DesktopMonitorLayout.Result result)

@@ -128,8 +128,20 @@ inline void Window::DropPreview(JsonObject const *drag,float x,float y,bool vali
 
     std::vector<DropFootprint> footprints;
     bool inside=DropScope(FolderDropOpen(),panelRect,x,y)==FolderDropScope::Folder;
-    auto hit=inside?DropTarget(x,y):DropContainerTarget(*drag,x,y);
-    if(inside||hit){
+    Tile const *fusionTarget=inside?nullptr:DropCardFusionTarget(*drag,x,y);
+    auto hit=inside?DropTarget(x,y):(fusionTarget?fusionTarget:DropContainerTarget(*drag,x,y));
+    if(fusionTarget){
+        if(hwnd)KillTimer(hwnd,P::GuideIdleTimer);
+        dropGuideDrag=nullptr;
+        dropPointer.target.reset();
+        auto location=board->positions.find(fusionTarget->key);
+        if(location!=board->positions.end()){
+            auto inner=DropShape(fusionTarget,*board,location->second);
+            DropFootprint outer{{inner.bounds.left-5.f,inner.bounds.top-5.f,inner.bounds.right+5.f,inner.bounds.bottom+5.f},inner.radius+5.f};
+            footprints.push_back(inner);
+            footprints.push_back(outer);
+        }
+    }else if(inside||hit){
         if(hwnd)KillTimer(hwnd,P::GuideIdleTimer);
         dropGuideDrag=nullptr;
         dropPointer.target.reset();
@@ -169,7 +181,7 @@ inline void Window::DropPreview(JsonObject const *drag,float x,float y,bool vali
     if(footprints.empty()){HideDropGuide();return;}
 
     bool saver=NativeLowPower(app.model);
-    std::wstring stamp=std::to_wstring(dpi)+L":"+std::to_wstring(saver);
+    std::wstring stamp=std::to_wstring(dpi)+L":"+std::to_wstring(saver)+(fusionTarget?L":fusion":L"");
     for(auto const &[box,radius]:footprints)
         stamp+=L":"+std::to_wstring(box.left)+L":"+std::to_wstring(box.top)+L":"+std::to_wstring(box.right)+
             L":"+std::to_wstring(box.bottom)+L":"+std::to_wstring(radius);
@@ -211,15 +223,23 @@ inline void Window::DropPreview(JsonObject const *drag,float x,float y,bool vali
             shape.Offset(origin);
             shape.CenterPoint(center);
             if(motion&&!dropGuideVisible)shape.Scale({P::HiddenGuideScale,P::HiddenGuideScale});
-            shape.StrokeBrush(c.CreateColorBrush(P::GuideBorder(saver)));
-            shape.FillBrush(c.CreateColorBrush({56,255,255,255}));
-            shape.StrokeThickness(2*inset);
+            D2D1_COLOR_F strokeColor=fusionTarget?(i==0?D2D1::ColorF(0x3b82f6,0.97f):D2D1::ColorF(0x60a5fa,0.53f)):D2D1::ColorF(0,0);
+            D2D1_COLOR_F fillColor=fusionTarget?(i==0?D2D1::ColorF(0x3b82f6,0.18f):D2D1::ColorF(0x3b82f6,0.09f)):D2D1::ColorF(0,0);
+            auto toWinColor=[](D2D1_COLOR_F col){return winrt::Windows::UI::Color{static_cast<uint8_t>(col.a*255),static_cast<uint8_t>(col.r*255),static_cast<uint8_t>(col.g*255),static_cast<uint8_t>(col.b*255)};};
+            shape.StrokeBrush(c.CreateColorBrush(fusionTarget?toWinColor(strokeColor):P::GuideBorder(saver)));
+            shape.FillBrush(c.CreateColorBrush(fusionTarget?toWinColor(fillColor):winrt::Windows::UI::Color{56,255,255,255}));
+            shape.StrokeThickness(fusionTarget?(i==0?3.f:4.f):(2*inset));
             shapes.Append(shape);
         }else{
             auto shape=shapes.GetAt(i).as<CompositionSpriteShape>();
             shape.CenterPoint(center);
             if(!motion){shape.StopAnimation(L"Scale");shape.Scale({1,1});}
-            shape.StrokeBrush().as<CompositionColorBrush>().Color(P::GuideBorder(saver));
+            D2D1_COLOR_F strokeColor=fusionTarget?(i==0?D2D1::ColorF(0x3b82f6,0.97f):D2D1::ColorF(0x60a5fa,0.53f)):D2D1::ColorF(0,0);
+            D2D1_COLOR_F fillColor=fusionTarget?(i==0?D2D1::ColorF(0x3b82f6,0.18f):D2D1::ColorF(0x3b82f6,0.09f)):D2D1::ColorF(0,0);
+            auto toWinColor=[](D2D1_COLOR_F col){return winrt::Windows::UI::Color{static_cast<uint8_t>(col.a*255),static_cast<uint8_t>(col.r*255),static_cast<uint8_t>(col.g*255),static_cast<uint8_t>(col.b*255)};};
+            shape.StrokeBrush().as<CompositionColorBrush>().Color(fusionTarget?toWinColor(strokeColor):P::GuideBorder(saver));
+            shape.FillBrush().as<CompositionColorBrush>().Color(fusionTarget?toWinColor(fillColor):winrt::Windows::UI::Color{56,255,255,255});
+            shape.StrokeThickness(fusionTarget?(i==0?3.f:4.f):(2*inset));
             if(motion)NativeDropAnimation::Slide(c,shape,origin);
             else{shape.StopAnimation(L"Offset");shape.Offset(origin);}
             auto geometry=NativeCornerGeometry::Shape::From(shape.Geometry());geometry.Set(size,curve);

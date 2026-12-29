@@ -331,7 +331,8 @@ internal sealed class QuickLaunchService : IDisposable
                 new("builtin:clean-memory", "清理内存", "立即执行系统与桌面工作集清理", "clean-memory", "builtin", "qinglineicun memory clean neicun", "qlnc", false, 0, 0),
                 new("builtin:toggle-theme", "切换深浅色", "在深色与浅色模式间切换", "toggle-theme", "builtin", "qiehuanshenqianse shense qianse dark light theme", "qhsqs", false, 0, 0),
                 new("builtin:appearance", "外观与液态玻璃", "打开外观、液态玻璃与悬浮顶栏设置", "appearance", "builtin", "waiguan yetai boli liquid glass", "wg", false, 0, 0),
-                new("builtin:power", "内存治理与省电", "打开内存服务与定时清理设置", "power", "builtin", "neicunzhili shengdian power", "nczl", false, 0, 0)
+                new("builtin:power", "内存治理与省电", "打开内存服务与定时清理设置", "power", "builtin", "neicunzhili shengdian power", "nczl", false, 0, 0),
+                new("builtin:focus-timer", "番茄专注 25 分钟", "在顶部灵动岛开启/取消 25 分钟专注倒计时", "focus-timer", "builtin", "fanqie zhuanzhu pomodoro daojishi focus", "fqzz", false, 0, 0)
             ];
             foreach (var b in builtins)
             {
@@ -360,13 +361,103 @@ internal sealed class QuickLaunchService : IDisposable
             scored.Add((rank, enriched));
         }
 
-        return scored
+        var results = scored
             .OrderByDescending(x => x.Score)
             .ThenByDescending(x => x.Entry.LastUsedUnix)
             .ThenBy(x => x.Entry.Name, StringComparer.OrdinalIgnoreCase)
             .Take(limit)
             .Select(x => x.Entry)
             .ToList();
+
+        if (includeBuiltins && q.Length >= 2)
+        {
+            foreach (var file in SearchShallowLocalFiles(q, 5))
+                results.Add(file);
+
+            string? evPath = FindEverythingExecutable();
+            if (!string.IsNullOrEmpty(evPath))
+                results.Add(new QuickLaunchEntry("everything:" + q, $"用 Everything 搜索 \"{q}\"", evPath, evPath, "everything", "", "", false, 0, 0, $"-s \"{q.Replace("\"", "")}\""));
+
+            string engine = "bing";
+            try { engine = CommunityPreferences.Load(Path.GetDirectoryName(Path.GetDirectoryName(storePath))!).SearchEngine; } catch { }
+            string engineLabel = engine switch { "baidu" => "百度", "google" => "Google", _ => "Bing" };
+            string url = BuildWebSearchUrl(engine, q);
+            results.Add(new QuickLaunchEntry("web:" + engine + ":" + q, $"使用 {engineLabel} 搜索 \"{q}\"", url, url, "web", "", "", false, 0, 0));
+        }
+
+        return results;
+    }
+
+    internal static string BuildWebSearchUrl(string? engine, string query)
+    {
+        string encoded = Uri.EscapeDataString(query ?? "");
+        return (engine ?? "bing").ToLowerInvariant() switch
+        {
+            "baidu" => "https://www.baidu.com/s?wd=" + encoded,
+            "google" => "https://www.google.com/search?q=" + encoded,
+            _ => "https://www.bing.com/search?q=" + encoded
+        };
+    }
+
+    private static string? FindEverythingExecutable()
+    {
+        string[] candidates =
+        [
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Everything", "Everything.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Everything", "Everything.exe")
+        ];
+        foreach (string c in candidates)
+            if (File.Exists(c)) return c;
+        return null;
+    }
+
+    private static List<QuickLaunchEntry> SearchShallowLocalFiles(string query, int maxResults)
+    {
+        var matches = new List<QuickLaunchEntry>();
+        string[] roots =
+        [
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads")
+        ];
+        int scanned = 0;
+        foreach (string dir in roots.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) continue;
+            ScanDirectory(dir, 0);
+            if (matches.Count >= maxResults || scanned >= 1500) break;
+        }
+        return matches;
+
+        void ScanDirectory(string current, int depth)
+        {
+            if (matches.Count >= maxResults || scanned >= 1500) return;
+            try
+            {
+                foreach (string file in Directory.EnumerateFiles(current))
+                {
+                    if (++scanned > 1500) return;
+                    string name = Path.GetFileName(file);
+                    if (name.StartsWith('.')) continue;
+                    if (name.Contains(query, StringComparison.OrdinalIgnoreCase))
+                    {
+                        matches.Add(new QuickLaunchEntry("file:" + file, name, current, file, "file", "", "", false, 0, 0));
+                        if (matches.Count >= maxResults) return;
+                    }
+                }
+                if (depth < 1)
+                {
+                    foreach (string sub in Directory.EnumerateDirectories(current))
+                    {
+                        string leaf = Path.GetFileName(sub);
+                        if (leaf.StartsWith('.') || leaf.Equals("node_modules", StringComparison.OrdinalIgnoreCase)) continue;
+                        ScanDirectory(sub, depth + 1);
+                        if (matches.Count >= maxResults || scanned >= 1500) return;
+                    }
+                }
+            }
+            catch { }
+        }
     }
 
     internal void RecordUse(string id)
@@ -395,7 +486,27 @@ internal sealed class QuickLaunchService : IDisposable
     internal void Launch(QuickLaunchEntry entry, bool runAsAdmin = false)
     {
         if (entry.Kind == "calc") { Clipboard.SetText(entry.Target); return; }
-        if (entry.Kind == "url") { Process.Start(new ProcessStartInfo(entry.Target) { UseShellExecute = true })?.Dispose(); return; }
+        if (entry.Kind is "url" or "web") { Process.Start(new ProcessStartInfo(entry.Target) { UseShellExecute = true })?.Dispose(); return; }
+        if (entry.Kind == "everything")
+        {
+            Process.Start(new ProcessStartInfo(entry.Target) { UseShellExecute = true, Arguments = entry.Arguments })?.Dispose();
+            return;
+        }
+        if (entry.Kind == "file")
+        {
+            if (runAsAdmin)
+            {
+                var reveal = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe")) { UseShellExecute = false };
+                reveal.ArgumentList.Add("/select,");
+                reveal.ArgumentList.Add(entry.Target);
+                Process.Start(reveal)?.Dispose();
+            }
+            else
+            {
+                Process.Start(new ProcessStartInfo(entry.Target) { UseShellExecute = true })?.Dispose();
+            }
+            return;
+        }
         if (entry.Kind == "uwp")
         {
             Process.Start(new ProcessStartInfo("explorer.exe", "shell:AppsFolder\\" + entry.Target) { UseShellExecute = true })?.Dispose();

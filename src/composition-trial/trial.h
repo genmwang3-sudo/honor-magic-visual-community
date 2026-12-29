@@ -1187,6 +1187,7 @@ struct Window
     D2D1_RECT_F RootBounds(std::wstring const &key);
     D2D1_RECT_F RootSurfaceBounds(std::wstring const &key);
     Tile const *DropContainerTarget(JsonObject const &,float x,float y);
+    Tile const *DropCardFusionTarget(JsonObject const &,float x,float y);
     float FolderOpenRadius()const{return NativeCardGeometry::Corner;}
     D2D1_RECT_F CardBounds(std::wstring const &key);
     std::wstring Hit(float x, float y);

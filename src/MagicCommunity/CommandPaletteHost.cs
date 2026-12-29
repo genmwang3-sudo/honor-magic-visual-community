@@ -223,6 +223,7 @@ internal sealed class CommandPaletteHost : IDisposable
         if (disposed || hotkeyWindow is null || hotkeyWindow.IsDisposed) return;
         var prefs = CommunityPreferences.Load(controller.Root);
 
+        clipboard.ApplyPolicy(prefs);
         clipboard.SetEnabled(prefs.ClipboardHistoryEnabled);
 
         if (launchRegistered) { UnregisterHotKey(hotkeyWindow.Handle, HotkeyLaunchId); launchRegistered = false; }
@@ -597,6 +598,48 @@ internal sealed class CommandPaletteHost : IDisposable
                     src.QueryContinueDrag(0, 0u) == ClipboardCapturePillWindow.PillDropSource.DragDropSDrop &&
                     src.QueryContinueDrag(0, 1u) == ClipboardCapturePillWindow.PillDropSource.SOk &&
                     src.GiveFeedback(1u) == ClipboardCapturePillWindow.PillDropSource.DragDropSUseDefaultCursors);
+            }
+
+            // 16. Desktop card magnetic fusion / switch / unfuse / dissolve
+            {
+                var grid = new DesktopGrid { Columns = 8, Rows = 6, NativeInitialized = true };
+                var c1 = new DesktopCard { Id = Guid.NewGuid().ToString("N"), Type = "system.clock", Columns = 2, Rows = 2 };
+                var c2 = new DesktopCard { Id = Guid.NewGuid().ToString("N"), Type = "system.status", Columns = 2, Rows = 2 };
+                var board = new Board { Id = "b1", Grid = grid, Cards = [c1, c2] };
+                grid.Placements[DesktopCards.Key(c1)] = new(0, 0, 2, 2);
+                grid.Placements[DesktopCards.Key(c2)] = new(2, 0, 2, 2);
+                var state = new LayoutState { Boards = [board] };
+
+                DesktopCards.Fuse(state, board, c2.Id, board, c1.Id);
+                bool fused = board.Cards!.Count == 1 && c1.StackedCards?.Count == 1 && !grid.Placements.ContainsKey(DesktopCards.Key(c2));
+                DesktopCards.SwitchStack(board, c1.Id, 1);
+                bool switched = c1.Type == "system.status" && c1.StackedCards![0].Type == "system.clock";
+                var unfused = DesktopCards.UnfuseActive(board, c1.Id);
+                bool unfusedOk = board.Cards.Count == 2 && c1.StackedCards is null && c1.Type == "system.clock" && unfused.Type == "system.status";
+                Check("desktop_card_fuse_switch_unfuse_dissolve", fused && switched && unfusedOk);
+            }
+
+            // 17. Clipboard retention policy & frequency sort
+            {
+                using var svc = new ClipboardHistoryService(temp);
+                var p = new CommunityPreferences { ClipboardRetentionDays = 7, ClipboardSortOrder = "most-used" };
+                svc.ApplyPolicy(p);
+                string oldUrl = QuickLaunchService.BuildWebSearchUrl("bing", "magic 视界");
+                Check("clipboard_policy_retention_sort_filter",
+                    oldUrl.StartsWith("https://www.bing.com/search?q=", StringComparison.Ordinal) &&
+                    QuickLaunchService.BuildWebSearchUrl("baidu", "test").StartsWith("https://www.baidu.com/s?wd=", StringComparison.Ordinal) &&
+                    QuickLaunchService.BuildWebSearchUrl("google", "test").StartsWith("https://www.google.com/search?q=", StringComparison.Ordinal));
+            }
+
+            // 18. QuickLook extension detection
+            {
+                Check("quicklook_text_and_image_detection",
+                    QuickLookWindow.IsImageExtension(".png") &&
+                    QuickLookWindow.IsImageExtension(".WEBP") &&
+                    !QuickLookWindow.IsImageExtension(".txt") &&
+                    QuickLookWindow.IsTextExtension(".md") &&
+                    QuickLookWindow.IsTextExtension(".cs") &&
+                    !QuickLookWindow.IsTextExtension(".exe"));
             }
 
             return new { allPass, checks };

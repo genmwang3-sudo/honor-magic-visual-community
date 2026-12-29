@@ -11,6 +11,8 @@ public sealed class DesktopCard
     public int Columns{get;set;}=2;
     public int Rows{get;set;}=2;
     public JsonElement Settings{get;set;}=JsonSerializer.SerializeToElement(new{});
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<DesktopCard>? StackedCards{get;set;}
 }
 public sealed record DesktopCardSize(int Columns,int Rows);
 // Optional built-in prototype. Sizes keeps legacy preferred ordering and is also
@@ -142,6 +144,16 @@ public static class DesktopCards
         {
             if(card is null||string.IsNullOrEmpty(card.Id)||card.Id.Length!=32||!card.Id.All(Uri.IsHexDigit)||!ids.Add(card.Id)||!ValidType(card.Type)||!ValidSize(card.Columns,card.Rows)||board.Grid is null||board.Grid.FoldersOnly)throw new InvalidDataException("卡片结构无效。");
             try{ValidateSettings(card.Settings);}catch(LayoutEditException error){throw new InvalidDataException("卡片设置无效。",error);}
+            if(card.StackedCards is { Count:>0 } stack)
+            {
+                if(stack.Count>7)throw new InvalidDataException("卡片组成员数量超过上限。");
+                foreach(var member in stack)
+                {
+                    if(member is null||string.IsNullOrEmpty(member.Id)||member.Id.Length!=32||!member.Id.All(Uri.IsHexDigit)||!ids.Add(member.Id)||!ValidType(member.Type)||!ValidSize(member.Columns,member.Rows))
+                        throw new InvalidDataException("卡片组成员结构无效。");
+                    try{ValidateSettings(member.Settings);}catch(LayoutEditException error){throw new InvalidDataException("卡片组成员设置无效。",error);}
+                }
+            }
         }
     }
     public static DesktopCard Require(Board board,string id)=>Items(board).SingleOrDefault(card=>card.Id==id)??throw new LayoutEditException("该卡片已移除。");
@@ -170,6 +182,91 @@ public static class DesktopCards
         card.Columns=columns;card.Rows=rows;if(card.Type=="system.clock")card.Settings=ClockSettings(card,card.Settings,true);grid.Placements[key]=rect;
     }
     public static void Remove(Board board,string id){var card=Require(board,id);board.Cards!.Remove(card);DesktopPages.Forget(board,Key(card));}
+    public const int MaxStackSize=8;
+    public static void Fuse(LayoutState state,Board sourceBoard,string sourceId,Board targetBoard,string targetId)
+    {
+        if(sourceBoard.Id==targetBoard.Id&&sourceId==targetId)throw new LayoutEditException("不能与自身融合。");
+        var source=Require(sourceBoard,sourceId);
+        var target=Require(targetBoard,targetId);
+        var incoming=new List<DesktopCard>();
+        var sourceExtras=source.StackedCards;
+        source.StackedCards=null;
+        incoming.Add(source);
+        if(sourceExtras is { Count:>0 })incoming.AddRange(sourceExtras);
+        int currentTotal=1+(target.StackedCards?.Count??0);
+        if(currentTotal+incoming.Count>MaxStackSize)
+            throw new LayoutEditException($"卡片组最多支持 {MaxStackSize} 张小组件。");
+        target.StackedCards??=[];
+        target.StackedCards.AddRange(incoming);
+        sourceBoard.Cards!.Remove(source);
+        DesktopPages.Forget(sourceBoard,Key(source));
+        state.SchemaVersion=Math.Max(5,state.SchemaVersion);
+    }
+    public static void SwitchStack(Board board,string cardId,int deltaOrIndex,bool absolute=false)
+    {
+        var card=Require(board,cardId);
+        var stack=card.StackedCards;
+        if(stack is null||stack.Count==0)return;
+        int total=1+stack.Count;
+        int targetSlot=absolute
+            ?Math.Clamp(deltaOrIndex,0,total-1)
+            :((deltaOrIndex%total)+total)%total;
+        if(targetSlot==0)return;
+        var chosen=stack[targetSlot-1];
+        (card.Type,chosen.Type)=(chosen.Type,card.Type);
+        (card.Settings,chosen.Settings)=(chosen.Settings,card.Settings);
+    }
+    public static DesktopCard UnfuseActive(Board board,string cardId)
+    {
+        var card=Require(board,cardId);
+        var stack=card.StackedCards;
+        if(stack is null||stack.Count==0)throw new LayoutEditException("该小组件不是卡片组。");
+        if(board.Grid is null||board.Grid.FoldersOnly)throw new LayoutEditException("桌面尚未就绪。");
+        var released=new DesktopCard
+        {
+            Id=Guid.NewGuid().ToString("N"),
+            Type=card.Type,
+            Columns=card.Columns,
+            Rows=card.Rows,
+            Settings=card.Settings.Clone()
+        };
+        var rect=DesktopGridActions.ReserveRect(board,released.Columns,released.Rows);
+        var next=stack[0];
+        stack.RemoveAt(0);
+        card.Type=next.Type;
+        card.Settings=next.Settings.Clone();
+        if(stack.Count==0)card.StackedCards=null;
+        (board.Cards??=[]).Add(released);
+        board.Grid.Placements.Add(Key(released),rect);
+        return released;
+    }
+    public static int DissolveStack(Board board,string cardId)
+    {
+        var card=Require(board,cardId);
+        var stack=card.StackedCards;
+        if(stack is null||stack.Count==0)return 0;
+        if(board.Grid is null||board.Grid.FoldersOnly)throw new LayoutEditException("桌面尚未就绪。");
+        int moved=0;
+        while(stack.Count>0)
+        {
+            var member=stack[0];
+            stack.RemoveAt(0);
+            var released=new DesktopCard
+            {
+                Id=member.Id,
+                Type=member.Type,
+                Columns=card.Columns,
+                Rows=card.Rows,
+                Settings=member.Settings.Clone()
+            };
+            var rect=DesktopGridActions.ReserveRect(board,released.Columns,released.Rows);
+            (board.Cards??=[]).Add(released);
+            board.Grid.Placements.Add(Key(released),rect);
+            moved++;
+        }
+        card.StackedCards=null;
+        return moved;
+    }
     public static void Transfer(Board source,Board destination,string id,int? x=null,int? y=null)
     {
         if(source.Id==destination.Id)throw new LayoutEditException("请选择另一块屏幕。");var card=Require(source,id);

@@ -34,6 +34,9 @@ inline bool NativeExclusiveFullscreenActive(){
 inline bool NativeDynamicPillEnabled(JsonObject const &prefs){
     return Bool(prefs,L"toolbarFloatingIslands")&&Bool(prefs,L"dynamicCenterPill");
 }
+inline bool NativeDynamicPillAttached(JsonObject const &prefs){
+    return NativeDynamicPillEnabled(prefs)&&Str(prefs,L"dynamicPillStyle")==L"attached";
+}
 inline int NativeDynamicPillPriority(std::wstring const &levelKind,std::wstring const &widget,bool hasCapture){
     if(levelKind==L"volume"||levelKind==L"brightness")return 4;
     if(widget==L"@magic/keyboard-selector")return 3;
@@ -331,12 +334,12 @@ struct NativeBar : NativePopup
         islandRects.clear();
         if(!FloatingIslands())return;
         float padX=PillPaddingX();
-        auto pushPill=[&](float l,float r){
+        auto pushPill=[&](float l,float r,bool attached=false){
             if(r<=l)return;
-            islandRects.push_back({std::max(4.f,l-padX),1.f,std::min(width-4.f,r+padX),std::max(2.f,height-1.f)});
+            islandRects.push_back({std::max(4.f,l-padX),attached?0.f:1.f,std::min(width-4.f,r+padX),std::max(2.f,height-1.f)});
         };
         bool runActive=false;std::wstring runSection;float runLeft=0.f,runRight=0.f;
-        auto flushRun=[&]{if(runActive){pushPill(runLeft,runRight);runActive=false;}};
+        auto flushRun=[&]{if(runActive){pushPill(runLeft,runRight,false);runActive=false;}};
         for(size_t i=0;i<rows.size()&&i<entries.size();++i){
             auto const &r=rows[i];
             if(r.offscreen||r.control==L"bar-separator"||r.control==L"corner"||r.control==L"drag-ghost"||Bool(entries[i],L"compoundParent")||r.rect.right<=r.rect.left)continue;
@@ -345,7 +348,8 @@ struct NativeBar : NativePopup
             if(sec!=L"left"&&sec!=L"center"&&sec!=L"right")continue;
             if(IsDetachedToolbarPill(entries[i])){
                 flushRun();
-                pushPill(r.rect.left,r.rect.right);
+                bool isCenterAttached=NativeDynamicPillAttached(app.model.preferences)&&(Str(entries[i],L"id")==L"@dynamic-pill"||Str(entries[i],L"id")==L"@dynamic-pill-badge");
+                pushPill(r.rect.left,r.rect.right,isCenterAttached);
             }else if(runActive&&runSection==sec){
                 runLeft=std::min(runLeft,r.rect.left);
                 runRight=std::max(runRight,r.rect.right);
@@ -1153,6 +1157,30 @@ struct NativeShell
     }
     bool externalPillActive=false;
     std::set<std::wstring> dismissedNotifications;
+    ULONGLONG focusDeadlineMs=0;
+    void StartFocus(int minutes=25){
+        int clamped=std::clamp(minutes,1,180);
+        focusDeadlineMs=GetTickCount64()+static_cast<ULONGLONG>(clamped)*60000ULL;
+        RefreshDynamicPills();
+        if(!bars.empty()){for(auto const &[_,b]:bars)if(!b->dock&&b->hwnd){SetTimer(b->hwnd,108,1000,nullptr);break;}}
+    }
+    void CancelFocus(){
+        focusDeadlineMs=0;
+        for(auto const &[_,b]:bars)if(!b->dock&&b->hwnd)KillTimer(b->hwnd,108);
+        RefreshDynamicPills();
+    }
+    void ToggleFocus(int minutes=25){if(focusDeadlineMs>GetTickCount64())CancelFocus();else StartFocus(minutes);}
+    void TickFocus(){
+        if(!focusDeadlineMs)return;
+        auto now=GetTickCount64();
+        if(now>=focusDeadlineMs){
+            CancelFocus();
+            if(authoritative&&!NativeExclusiveFullscreenActive())
+                Info(authoritative,L"专注完成",L"休息一下，开启下一轮专注",L"@magic/notifications");
+            return;
+        }
+        RefreshDynamicPills();
+    }
     void RefreshDynamicPills(){
         if(NativeExclusiveFullscreenActive())return;
         for(auto const &[id,b]:bars)if(!b->dock&&!b->fullscreenSuppressed&&!b->edge&&!b->ForegroundFullscreen()){b->Layout();b->Draw();}
@@ -1870,14 +1898,21 @@ inline void NativeBar::Layout()
                     ++unreadCount;
             std::wstring pillState=L"idle",pillLabel;
             float pillW=84.f;
-            if(mediaPlaying&&!mediaLine.empty()){
+            ULONGLONG focusNow=GetTickCount64();
+            if(shell.focusDeadlineMs>focusNow){
+                unsigned long long rem=(shell.focusDeadlineMs-focusNow+999ULL)/1000ULL;
+                unsigned long long mm=rem/60ULL,ss=rem%60ULL;
+                pillState=L"focus";
+                pillLabel=L"专注 "+std::to_wstring(mm)+L":"+(ss<10?L"0":L"")+std::to_wstring(ss);
+                pillW=std::clamp(std::ceil(24.f+MeasureToolbarText(pillLabel,iconSize*.8f)+18.f),98.f,152.f);
+            }else if(mediaPlaying&&!mediaLine.empty()){
                 pillState=L"media";pillLabel=mediaLine;
                 pillW=std::clamp(std::ceil(30.f+MeasureToolbarText(pillLabel,iconSize*.8f)+28.f),116.f,224.f);
             }else if(unreadCount>0){
                 pillState=L"notify";pillLabel=std::to_wstring(unreadCount)+L" 条通知";
                 pillW=std::clamp(std::ceil(24.f+MeasureToolbarText(pillLabel,iconSize*.8f)+18.f),96.f,160.f);
             }
-            bool showSplitBadge=(pillState==L"media"&&unreadCount>0);
+            bool showSplitBadge=((pillState==L"media"||pillState==L"focus")&&unreadCount>0);
             float pillLeft=(width-pillW)*0.5f,pillRight=pillLeft+pillW;
             if(showSplitBadge){
                 std::wstring badgeText=unreadCount>99?L"99+":std::to_wstring(unreadCount);
@@ -2454,6 +2489,10 @@ inline void NativeBar::Activate(int index)
         }
     }
     if(!dock&&index>=0&&index<static_cast<int>(rows.size())&&(rows[index].control==L"dynamic-pill"||rows[index].control==L"dynamic-pill-badge")){
+        if(rows[index].control==L"dynamic-pill"&&Str(entries[index],L"pillState")==L"focus"){
+            shell.ToggleFocus();
+            return;
+        }
         JsonObject command,req;
         Put(command,L"id",std::wstring(L""));
         bool openMedia=rows[index].control==L"dynamic-pill"&&Str(entries[index],L"pillState")==L"media";
@@ -3042,6 +3081,7 @@ inline LRESULT NativeBar::HandleMessage(HWND window,UINT message,WPARAM w,LPARAM
             if(w==DockPointerTimer){self->TickDockPointer();return 0;}
             if(w==NativeToolbarContrast::Timer){self->SampleToolbarContrast();return 0;}
             if(w==105){POINT point{};GetCursorPos(&point);bool keep=self->PointerKeepsOpen(point);self->WatchEdgePointer(point);if(!keep)self->ScheduleHide();return 0;}
+            if(w==108){self->shell.TickFocus();return 0;}
             if(w==DockPreviewTimer){KillTimer(window,DockPreviewTimer);if(self->menuOpen&&!self->shell.ClickPreviewOpen(self)){if(self->shell.PreviewHasCursor())SetTimer(window,DockPreviewTimer,200,nullptr);else self->shell.HidePreview(self);}return 0;}
             if(w==DockBodyTimer){self->ResetDockBodyMotion();return 0;}
             if(w==102){KillTimer(window,102);if(self->barDrag)self->shell.PreviewToolbarOrder(*self,self->dragOrder);return 0;}

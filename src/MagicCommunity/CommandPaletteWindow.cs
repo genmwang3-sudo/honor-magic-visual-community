@@ -1312,6 +1312,11 @@ internal sealed class CommandPaletteWindow : CommunityWindow
                             controller.SetStatus(outcome?.Summary ?? "内存清理已完成。");
                         });
                         break;
+                    case "focus-timer":
+                        Dismiss();
+                        controller.DynamicPillFocus?.Invoke("toggle", 25);
+                        controller.SetStatus("已切换灵动岛 25 分钟番茄专注。");
+                        break;
                     default:
                         Dismiss();
                         controller.OpenSettingsPage?.Invoke(null);
