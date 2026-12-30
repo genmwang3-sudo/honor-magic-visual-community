@@ -42,7 +42,7 @@ $files=if($manifest.payloadFormat -ceq 'directory'){$manifest.payloadFiles}else{
     Get-ChildItem -LiteralPath $stage -File -Recurse|ForEach-Object {@{path=$_.FullName.Substring($stage.Length+1).Replace('\','/');bytes=$_.Length;sha256=(Get-FileHash -LiteralPath $_.FullName).Hash}}
 }
 $installerSources=@(Get-MagicInstallerSources $root)
-$inventory=Write-MagicInstallInventory -Files $files -InstallerSources $installerSources -OutputDirectory $out
+$inventory=Write-MagicInstallInventory -Files $files -InstallerSources $installerSources -OutputDirectory $out -StageDirectory $stage
 # This add-on is intentionally separate from the required desktop inventory.
 # Reject unreviewed input even if a caller pre-populated the base payload.
 if(Test-Path -LiteralPath (Join-Path $stage 'MagicExplorer')){throw 'Explorer is a reserved versioned add-on path'}

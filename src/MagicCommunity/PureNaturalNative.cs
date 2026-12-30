@@ -88,8 +88,47 @@ internal static class PureNaturalNative
         return new CleanResult(true, before, after, privileges, purgeStatus, emptyStatus);
     }
 
+    private static readonly HashSet<string> ProtectedFreezeProcessNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "MagicSystemNative",
+        "MagicDesktopComposition",
+        "MagicDesktopGuard",
+        "MagicTaskbarGuard",
+        "MagicWindowAction",
+        "MagicMemoryService",
+        "MagicEarlyStartupService",
+        "MagicNotificationPermission",
+        "MagicNativeEntry",
+        "MagicMonitorPlugin",
+        "MagicAiQuotaPlugin",
+        "BiliDynamicCardService",
+        "node",
+        "conhost"
+    };
+
+    internal static bool IsProtectedFreezeProcess(string? imageName)
+    {
+        if (string.IsNullOrWhiteSpace(imageName)) return true;
+        string name = System.IO.Path.GetFileNameWithoutExtension(imageName.Trim());
+        return string.IsNullOrEmpty(name) || ProtectedFreezeProcessNames.Contains(name);
+    }
+
+    private static string? ProcessImageName(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return process.ProcessName;
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return null;
+        }
+    }
+
     internal static bool Suspend(int pid)
     {
+        if (IsProtectedFreezeProcess(ProcessImageName(pid))) return false;
         IntPtr handle = OpenProcess(ProcessSuspendResume, false, pid);
         if (handle == IntPtr.Zero) return false;
         try { return NtSuspendProcess(handle) == 0; }
@@ -118,6 +157,27 @@ internal static class PureNaturalNative
             do
             {
                 if (entry.ParentProcessId == parentPid && entry.ProcessId != parentPid && result.Count < 32)
+                    result.Add((int)entry.ProcessId);
+            } while (Process32NextW(snapshot, ref entry));
+        }
+        finally { CloseHandle(snapshot); }
+        return result;
+    }
+
+    // Direct non-core child processes eligible for optional suspend.
+    internal static IReadOnlyList<int> FreezableChildren(int parentPid)
+    {
+        var result = new List<int>();
+        IntPtr snapshot = CreateToolhelp32Snapshot(Th32csSnapProcess, 0);
+        if (snapshot == IntPtr.Zero || snapshot == new IntPtr(-1)) return result;
+        try
+        {
+            var entry = new ProcessEntry32 { Size = (uint)Marshal.SizeOf<ProcessEntry32>() };
+            if (!Process32FirstW(snapshot, ref entry)) return result;
+            do
+            {
+                if (entry.ParentProcessId == parentPid && entry.ProcessId != parentPid &&
+                    !IsProtectedFreezeProcess(entry.ExeFile) && result.Count < 32)
                     result.Add((int)entry.ProcessId);
             } while (Process32NextW(snapshot, ref entry));
         }
