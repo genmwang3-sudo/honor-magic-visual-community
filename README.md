@@ -83,7 +83,7 @@
 
 | 社区贡献者 | 贡献方向 |
 | :--- | :--- |
-| <a href="https://github.com/genmwang3-sudo"><img src="https://avatars.githubusercontent.com/u/279712972?v=4&s=48" width="32" height="32" alt=""> genmwang3-sudo</a> | 基于社区版独立开发自定义分支，探索界面动效、插件扩展及性能优化。 [查看分支](https://github.com/genmwang3-sudo/honor-magic-visual-community) |
+| <a href="https://github.com/genmwang3-sudo"><img src="https://avatars.githubusercontent.com/u/279712972?v=4&s=48" width="32" height="32" alt=""> genmwang3-sudo</a> **共同开发者** | 基于社区版独立开发自定义分支，探索界面动效、插件扩展及性能优化。 [查看分支](https://github.com/genmwang3-sudo/honor-magic-visual-community) |
 
 此处为社区共建致谢。独立分支由各自作者维护，相关改动尚未合入本项目主线。
 
