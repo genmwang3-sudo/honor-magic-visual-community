@@ -265,6 +265,7 @@ void Window::UpdateCardClock()
 void Window::RefreshResourceCards()
 {
     if(foregroundFolder||sessionPaused||!IsWindowVisible(hwnd)||IsIconic(hwnd)||(app.model.desktopRuntime&&!desktopVisibility))return;
+    if(app.model.desktopRuntime&&MonitorCoveredByFullscreen())return;
     auto board=app.model.Find(boardId);
     if(!board)return;
     int statusCount=0,storageCount=0,memoryCleanCount=0;
@@ -306,6 +307,7 @@ void Window::DrawCards(bool resources,std::wstring const &filter,SYSTEMTIME cons
     if(GridEditing())return;
     if(!ProjectionReady())return;
     if(!hwnd||sessionPaused||!IsWindowVisible(hwnd)||IsIconic(hwnd)||(app.model.desktopRuntime&&desktopVisibility==false))return;
+    if(app.model.desktopRuntime&&MonitorCoveredByFullscreen())return;
     if(!desktopSurface||!desktopStamp.valid){Draw();return;}
     NativeRenderScope rendering(app.relay);if(!rendering){InvalidateRect(hwnd,nullptr,FALSE);return;}
     PaintReadyCards(resources,filter,tick);

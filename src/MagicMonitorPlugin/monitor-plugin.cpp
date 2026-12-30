@@ -756,6 +756,34 @@ HANDLE CreateCurrentUserPipe(std::wstring const& fullPipeName) {
     return pipe;
 }
 
+bool IsFullscreenBusy() {
+    QUERY_USER_NOTIFICATION_STATE state{};
+    if (SUCCEEDED(SHQueryUserNotificationState(&state)) &&
+        (state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE)) {
+        return true;
+    }
+    HWND fg = GetForegroundWindow();
+    if (!fg || !IsWindowVisible(fg) || IsIconic(fg)) return false;
+    wchar_t cls[80]{};
+    GetClassNameW(fg, cls, 80);
+    std::wstring_view name(cls);
+    if (name == L"Progman" || name == L"WorkerW" ||
+        name == L"Shell_TrayWnd" || name == L"Shell_SecondaryTrayWnd") return false;
+    LONG_PTR style = GetWindowLongPtrW(fg, GWL_STYLE);
+    if (IsZoomed(fg) && (style & WS_CAPTION) == WS_CAPTION) return false;
+    HMONITOR mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONULL);
+    if (!mon) return false;
+    MONITORINFO mi{sizeof(mi)};
+    if (!GetMonitorInfoW(mon, &mi)) return false;
+    RECT client{};
+    if (!GetClientRect(fg, &client)) return false;
+    MapWindowPoints(fg, nullptr, reinterpret_cast<POINT*>(&client), 2);
+    return client.left <= mi.rcMonitor.left + 2 &&
+           client.top <= mi.rcMonitor.top + 2 &&
+           client.right >= mi.rcMonitor.right - 2 &&
+           client.bottom >= mi.rcMonitor.bottom - 2;
+}
+
 int RunValidation() {
     if (FormatRate(0) != L"0K" || FormatRate(153600) != L"150K" ||
         FormatRate(2.0 * 1024.0 * 1024.0) != L"2.0M" ||
@@ -908,9 +936,18 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     MoveFileExW(manifestTmp.c_str(), manifestPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 
     std::thread sampler([&]() {
+        bool wasFullscreen = false;
         while (!stop.load()) {
-            for (int i = 0; i < 15 && !stop.load(); ++i) Sleep(100);
+            int sleepTicks = wasFullscreen ? 25 : 15;
+            for (int i = 0; i < sleepTicks && !stop.load(); ++i) Sleep(100);
             if (stop.load()) break;
+            if (IsFullscreenBusy()) {
+                wasFullscreen = true;
+                continue;
+            }
+            if (wasFullscreen) {
+                wasFullscreen = false;
+            }
             HardwareSnapshot snap = collector.Sample();
             {
                 std::lock_guard<std::mutex> lock(stateMutex);

@@ -823,6 +823,9 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
                     defaultValue: "Alt+Space",
                     save: value => preferences.CommandPaletteHotkey = value));
 
+            Row(paletteGroup, "全屏游戏时禁用浮窗快捷键", subtitle: "防止游戏内误触 Alt+Space 等快捷键切出全屏",
+                control: Toggle(preferences.SuppressHotkeysInFullscreen, v => preferences.SuppressHotkeysInFullscreen = v));
+
             Row(paletteGroup, "默认打开模式", subtitle: "按呼出快捷键时默认进入的视图",
                 control: SettingsChoice("settings-palette-default-mode", "默认打开模式",
                     [("launch", "快速启动"), ("clipboard", "剪贴板"), ("last", "记住上次")],

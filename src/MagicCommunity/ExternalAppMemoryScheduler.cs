@@ -73,6 +73,7 @@ internal sealed class ExternalAppMemoryScheduler : IDisposable
             // Consume this event when interaction/power blocks it. A later
             // provider publication may re-arm; never poll GetLastInputInfo.
             if(saver()){pending=null;State("power-saver");return;}
+            if(PureNaturalNative.IsFullscreenBusy()){pending=null;State("fullscreen");return;}
             if(!platform.UserIdle()){pending=null;State("waiting-user-idle");return;}
             try{
                 if(pending is {} active){

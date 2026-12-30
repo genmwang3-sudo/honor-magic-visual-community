@@ -1023,6 +1023,7 @@ struct Window
     D2D1_RECT_F FolderResizeAllocated() const;
     NativeFolderCover::Layout<D2D1_RECT_F> PreviewFolderCover(Tile const &,D2D1_RECT_F);
     bool FolderResizeOwns(std::wstring const &) const;
+    bool MonitorCoveredByFullscreen() const;
     void RequestFolderStyle(JsonObject const &,Tile const &);
     void EndFolderStyleMotion();
     void EndFolderResize(bool save);

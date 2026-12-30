@@ -125,13 +125,21 @@ internal static class MemoryServiceClient
             return false;
         }
         string escaped = exe.Replace("'", "''");
+        // PowerShell 5.1 strips the quotes when it passes ('"'+$exe+'"') to sc.exe, so the
+        // service path under Program Files would be stored unquoted. Build the arguments
+        // as a raw command line from char codes; the script itself stays free of quotes.
         string script =
             "$ErrorActionPreference='Stop';" +
+            "$q=[char]34;$bs=[char]92;" +
             $"$exe='{escaped}';" +
             $"if(Get-Service -Name '{ServiceName}' -ErrorAction SilentlyContinue){{" +
             $"sc.exe stop {ServiceName} 2>$null|Out-Null;Start-Sleep -Milliseconds 500;" +
-            $"sc.exe config {ServiceName} binPath= ('\"'+$exe+'\"') start= auto|Out-Null" +
-            $"}}else{{New-Service -Name '{ServiceName}' -BinaryPathName ('\"'+$exe+'\"') -DisplayName 'Magic Community Memory Service' -StartupType Automatic|Out-Null}};" +
+            "$p=[Diagnostics.ProcessStartInfo]::new((Join-Path ([Environment]::GetFolderPath('System')) 'sc.exe'));" +
+            "$p.UseShellExecute=$false;$p.CreateNoWindow=$true;" +
+            $"$p.Arguments='config {ServiceName} binPath= '+$q+$bs+$q+$exe+$bs+$q+$q+' start= auto';" +
+            "$r=[Diagnostics.Process]::Start($p);if(-not $r.WaitForExit(15000)){throw 'sc.exe config timed out'};" +
+            "if($r.ExitCode -ne 0){throw ('sc.exe config failed with exit code '+$r.ExitCode)}" +
+            $"}}else{{New-Service -Name '{ServiceName}' -BinaryPathName ($q+$exe+$q) -DisplayName 'Magic Community Memory Service' -StartupType Automatic|Out-Null}};" +
             $"Start-Service -Name '{ServiceName}'";
         try
         {

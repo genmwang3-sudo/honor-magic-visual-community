@@ -1,4 +1,4 @@
-﻿param([ValidateSet('ValidateDestination','ChooseDestination','Check','PrepareDestination','Secure','PrepareUser','ScanCommon','SyncUser','SyncCommon','RemoveUserData','RemoveLogonTasks','CheckUninstall','RetireStartTaps','RollbackStartTaps','VerifyEarlyStartup','RemoveEarlyStartup')][string]$Mode='Check',[string]$Version,[string]$ExpectedInstallRoot,[string]$PayloadManifest,[string]$InventoryHash,[switch]$Quiet)
+﻿param([ValidateSet('ValidateDestination','ChooseDestination','Check','PrepareDestination','Secure','PrepareUser','ScanCommon','SyncUser','SyncCommon','RemoveUserData','RemoveLogonTasks','CheckUninstall','RetireStartTaps','RollbackStartTaps','VerifyEarlyStartup','RemoveEarlyStartup','SyncMemoryService')][string]$Mode='Check',[string]$Version,[string]$ExpectedInstallRoot,[string]$PayloadManifest,[string]$InventoryHash,[switch]$Quiet)
 $ErrorActionPreference='Stop'
 $chooseDestination=$Mode -eq 'ChooseDestination'
 if($chooseDestination){$Mode='ValidateDestination'}
@@ -35,6 +35,42 @@ function Stop-MagicCustomRuntime([string]$Target,[switch]$CurrentSessionOnly) {
             }catch{}
         }
     }
+}
+function Sync-MagicMemoryService([string]$Target) {
+    $exe=Join-Path $Target 'MagicMemoryService.exe'
+    if(!(Test-Path -LiteralPath $exe)){return}
+    if(((Get-Item -LiteralPath $exe).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw '内存服务可执行文件含链接，已停止同步。'}
+    $svc=Get-Service -Name 'MagicCommunityMemoryService' -ErrorAction SilentlyContinue
+    if($svc){
+        if($svc.Status -ne 'Stopped'){
+            Stop-Service -Name 'MagicCommunityMemoryService' -Force -ErrorAction SilentlyContinue
+            sc.exe stop MagicCommunityMemoryService 2>$null | Out-Null
+            $deadline=[Diagnostics.Stopwatch]::StartNew()
+            while($deadline.ElapsedMilliseconds -lt 5000){
+                $svc=Get-Service -Name 'MagicCommunityMemoryService' -ErrorAction SilentlyContinue
+                if(-not $svc -or $svc.Status -eq 'Stopped'){break}
+                Start-Sleep -Milliseconds 200
+            }
+        }
+        # PowerShell 5.1 strips the quotes when it passes ('"'+$exe+'"') to sc.exe, so the
+        # path under Program Files would be stored unquoted. Hand sc.exe the raw command line.
+        $config=[Diagnostics.ProcessStartInfo]::new((Join-Path ([Environment]::GetFolderPath('System')) 'sc.exe'))
+        $config.Arguments='config MagicCommunityMemoryService binPath= "\"'+$exe+'\"" start= auto'
+        $config.UseShellExecute=$false;$config.CreateNoWindow=$true
+        $process=[Diagnostics.Process]::Start($config)
+        if(-not $process.WaitForExit(15000)){throw '内存服务启动路径更新超时。'}
+        if($process.ExitCode -ne 0){throw ('内存服务启动路径更新失败（sc.exe 退出码 '+$process.ExitCode+'）。')}
+    }else{
+        New-Service -Name 'MagicCommunityMemoryService' -BinaryPathName ('"'+$exe+'"') -DisplayName 'Magic Community Memory Service' -StartupType Automatic | Out-Null
+    }
+    Start-Service -Name 'MagicCommunityMemoryService'
+    $deadline=[Diagnostics.Stopwatch]::StartNew()
+    while($deadline.ElapsedMilliseconds -lt 5000){
+        $svc=Get-Service -Name 'MagicCommunityMemoryService' -ErrorAction SilentlyContinue
+        if($svc -and $svc.Status -eq 'Running'){return}
+        Start-Sleep -Milliseconds 200
+    }
+    throw '内存服务未能启动。'
 }
 try {
     Assert-MagicInstallTarget $ExpectedInstallRoot
@@ -74,6 +110,12 @@ try {
     if($Mode -eq 'ScanCommon'){exit (64 + (Get-MagicShortcutMask @(Get-MagicOwnedShortcuts (Get-MagicShortcutFolders -Common))))}
     if($Mode -eq 'SyncUser'){Sync-MagicOwnedShortcuts (Get-MagicShortcutFolders);exit 0}
     if($Mode -eq 'SyncCommon'){Sync-MagicOwnedShortcuts (Get-MagicShortcutFolders -Common) -Common;exit 0}
+    if($Mode -eq 'SyncMemoryService'){
+        $null=@(Assert-MagicInstallAncestors $target)
+        $null=Assert-MagicExistingInstall $target $Version
+        Sync-MagicMemoryService $target
+        exit 0
+    }
     if($Mode -eq 'RemoveLogonTasks'){
         Assert-MagicInstalledStopped
         Remove-MagicLogonTasks $target

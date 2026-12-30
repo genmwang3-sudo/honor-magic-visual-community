@@ -94,7 +94,6 @@ Name: "{commondesktop}\{code:DesktopShortcut}"; Filename: "{app}\MagicNativeEntr
 [Registry]
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "MagicCommunityDesktop"; ValueData: """{app}\MagicNativeEntry.exe"" --logon"; Flags: uninsdeletevalue
 [Run]
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; WorkingDir: "{app}"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command ""$exe=Join-Path (Get-Location).ProviderPath 'MagicMemoryService.exe'; if (Test-Path -LiteralPath $exe) {{ if (Get-Service -Name 'MagicCommunityMemoryService' -ErrorAction SilentlyContinue) {{ sc.exe stop MagicCommunityMemoryService 2>$null | Out-Null; Start-Sleep -Milliseconds 500; sc.exe config MagicCommunityMemoryService binPath= ('""'+$exe+'""') start= auto | Out-Null } else {{ New-Service -Name 'MagicCommunityMemoryService' -BinaryPathName ('""'+$exe+'""') -DisplayName 'Magic Community Memory Service' -StartupType Automatic | Out-Null }; Start-Service -Name 'MagicCommunityMemoryService' -ErrorAction SilentlyContinue }"""; Flags: runhidden waituntilterminated; Check: CanLaunchDesktop
 Filename: "{app}\MagicNativeEntry.exe"; Description: "进入 Magic 视界社区版（首次运行选择数据目录）"; Flags: postinstall skipifsilent nowait runasoriginaluser; Check: CanLaunchDesktop
 [UninstallRun]
 Filename: "{sys}\sc.exe"; Parameters: "stop MagicCommunityMemoryService"; Flags: runhidden waituntilterminated; RunOnceId: "MagicCommunity.MemoryService.Stop"
@@ -160,7 +159,7 @@ begin
   { Directory validation runs only in Setup. WizardSilent is unavailable during uninstall. }
   if Mode = 'ValidateDestination' then
     if WizardSilent then Params := Params + ' -Quiet';
-  if Mode = 'RemoveLogonTasks' then Params := Params + ' -Quiet';
+  if (Mode = 'RemoveLogonTasks') or (Mode = 'SyncMemoryService') then Params := Params + ' -Quiet';
   ProgramPath := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
   Log('Maintenance helper: mode=' + Mode + ', expected target=' + ExpandConstant('{app}') + ', host=' + ProgramPath + ', original user=' + IntToStr(Ord(Original)));
   if Original then Result := ExecAsOriginalUser(ProgramPath, Params, '', SW_HIDE, ewWaitUntilTerminated, Code)
@@ -316,7 +315,7 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var Code: Integer; Gate: String;
 begin
   Gate := ExpandConstant('{tmp}\Win32Install.ps1');
-#if (ReleaseVersion == "0.8.1.5") || (ReleaseVersion == "0.8.2") || (ReleaseVersion == "0.8.2.2") || (ReleaseVersion == "0.8.2.3") || (ReleaseVersion == "0.8.2.4") || (ReleaseVersion == "0.8.2.5") || (ReleaseVersion == "0.8.2.6") || (ReleaseVersion == "0.8.2.7")
+#if (ReleaseVersion == "0.8.1.5") || (ReleaseVersion == "0.8.2") || (ReleaseVersion == "0.8.2.2") || (ReleaseVersion == "0.8.2.3") || (ReleaseVersion == "0.8.2.4") || (ReleaseVersion == "0.8.2.5") || (ReleaseVersion == "0.8.2.6") || (ReleaseVersion == "0.8.2.7") || (ReleaseVersion == "0.8.2.8") || (ReleaseVersion == "0.8.2.9")
   if (CurStep = ssDone) and InstallationVerified then
     RetireR4Images(ExpandConstant('{app}'));
 #endif
@@ -337,6 +336,8 @@ begin
 #endif
     InstallationVerified := True;
     ReleaseMaintenance;
+    if not RunGate(Gate, 'SyncMemoryService', False, Code) then
+      Log('Memory service sync did not complete, code=' + IntToStr(Code));
     if ExecAsOriginalUser(ExpandConstant('{app}\MagicNativeEntry.exe'), '--migrate-startup-task',
       ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) then
       Log('Current account startup migration result: ' + IntToStr(Code))
