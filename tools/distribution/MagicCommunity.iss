@@ -40,6 +40,9 @@ Compression=lzma2/ultra
 #else
 Compression=lzma2/fast
 #endif
+#ifdef InstallerInfoBefore
+InfoBeforeFile={#InstallerInfoBefore}
+#endif
 SolidCompression=yes
 CloseApplications=no
 RestartApplications=no

@@ -11,7 +11,7 @@ namespace MagicCommunity;
 
 internal sealed class WhatsNewWindow : CommunityWindow
 {
-    internal const string CurrentReleaseId = "0.8.2-r3-custom.3";
+    internal const string CurrentReleaseId = "0.8.2-r3-custom.8";
     private static WhatsNewWindow? active;
 
     private readonly AppController controller;
@@ -180,10 +180,10 @@ internal sealed class WhatsNewWindow : CommunityWindow
         // Feature cards
         var items = new (string Icon, string Title, string Detail, string ActionLabel, string Page)[]
         {
-            ("layout-grid", "小组件磁吸融合卡片组", "拖动独立小组件靠近另一张出现蓝色光晕后松手自动融合，滚轮/右键切换或拆出", "去桌面", "桌面"),
-            ("palette", "灵动岛贴顶刘海 & 番茄专注", "支持悬浮胶囊与贴顶刘海双形态，Alt+Space 输入「番茄专注」即可在顶部倒计时", "去外观", "外观"),
-            ("search", "QuickLook 空格预览 & Spotlight", "桌面选中文件按 Space 零锁秒开预览；Alt+Space 支持本地文件/Everything/网页搜索", "去桌面", "桌面"),
-            ("sliders-horizontal", "剪贴板保留策略 & 设置预设卡", "新增保留时长、频次排序、按类型记录、外观一键风格预设与 Dock 置顶列表", "去外观", "外观")
+            ("palette", "全屏游戏免打扰 & 顶栏自适应融合", "修复全屏游戏弹出与掉帧，全屏自动暂停后台采样并禁用浮窗热键；最大化窗口顶栏全宽无缝融合", "去桌面", "桌面"),
+            ("sliders-horizontal", "内存治理服务自动同步 & 防误冻保护", "覆盖安装自动更新并重启内存治理服务，核心运行时进程永久防误冻，全屏自动避让", "去省电", "省电"),
+            ("layout-grid", "磁吸卡片组 & 动态灵动岛", "小组件靠近自动磁吸融合、滚轮/右键切换；支持悬浮胶囊/贴顶刘海、番茄专注与媒体/通知联动", "去外观", "外观"),
+            ("search", "统一命令浮窗、剪贴板 & QuickLook", "Alt+Space 快速启动与本地/网页搜索，Alt+V 剪贴板历史（含图片修复），Space 空格秒开预览", "去桌面", "桌面")
         };
 
         foreach (var item in items)

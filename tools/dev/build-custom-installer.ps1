@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+(\.\d+)?$')][string]$ReleaseVersion,
     [Parameter(Mandatory)][string]$ProductDisplayVersion,
     [switch]$SyncReleaseBinaries,
-    [switch]$PruneStaleTaps
+    [switch]$PruneStaleTaps,
+    [string]$InfoBeforeFile
 )
 $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
@@ -115,7 +116,16 @@ $localIss=Join-Path $out 'MagicCommunity-local.iss'
 
 # 8. Compile headless with Inno Setup.
 $compileLog=Join-Path $out 'compile.log'
-& $Compiler '/DMagicReleaseUltra32' ('/DInstallFilesHash='+$inventory.sha256) ('/DPayload='+$stage) ('/DOutput='+$out) ('/DReleaseVersion='+$ReleaseVersion) ('/DProductDisplayVersion='+$ProductDisplayVersion) '/DInstallerSuffix=' $localIss *> $compileLog
+$isccArgs=@('/DMagicReleaseUltra32',('/DInstallFilesHash='+$inventory.sha256),('/DPayload='+$stage),('/DOutput='+$out),('/DReleaseVersion='+$ReleaseVersion),('/DProductDisplayVersion='+$ProductDisplayVersion),'/DInstallerSuffix=')
+if($InfoBeforeFile){
+    $infoPath=[IO.Path]::GetFullPath($InfoBeforeFile)
+    if(-not (Test-Path -LiteralPath $infoPath -PathType Leaf)){
+        throw ('InfoBeforeFile not found: '+$infoPath)
+    }
+    $isccArgs+=('/DInstallerInfoBefore='+$infoPath)
+}
+$isccArgs+=$localIss
+& $Compiler @isccArgs *> $compileLog
 if($LASTEXITCODE -ne 0){
     Get-Content -LiteralPath $compileLog -Tail 30 | Out-Host
     throw ('ISCC failed with exit code '+$LASTEXITCODE)
