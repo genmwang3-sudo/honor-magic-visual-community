@@ -320,6 +320,10 @@ internal sealed class CommandPaletteHost : IDisposable
         };
     }
 
+    internal static bool ShouldSuppressHotkeyInFullscreen(string root, Func<bool>? fullscreenProbe = null) =>
+        CommunityPreferences.Load(root).SuppressHotkeysInFullscreen &&
+        (fullscreenProbe ?? PureNaturalNative.IsFullscreenBusy)();
+
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (msg == 0x0312 && !disposed)
@@ -329,6 +333,11 @@ internal sealed class CommandPaletteHost : IDisposable
             if (id is HotkeyLaunchId or HotkeyClipboardId)
             {
                 handled = true;
+                if (ShouldSuppressHotkeyInFullscreen(controller.Root))
+                {
+                    controller.Log("command_palette_hotkey_suppressed_fullscreen", new { id, mode = explicitMode?.ToString() ?? "default" });
+                    return IntPtr.Zero;
+                }
                 IntPtr fg = GetForegroundWindow();
                 long triggeredAt = System.Diagnostics.Stopwatch.GetTimestamp();
                 controller.Log("command_palette_hotkey_triggered", new
@@ -650,6 +659,56 @@ internal sealed class CommandPaletteHost : IDisposable
                     QuickLookWindow.IsTextExtension(".md") &&
                     QuickLookWindow.IsTextExtension(".cs") &&
                     !QuickLookWindow.IsTextExtension(".exe"));
+            }
+
+            // 19. Fullscreen borderless vs maximized detection
+            {
+                var mon = new PureNaturalNative.NativeRect { Left = 0, Top = 0, Right = 2560, Bottom = 1440 };
+                var borderless = new PureNaturalNative.NativeRect { Left = 0, Top = 0, Right = 2560, Bottom = 1440 };
+                var partial = new PureNaturalNative.NativeRect { Left = 100, Top = 100, Right = 2000, Bottom = 1200 };
+                Check("fullscreen_covers_monitor_borderless_vs_maximized",
+                    PureNaturalNative.CoversMonitor(borderless, mon, maximizedWithFrame: false) &&
+                    !PureNaturalNative.CoversMonitor(borderless, mon, maximizedWithFrame: true) &&
+                    !PureNaturalNative.CoversMonitor(partial, mon, maximizedWithFrame: false));
+            }
+
+            // 20. Fullscreen hotkey suppression default & toggle
+            {
+                string hkRoot = Path.Combine(temp, "hk-root");
+                Directory.CreateDirectory(Path.Combine(hkRoot, "data"));
+                bool defaultOn = new CommunityPreferences().SuppressHotkeysInFullscreen;
+                StateStore.AtomicWrite(Path.Combine(hkRoot, CommunityPreferences.RelativePath),
+                    System.Text.Json.JsonSerializer.Serialize(new CommunityPreferences { SuppressHotkeysInFullscreen = true }), null);
+                bool onSuppress = ShouldSuppressHotkeyInFullscreen(hkRoot, () => true);
+                bool onNoFs = ShouldSuppressHotkeyInFullscreen(hkRoot, () => false);
+                StateStore.AtomicWrite(Path.Combine(hkRoot, CommunityPreferences.RelativePath),
+                    System.Text.Json.JsonSerializer.Serialize(new CommunityPreferences { SuppressHotkeysInFullscreen = false }), null);
+                bool offNoSuppress = ShouldSuppressHotkeyInFullscreen(hkRoot, () => true);
+                Check("fullscreen_hotkey_suppression_default_and_toggle",
+                    defaultOn && onSuppress && !onNoFs && !offNoSuppress);
+            }
+
+            // 21. Fullscreen card data pauses and resumes
+            {
+                bool simulatedFs = true;
+                int emitted = 0;
+                using var cardData = new CompositionCardData(
+                    _ => Interlocked.Increment(ref emitted),
+                    null,
+                    () => new TemperatureReading(null, "", ""),
+                    () => null,
+                    () => 0,
+                    () => simulatedFs);
+                cardData.Demand(["system.status"]);
+                Thread.Sleep(250);
+                int whileFs = Volatile.Read(ref emitted);
+                simulatedFs = false;
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                while (Volatile.Read(ref emitted) == 0 && sw.ElapsedMilliseconds < 3200)
+                    Thread.Sleep(100);
+                int afterFs = Volatile.Read(ref emitted);
+                cardData.Demand([]);
+                Check("fullscreen_card_data_pauses_and_resumes", whileFs == 0 && afterFs > 0);
             }
 
             return new { allPass, checks };

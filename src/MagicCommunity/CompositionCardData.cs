@@ -14,15 +14,16 @@ internal sealed partial class CompositionCardData : IDisposable
     private ulong oldIdle,oldKernel,oldUser;
     private IntPtr query,counter;
     private readonly Func<JsonElement>? readSystemSample;
+    private readonly Func<bool> isFullscreen;
     public CompositionCardData(Action<object> emit, Func<JsonElement>? readSystemSample=null)
     {
-        this.emit=emit;this.readSystemSample=readSystemSample;
+        this.emit=emit;this.readSystemSample=readSystemSample;isFullscreen=PureNaturalNative.IsFullscreenBusy;
     }
     // Linked isolated tests exercise the same demand loop without hardware,
     // WMI publishers or driver calls. Production always uses the constructor above.
     internal CompositionCardData(Action<object> emit, Func<JsonElement>? readSystemSample,
-        Func<TemperatureReading> cpu, Func<double?> gpu, Func<long> clock) : this(emit, readSystemSample)
-    { cpuSensor=new(cpu,clock);gpuSensor=new(gpu,clock); }
+        Func<TemperatureReading> cpu, Func<double?> gpu, Func<long> clock, Func<bool>? isFullscreen=null) : this(emit, readSystemSample)
+    { cpuSensor=new(cpu,clock);gpuSensor=new(gpu,clock);if(isFullscreen is not null)this.isFullscreen=isFullscreen; }
     private static double? Percentage(JsonElement value,string key) =>
         value.ValueKind==JsonValueKind.Object && value.TryGetProperty(key,out var item) &&
         item.ValueKind==JsonValueKind.Number && item.TryGetDouble(out var n) && double.IsFinite(n) && n is >=0 and <=100 ? n : null;
@@ -49,6 +50,7 @@ internal sealed partial class CompositionCardData : IDisposable
         try{
             using var timer=new PeriodicTimer(TimeSpan.FromSeconds(2));
             do{
+                if(isFullscreen()){CloseGpu();continue;}
                 try{var value=await Task.Run(Sample,token);if(!token.IsCancellationRequested)emit(value);}
                 catch(OperationCanceledException){throw;}
                 catch(Exception error)when(error is not OutOfMemoryException){if(!token.IsCancellationRequested)emit(new{available=false});}

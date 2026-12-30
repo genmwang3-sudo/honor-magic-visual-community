@@ -539,11 +539,12 @@ struct NativeBar : NativePopup
     bool WindowIsFullscreen(HWND window, RECT screen) const {
         return magic::shell::WindowCoversMonitor(window, screen, window == fullscreenNoticeOwner);
     }
-    bool ForegroundFullscreen(){
+    bool ForegroundFullscreen(RECT const *areaHint=nullptr){
         if (HeldForWindowsStart()) return false;
         HWND window=GetForegroundWindow();
         DWORD pid=0;GetWindowThreadProcessId(window,&pid);
-        auto monitor=MonitorFromRect(&full,MONITOR_DEFAULTTONEAREST);
+        RECT ref=areaHint?*areaHint:full;
+        auto monitor=MonitorFromRect(&ref,MONITOR_DEFAULTTONEAREST);
         MONITORINFO info{sizeof(info)};
         if(!GetMonitorInfoW(monitor,&info))return false;
         if(!window||pid==GetCurrentProcessId()||pid==static_cast<DWORD>(Num(data,L"hostPid"))){
@@ -557,6 +558,13 @@ struct NativeBar : NativePopup
         if(!pid||!wcscmp(name,L"Progman")||!wcscmp(name,L"WorkerW")||
            !wcscmp(name,L"Shell_TrayWnd")||!wcscmp(name,L"Shell_SecondaryTrayWnd")){
             fullscreenWindow=nullptr;return false;
+        }
+        if(NativeExclusiveFullscreenActive()){
+            auto fgMonitor=window?MonitorFromWindow(window,MONITOR_DEFAULTTONULL):nullptr;
+            if((!fgMonitor&&primary)||fgMonitor==monitor){
+                fullscreenWindow=window;
+                return true;
+            }
         }
         fullscreenWindow=magic::shell::FullscreenOwnerWindow(window,info.rcMonitor,fullscreenNoticeOwner);
         return fullscreenWindow!=nullptr;
@@ -1654,8 +1662,10 @@ inline void NativeBar::Update(JsonObject const &snapshot, JsonObject const &scre
     auto next=NativeBarSizing::Place(area,dock,side,std::max(1,static_cast<int>(std::lround(w*scale))),
         std::max(1,static_cast<int>(std::lround(h*scale))),margin);
     RECT previous=full;
-    bool requestChanged=memcmp(&requestedBar,&next,sizeof(next))!=0;
-    requestedBar=next;full=next;
+    LONG desiredInset=dock?NativeBarSizing::DockBottomInset(area,next):sizing.Reservation();
+    RECT desiredReserve{left,bottomBar?bottom-desiredInset:top,right,bottomBar?bottom:top+desiredInset};
+    bool requestChanged=memcmp(&requestedBar,&desiredReserve,sizeof(desiredReserve))!=0;
+    requestedBar=desiredReserve;full=next;
     Create();if(dock&&!existed)dockEnterPending=true;
     if(dock&&existed&&!edge&&!barDrag&&(previousWidth!=width||previousHeight!=height||previousDpi!=dpi))
         PrepareDockReflow((previous.right-previous.left)*96.f/dpi,(previous.bottom-previous.top)*96.f/dpi,previous,previousDpi/dpi);
@@ -1667,6 +1677,24 @@ inline void NativeBar::Update(JsonObject const &snapshot, JsonObject const &scre
     const bool autoHide=ToolbarAutoHide();
     bool pinnedBottom=dock&&side==L"Bottom"&&!app.model.synthetic&&monitorDockPinned;
     bool reserve=!Bool(snapshot,L"preview")&&(pinnedBottom||(!dock&&!autoHide&&Str(settings,L"hideMode")==L"Never"));
+    auto signalReady=[&]{
+        if(!notifyReady||readyNotified)return;
+        JsonObject request;
+        Put(request,L"op",std::wstring(L"shell-ready"));
+        Put(request,L"window",static_cast<double>(reinterpret_cast<UINT_PTR>(hwnd)));
+        readyNotified=app.Request(request);
+    };
+    bool fullscreen=ForegroundFullscreen(&physical);
+    fullscreenSuppressed=fullscreen;
+    if(fullscreen){
+        if(shell.toast&&shell.toast->visible)shell.toast->Hide(false);
+        if(dock){SuppressFullscreen();signalReady();return;}
+        KillTimer(hwnd,91);KillTimer(hwnd,92);KillTimer(hwnd,93);hidePending=false;showPending=false;
+        HideBarTooltip();
+        HideForFullscreen();
+        signalReady();
+        return;
+    }
     if(!reserve)ReleaseAppBar();
     if(reserve){
         APPBARDATA bar{sizeof(bar)};bar.hWnd=hwnd;bar.uCallbackMessage=WM_APP+21;bar.uEdge=bottomBar?ABE_BOTTOM:ABE_TOP;
@@ -1675,8 +1703,8 @@ inline void NativeBar::Update(JsonObject const &snapshot, JsonObject const &scre
             positioningBar=true;reservationDirty=false;
             // Keep the work area stable during window drags. Changing the
             // reservation to align Snap UI also relayouts the desktop/apps.
-            LONG inset=dock?NativeBarSizing::DockBottomInset(area,next):sizing.Reservation();
-            bar.rc={left,bottomBar?bottom-inset:top,right,bottomBar?bottom:top+inset};
+            LONG inset=desiredInset;
+            bar.rc=desiredReserve;
             SHAppBarMessage(ABM_QUERYPOS,&bar);
             if(bottomBar)bar.rc.top=bar.rc.bottom-inset;else bar.rc.bottom=bar.rc.top+inset;
             if(added||memcmp(&reservedBar,&bar.rc,sizeof(bar.rc))!=0)SHAppBarMessage(ABM_SETPOS,&bar);
@@ -1687,13 +1715,6 @@ inline void NativeBar::Update(JsonObject const &snapshot, JsonObject const &scre
             else full={reservedBar.left+margin,reservedBar.top+margin,reservedBar.right-margin,reservedBar.top+margin+sizing.body};
         }
     }
-    auto signalReady=[&]{
-        if(!notifyReady||readyNotified)return;
-        JsonObject request;
-        Put(request,L"op",std::wstring(L"shell-ready"));
-        Put(request,L"window",static_cast<double>(reinterpret_cast<UINT_PTR>(hwnd)));
-        readyNotified=app.Request(request);
-    };
     if(taskbarSuppressed){RetractDock(true);signalReady();return;}
     bool moved=memcmp(&previous,&full,sizeof(full))!=0;
     if(occlusionAnimating&&(moved||!NativeFeedbackMotion(app.model)))FinishToolbarOcclusion();
@@ -1704,14 +1725,12 @@ inline void NativeBar::Update(JsonObject const &snapshot, JsonObject const &scre
         std::erase_if(attentionWindows,[&](long long id){return !live.contains(id)||id==focused;});if(mode!=L"UntilActivated")attentionWindows.clear();attentionReveal=mode==L"WhileFlashing"?flashing:mode==L"UntilActivated"&&!attentionWindows.empty();if(attentionReveal)Reveal();
     }
     bool desktopReveal=!dock&&surface&&wasCovered&&!toolbarCoveredByApplication&&(Bool(app.model.preferences,L"transparentToolbar")||FloatingIslandsPreferred());
-    bool fullscreen=ForegroundFullscreen();
     signalReady();
     if(gridSuppressed||sessionLocked)return;
     HWND foreground=GetForegroundWindow();DWORD foregroundPid=0;GetWindowThreadProcessId(foreground,&foregroundPid);
     wchar_t foregroundClass[80]{};GetClassNameW(foreground,foregroundClass,80);
     bool application=foregroundPid&&foregroundPid!=GetCurrentProcessId()&&foregroundPid!=static_cast<DWORD>(Num(data,L"hostPid"))&&
         wcscmp(foregroundClass,L"Progman")&&wcscmp(foregroundClass,L"WorkerW")&&wcscmp(foregroundClass,L"Shell_TrayWnd")&&wcscmp(foregroundClass,L"Shell_SecondaryTrayWnd");
-    fullscreenSuppressed=fullscreen;
     auto focused=snapshot.GetNamedObject(L"focused");
     RECT movingBounds{};bool intersects=application&&GetWindowRect(foreground,&movingBounds)&&movingBounds.left<full.right&&movingBounds.right>full.left&&movingBounds.top<full.bottom&&movingBounds.bottom>full.top;
     bool activeMove=shell.movingWindow==foreground||(shell.windowHooks.empty()&&Bool(snapshot,L"windowMoving")&&reinterpret_cast<HWND>(static_cast<INT_PTR>(Num(focused,L"hwnd")))==foreground);
@@ -1729,15 +1748,13 @@ inline void NativeBar::Update(JsonObject const &snapshot, JsonObject const &scre
     // Retain the real move owner until MoveSizeEnd instead of raising the bar
     // again merely because the foreground/point left the title-bar strip.
     bool moving=!dock&&NativeMoveYieldsBar(app.model.preferences,dragOnMonitor,!shell.windowHooks.empty(),intersects,activeMove);
-    if (fullscreen || (moving&&!startOverlay))
+    if (moving&&!startOverlay)
     {
-        if(fullscreen&&shell.toast&&shell.toast->visible)shell.toast->Hide(false);
-        if(dock){SuppressFullscreen();return;}
         KillTimer(hwnd,91);KillTimer(hwnd,92);KillTimer(hwnd,93);hidePending=false;showPending=false;
         HideBarTooltip();
         // Keep the existing reservation (if any) while dragging. Lower the
         // Bar to let the Snap UI receive input.
-        if(fullscreen)HideForFullscreen();else SetToolbarOccluded(true,true);
+        SetToolbarOccluded(true,true);
         return;
     }
     if(!dock&&toolbarOccluded)SetToolbarOccluded(false);
@@ -2923,6 +2940,7 @@ inline LRESULT NativeBar::HandleMessage(HWND window,UINT message,WPARAM w,LPARAM
             return 0;
         case WM_WINDOWPOSCHANGED:
             if(self->reserved&&!self->positioningBar){
+                if(self->fullscreenSuppressed||self->toolbarOccluded||NativeExclusiveFullscreenActive()||!IsWindowVisible(window))break;
                 // The resting Dock edge is the appbar position. Hover changes
                 // only the transparent envelope used by the rendered icons.
                 RECT rect=self->full;

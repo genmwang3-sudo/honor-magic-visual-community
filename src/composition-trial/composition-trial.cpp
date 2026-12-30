@@ -1008,6 +1008,22 @@ bool Window::EnsureRootSurface(SIZE extent,POINT origin)
     desktopStamp.valid=false;
     return true;
 }
+bool Window::MonitorCoveredByFullscreen() const
+{
+    if(!hwnd)return false;
+    auto selfMonitor=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
+    if(!selfMonitor)return false;
+    HWND fg=GetForegroundWindow();
+    if(NativeExclusiveFullscreenActive()){
+        auto fgMonitor=fg?MonitorFromWindow(fg,MONITOR_DEFAULTTONULL):nullptr;
+        if(fgMonitor==selfMonitor)return true;
+        if(!fgMonitor){
+            MONITORINFO mi{sizeof(mi)};
+            if(GetMonitorInfoW(selfMonitor,&mi)&&(mi.dwFlags&MONITORINFOF_PRIMARY))return true;
+        }
+    }
+    return fg&&magic::shell::FullscreenMonitor(fg)==selfMonitor;
+}
 void Window::SyncDesktopVisibility(bool shown,bool force)
 {
     if(foregroundFolder||!app.model.desktopRuntime||app.stopping||!hwnd)return;
@@ -2733,7 +2749,9 @@ LRESULT Window::Message(UINT m, WPARAM w, LPARAM l)
         if(w==104){KillTimer(hwnd,104);if(!sessionPaused&&!app.stopping)Register(false);return 0;}
         if(w==98){KillTimer(hwnd,98);if(!renameClickKey.empty()&&selected.size()==1&&selected.contains(renameClickKey)&&focusKey==renameClickKey&&!dragging)Rename();renameClickKey.clear();return 0;}
         if(w==97){if(hwnd)KillTimer(hwnd,97);auto fire=std::move(dragPageDwell);dragPageDwell={};if(fire)fire();return 0;}
-        if(w==73){if(app.model.todoData&&!Str(app.model.todoData,L"todayDate").empty()&&Str(app.model.todoData,L"todayDate")!=NativeTodoToday()){JsonObject r;Put(r,L"op",std::wstring(L"snapshot"));app.Request(r);}
+        if(w==73){
+            if(app.model.desktopRuntime&&MonitorCoveredByFullscreen()){SetTimer(hwnd,73,3000,nullptr);return 0;}
+            if(app.model.todoData&&!Str(app.model.todoData,L"todayDate").empty()&&Str(app.model.todoData,L"todayDate")!=NativeTodoToday()){JsonObject r;Put(r,L"op",std::wstring(L"snapshot"));app.Request(r);}
             SYSTEMTIME tick{};GetLocalTime(&tick);
             if(countdownDay&&countdownDay!=NativeActivityData::Day(tick))DrawCards(true,NativeActivity::Countdown);
             DrawCards(false,L"",&tick);UpdateCardClock();return 0;}break;

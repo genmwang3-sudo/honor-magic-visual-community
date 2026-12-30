@@ -237,6 +237,7 @@ inline void Window::ScheduleBilibiliRotation() {
     if(next!=MAXULONGLONG)SetTimer(hwnd,BilibiliRotateTimer,static_cast<UINT>(std::clamp<ULONGLONG>(next>now?next-now:1,1,7000)),nullptr);
 }
 inline void Window::TickBilibiliRotation() {
+    if(app.model.desktopRuntime&&MonitorCoveredByFullscreen()){ScheduleBilibiliRotation();return;}
     auto now=GetTickCount64();
     for(auto &[key,state]:bilibiliStates)if(state.rotateAt&&state.rotateAt<=now) {
         auto tile=Find(key);if(!tile)continue;

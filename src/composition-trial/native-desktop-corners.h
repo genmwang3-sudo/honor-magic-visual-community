@@ -37,9 +37,15 @@ class NativeDesktopCorners {
         if(runtime&&runtime->shell)for(auto const &[id,bar]:runtime->shell->bars)if(bar->fullscreenNoticeOwner==window){result.systemReported=true;break;}
         result.valid=result.client.right>result.client.left&&result.client.bottom>result.client.top;return result;
     }
+    static bool ExclusiveFullscreenActive(){
+        QUERY_USER_NOTIFICATION_STATE state{};
+        return SUCCEEDED(SHQueryUserNotificationState(&state))&&
+            (state==QUNS_RUNNING_D3D_FULL_SCREEN||state==QUNS_PRESENTATION_MODE);
+    }
     void Apply(Coverage const &coverage,bool raise){
+        bool exclusiveFullscreen=ExclusiveFullscreenActive();
         for(auto &corner:windows){
-            bool hidden=coverage.valid&&NativeTrueFullscreen(coverage.client,corner.monitor,coverage.framedMaximized,coverage.systemReported);
+            bool hidden=exclusiveFullscreen||(coverage.valid&&NativeTrueFullscreen(coverage.client,corner.monitor,coverage.framedMaximized,coverage.systemReported));
             int covered=0;
             if(!hidden&&corner.index>=0&&corner.index<2&&runtime&&runtime->shell)for(auto const &[id,bar]:runtime->shell->bars)covered=std::max(covered,bar->OwnedDesktopCornerRows(corner.monitor,corner.radius));
             if(covered!=corner.trim){

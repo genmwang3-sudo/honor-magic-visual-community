@@ -92,6 +92,7 @@ public sealed class CommunityPreferences
     public string CommandPaletteHotkey{get;set;}="Alt+Space";
     public string ClipboardDirectHotkey{get;set;}="Alt+V";
     public string CommandPaletteDefaultMode{get;set;}="launch";
+    public bool SuppressHotkeysInFullscreen{get;set;}=true;
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public string LastSeenWhatsNewVersion{get;set;}="";
     public bool FolderAnimations{get;set;}=true;

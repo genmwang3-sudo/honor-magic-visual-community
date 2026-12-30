@@ -143,7 +143,7 @@ internal static class PureNaturalNative
     {
         if (SHQueryUserNotificationState(out int state) != 0) return false;
         if (state is QunsRunningD3dFullScreen or QunsPresentationMode) return true;
-        return state == QunsBusy && ForegroundIsForeignFullscreen();
+        return ForegroundIsForeignFullscreen();
     }
 
     private static bool ForegroundIsForeignFullscreen()
@@ -155,8 +155,8 @@ internal static class PureNaturalNative
         if (pid == 0 || OwnedByProcessGroup((int)pid)) return false;
         var name = new System.Text.StringBuilder(64);
         GetClassNameW(window, name, name.Capacity);
-        // The native desktop and its wallpaper host cover the monitor but are no game.
-        if (name.ToString() is "Progman" or "WorkerW") return false;
+        // The native desktop, wallpaper host, and taskbar cover the monitor but are no game.
+        if (name.ToString() is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return false;
         long style = GetWindowLongPtr(window, GwlStyle).ToInt64();
         var monitor = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
         if (!GetMonitorInfoW(MonitorFromWindow(window, MonitorDefaultToNearest), ref monitor)) return false;

@@ -222,7 +222,7 @@ internal static class Program
                     isMounted = mounted;
                     overlayExpiring = activeOverlay is not null && DateTimeOffset.UtcNow >= overlayUntil;
                 }
-                if (isMounted) RefreshOnce();
+                if (isMounted && !IsFullscreenBusy()) RefreshOnce();
                 else if (overlayExpiring) PublishCurrent();
             }
         }
@@ -280,4 +280,68 @@ internal static class Program
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo { public int Size; public NativeRect Monitor; public NativeRect Work; public uint Flags; }
+
+    [DllImport("shell32.dll")]
+    private static extern int SHQueryUserNotificationState(out int state);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsZoomed(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassNameW(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hWnd, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MonitorInfo lpmi);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetClientRect(IntPtr hWnd, out NativeRect lpRect);
+
+    [DllImport("user32.dll")]
+    private static extern int MapWindowPoints(IntPtr hWndFrom, IntPtr hWndTo, ref NativeRect lpPoints, uint cPoints);
+
+    private static bool IsFullscreenBusy()
+    {
+        try
+        {
+            if (SHQueryUserNotificationState(out int state) == 0 && state is 3 or 4) return true;
+            IntPtr fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero || !IsWindowVisible(fg) || IsIconic(fg)) return false;
+            var sb = new StringBuilder(64);
+            GetClassNameW(fg, sb, sb.Capacity);
+            if (sb.ToString() is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return false;
+            long style = GetWindowLongPtr(fg, -16).ToInt64();
+            if (IsZoomed(fg) && ((style & 0x00C00000L) == 0x00C00000L || (style & 0x00040000L) != 0)) return false;
+            IntPtr mon = MonitorFromWindow(fg, 0);
+            if (mon == IntPtr.Zero) return false;
+            var mi = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+            if (!GetMonitorInfoW(mon, ref mi) || !GetClientRect(fg, out var client)) return false;
+            MapWindowPoints(fg, IntPtr.Zero, ref client, 2);
+            return client.Left <= mi.Monitor.Left + 2 &&
+                   client.Top <= mi.Monitor.Top + 2 &&
+                   client.Right >= mi.Monitor.Right - 2 &&
+                   client.Bottom >= mi.Monitor.Bottom - 2;
+        }
+        catch { return false; }
+    }
 }
