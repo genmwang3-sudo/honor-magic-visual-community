@@ -47,7 +47,8 @@ internal static class PureNaturalSchedulerTests
             var policy = new PureNaturalPolicy { OwnedProcessFreeze = true, OwnedFreezeIntervalMs = 60_000, FreezePids = [999_999] };
             using var scheduler = PureNaturalScheduler.Start(policy, Log, () => now,
                 () => new CleanResult(true, new MemorySample(1, 1), new MemorySample(1, 1), [], 0, 0),
-                () => [4242, 4243], pid => { suspended.Add(pid); return true; }, _ => true)!;
+                () => [4242, 4243], pid => { suspended.Add(pid); return true; }, _ => true,
+                lowPower: () => false, fullscreen: () => false, allChildren: () => [])!;
             scheduler.FreezeTick(1);
             Expect(suspended.SequenceEqual([4242, 4243]), "explicit foreign pid was not filtered: " + string.Join(",", suspended));
             Expect(scheduler.FrozenCount == 2, "frozen count mismatch");
@@ -59,7 +60,8 @@ internal static class PureNaturalSchedulerTests
             var policy = new PureNaturalPolicy { OwnedProcessFreeze = true, OwnedFreezeIntervalMs = 60_000 };
             var scheduler = PureNaturalScheduler.Start(policy, Log, () => now,
                 () => new CleanResult(true, new MemorySample(1, 1), new MemorySample(1, 1), [], 0, 0),
-                () => [5150, 5151], _ => true, pid => { resumed.Add(pid); return true; })!;
+                () => [5150, 5151], _ => true, pid => { resumed.Add(pid); return true; },
+                lowPower: () => false, fullscreen: () => false, allChildren: () => [])!;
             scheduler.FreezeTick(1);
             scheduler.Dispose();
             Expect(resumed.SequenceEqual([5150, 5151]), "dispose did not resume all: " + string.Join(",", resumed));
@@ -205,6 +207,58 @@ internal static class PureNaturalSchedulerTests
             late.ScheduleOneShotClean(20);
             Thread.Sleep(400);
             Expect(cleans == 0, "disposed scheduler still cleaned: " + cleans);
+        });
+        Check("freeze-skips-fullscreen-and-battery-saver", () =>
+        {
+            int suspended = 0, trimmed = 0;
+            var events = new List<string>();
+            void Trace(string name, object value) => events.Add(name + ":" + System.Text.Json.JsonSerializer.Serialize(value));
+            var policy = new PureNaturalPolicy { OwnedProcessFreeze = true, OwnedFreezeIntervalMs = 60_000 };
+            using (var fs = PureNaturalScheduler.Start(policy, Trace, () => 1_000L,
+                () => new CleanResult(true, new MemorySample(1, 1), new MemorySample(1, 1), [], 0, 0),
+                () => [1001], _ => { suspended++; return true; }, _ => true,
+                lowPower: () => false, fullscreen: () => true, allChildren: () => [2001], trim: _ => { trimmed++; return true; })!)
+            {
+                fs.FreezeTick(1);
+                Expect(suspended == 0 && trimmed == 0, "fullscreen freeze ran");
+                Expect(events.Any(e => e.StartsWith("pure_natural_freeze_skip:") && e.Contains("\"reason\":\"fullscreen\"")),
+                    "fullscreen freeze skip not logged: " + string.Join(" | ", events));
+            }
+            events.Clear();
+            using (var saver = PureNaturalScheduler.Start(policy, Trace, () => 1_000L,
+                () => new CleanResult(true, new MemorySample(1, 1), new MemorySample(1, 1), [], 0, 0),
+                () => [1001], _ => { suspended++; return true; }, _ => true,
+                lowPower: () => true, fullscreen: () => false, allChildren: () => [2001], trim: _ => { trimmed++; return true; })!)
+            {
+                saver.FreezeTick(1);
+                Expect(suspended == 0 && trimmed == 0, "battery-saver freeze ran");
+                Expect(events.Any(e => e.StartsWith("pure_natural_freeze_skip:") && e.Contains("\"reason\":\"battery-saver\"")),
+                    "battery-saver freeze skip not logged: " + string.Join(" | ", events));
+            }
+        });
+        Check("protected-runtime-processes-are-never-freezable", () =>
+        {
+            foreach (string image in new[]
+            {
+                "MagicSystemNative.exe", "MagicDesktopComposition.exe", "MagicDesktopGuard.exe",
+                "MagicTaskbarGuard.exe", "MagicWindowAction.exe", "MagicMemoryService.exe",
+                "MagicEarlyStartupService.exe", "MagicNotificationPermission.exe", "MagicNativeEntry.exe",
+                "MagicMonitorPlugin.exe", "MagicAiQuotaPlugin.exe", "BiliDynamicCardService.exe",
+                "node.exe", "conhost.exe", "", "   "
+            })
+                Expect(PureNaturalNative.IsProtectedFreezeProcess(image), "protected process not guarded: " + image);
+            Expect(!PureNaturalNative.IsProtectedFreezeProcess("OptionalIdleHelper.exe"), "optional helper falsely protected");
+            var suspended = new List<int>();
+            var trimmed = new List<int>();
+            var policy = new PureNaturalPolicy { OwnedProcessFreeze = true, OwnedFreezeIntervalMs = 60_000 };
+            using var scheduler = PureNaturalScheduler.Start(policy, Log, () => 2_000L,
+                () => new CleanResult(true, new MemorySample(1, 1), new MemorySample(1, 1), [], 0, 0),
+                () => [3001], pid => { suspended.Add(pid); return true; }, _ => true,
+                lowPower: () => false, fullscreen: () => false, allChildren: () => [3001, 4001, 4002],
+                trim: pid => { trimmed.Add(pid); return true; })!;
+            scheduler.FreezeTick(1);
+            Expect(suspended.SequenceEqual([3001]), "unexpected suspend set: " + string.Join(",", suspended));
+            Expect(trimmed.SequenceEqual([4001, 4002]), "unfrozen children should be trimmed only: " + string.Join(",", trimmed));
         });
 
         return new { version = AppController.Version, at = DateTimeOffset.Now, allPass = true, checks, testDirectory = folder, scope = "Injected clock and fakes; the only waits are the short takeover one-shot timers. No foreign process action. The manual check trims only the test process's own working set, and the reload check writes only its own policy fixture under the evidence folder." };

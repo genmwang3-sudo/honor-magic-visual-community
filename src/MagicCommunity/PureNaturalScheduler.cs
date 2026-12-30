@@ -21,8 +21,10 @@ internal sealed class PureNaturalScheduler : IDisposable
     private readonly Func<bool> lowPower;
     private readonly Func<bool> fullscreen;
     private readonly Func<IReadOnlyList<int>> children;
+    private readonly Func<IReadOnlyList<int>> allChildren;
     private readonly Func<int, bool> suspend;
     private readonly Func<int, bool> resume;
+    private readonly Func<int, bool> trim;
     private readonly Action<string, object> log;
     private readonly List<Timer> timers = [];
     private readonly HashSet<int> frozen = [];
@@ -34,7 +36,8 @@ internal sealed class PureNaturalScheduler : IDisposable
     private int freezing, disposed;
 
     private PureNaturalScheduler(PureNaturalPolicy policy, Func<long> now, Func<CleanResult> clean,
-        Func<IReadOnlyList<int>> children, Func<int, bool> suspend, Func<int, bool> resume, Action<string, object> log,
+        Func<IReadOnlyList<int>> children, Func<IReadOnlyList<int>> allChildren, Func<int, bool> suspend, Func<int, bool> resume,
+        Func<int, bool> trim, Action<string, object> log,
         Func<MemoryServiceReceipt?> serviceClean, Func<bool> lowPower, Func<bool> fullscreen)
     {
         this.serviceClean = serviceClean;
@@ -44,15 +47,18 @@ internal sealed class PureNaturalScheduler : IDisposable
         this.now = now;
         this.clean = clean;
         this.children = children;
+        this.allChildren = allChildren;
         this.suspend = suspend;
         this.resume = resume;
+        this.trim = trim;
         this.log = log;
     }
 
     internal static PureNaturalScheduler? Start(PureNaturalPolicy policy, Action<string, object> log,
         Func<long>? clock = null, Func<CleanResult>? clean = null, Func<IReadOnlyList<int>>? children = null,
         Func<int, bool>? suspend = null, Func<int, bool>? resume = null,
-        Func<MemoryServiceReceipt?>? serviceClean = null, Func<bool>? lowPower = null, Func<bool>? fullscreen = null)
+        Func<MemoryServiceReceipt?>? serviceClean = null, Func<bool>? lowPower = null, Func<bool>? fullscreen = null,
+        Func<IReadOnlyList<int>>? allChildren = null, Func<int, bool>? trim = null)
     {
         bool disabled = Environment.GetEnvironmentVariable(DisableVariable) == "1";
         bool any = policy.SystemMemoryClean || policy.OwnedProcessFreeze;
@@ -63,9 +69,11 @@ internal sealed class PureNaturalScheduler : IDisposable
         }
         var scheduler = new PureNaturalScheduler(policy, clock ?? (() => Environment.TickCount64),
             clean ?? PureNaturalNative.Clean,
-            children ?? (() => PureNaturalNative.Children(Environment.ProcessId)),
+            children ?? (() => PureNaturalNative.FreezableChildren(Environment.ProcessId)),
+            allChildren ?? (() => PureNaturalNative.Children(Environment.ProcessId)),
             suspend ?? PureNaturalNative.Suspend,
             resume ?? PureNaturalNative.Resume,
+            trim ?? PureNaturalNative.TrimProcess,
             log,
             serviceClean ?? ServiceClean,
             lowPower ?? (() => CommunityPreferences.Power().Saver),
@@ -159,7 +167,7 @@ internal sealed class PureNaturalScheduler : IDisposable
         Func<CleanResult>? clean = null, Func<MemoryServiceReceipt?>? serviceClean = null, Func<bool>? lowPower = null)
     {
         var one = new PureNaturalScheduler(new PureNaturalPolicy(), clock ?? (() => Environment.TickCount64),
-            clean ?? PureNaturalNative.Clean, () => [], _ => true, _ => true, log,
+            clean ?? PureNaturalNative.Clean, () => [], () => [], _ => true, _ => true, _ => true, log,
             serviceClean ?? ServiceClean, lowPower ?? (() => CommunityPreferences.Power().Saver), PureNaturalNative.IsFullscreenBusy);
         var outcome = one.CleanOnce("manual", false);
         // Without the service a normal token cannot purge the system lists, so at least trim the own working set.
@@ -179,6 +187,16 @@ internal sealed class PureNaturalScheduler : IDisposable
             long tick = now();
             long previous = Interlocked.Read(ref lastFreeze);
             if (previous != Never && tick - previous < policy.OwnedFreezeIntervalMs) return;
+            if (lowPower())
+            {
+                log("pure_natural_freeze_skip", new { trigger = "schedule", reason = "battery-saver" });
+                return;
+            }
+            if (fullscreen())
+            {
+                log("pure_natural_freeze_skip", new { trigger = "schedule", reason = "fullscreen" });
+                return;
+            }
             var owned = new HashSet<int>(children());
             var chosen = new List<int>();
             foreach (int pid in policy.FreezePids)
@@ -194,8 +212,15 @@ internal sealed class PureNaturalScheduler : IDisposable
                     if (suspend(pid)) { frozen.Add(pid); suspended++; }
                 }
             }
+            int trimmed = 0;
+            foreach (int pid in allChildren())
+            {
+                bool isFrozen;
+                lock (frozen) isFrozen = frozen.Contains(pid);
+                if (!isFrozen && trim(pid)) trimmed++;
+            }
             Interlocked.Exchange(ref lastFreeze, tick);
-            log("pure_natural_freeze", new { trigger = "schedule", owned = owned.Count, suspended, frozen = FrozenCount, explicitPids = policy.FreezePids });
+            log("pure_natural_freeze", new { trigger = "schedule", owned = owned.Count, suspended, trimmed, frozen = FrozenCount, explicitPids = policy.FreezePids });
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {

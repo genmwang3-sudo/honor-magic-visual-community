@@ -60,6 +60,7 @@ internal sealed class ExternalAppMemoryScheduler : IDisposable
     {
         if(closed)return;
         if(!policy.Enabled||paused){timer.Change(Timeout.Infinite,Timeout.Infinite);State(!policy.Enabled?"disabled":pauseReason);return;}
+        if(PureNaturalNative.IsFullscreenBusy()){pending=null;timer.Change(Timeout.Infinite,Timeout.Infinite);State("fullscreen");return;}
         if(pending is not null){State("sampling");return;}
         var deadline=policy.Deadline(pressure);
         State(deadline is null?(policy.Count>0?"cycle-complete":"no-eligible-minimized-windows"):"waiting-minimized",deadline);
