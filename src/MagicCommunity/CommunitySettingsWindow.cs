@@ -1169,7 +1169,8 @@ public sealed partial class CommunitySettingsWindow : CommunityWindow
         Row(memory,"清理间隔",control:IntervalChoice(policy.SystemCleanIntervalMs,!gallery&&policy.SystemMemoryClean));
         Row(memory,"空闲时整理自有进程内存",subtitle:"裁剪社区版及其子进程工作集，接管桌面后顺带整理空闲的资源管理器；私有提交内存保持不变",control:Toggle(preferences.WorkingSetTrim,v=>preferences.WorkingSetTrim=v));
         Row(memory,"闲置挂起自有进程",subtitle:"仅处理非核心自有进程，核心与全屏自动避让",control:MemoryToggle(policy.OwnedProcessFreeze,"闲置挂起自有进程",(p,v)=>p.OwnedProcessFreeze=v));
-        Row(memory,"闲置应用工作集整理（实验）",subtitle:"默认关闭。仅处理所有窗口均已最小化的其它应用：通常等待 10 分钟，高内存压力时等待 2 分钟；播放媒体、交互或节电时暂停。",control:Toggle(preferences.ExternalAppMemoryScheduling,v=>preferences.ExternalAppMemoryScheduling=v));
+        Row(memory,"闲置应用软冷冻与工作集整理",subtitle:"仅处理全部窗口最小化的非系统应用：整理工作集并启用 Win11 能效模式（EcoQoS）与低内存优先级，切回前台或关闭开关时立即恢复；播放媒体、全屏或节电时暂停。",control:Toggle(preferences.ExternalAppMemoryScheduling,v=>preferences.ExternalAppMemoryScheduling=v));
+        Row(memory,"常用应用感知预加载",subtitle:"启动 45 秒后在后台低 I/O 优先级预热最常用的最多 5 个应用（总量 ≤ 96 MiB），加快冷启动；全屏、节电或内存占用 ≥ 70% 时自动跳过。",control:Toggle(preferences.SmartAppPreload,v=>preferences.SmartAppPreload=v));
     }
     private ToggleButton MemoryToggle(bool value,string title,Action<PureNaturalPolicy,bool> set)
     {

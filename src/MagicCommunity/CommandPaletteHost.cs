@@ -171,6 +171,7 @@ internal sealed class CommandPaletteHost : IDisposable
     private readonly AppController controller;
     private readonly QuickLaunchService launcher;
     private readonly ClipboardHistoryService clipboard;
+    private readonly AppPreloadEngine preload;
     private HwndSource? hotkeyWindow;
     private CommandPaletteWindow? window;
     private ClipboardCapturePillWindow? capturePill;
@@ -187,6 +188,7 @@ internal sealed class CommandPaletteHost : IDisposable
         this.controller = controller;
         launcher = new QuickLaunchService(controller.Root, log: controller.Log);
         clipboard = new ClipboardHistoryService(controller.Root);
+        preload = AppPreloadEngine.Start(launcher, () => CommunityPreferences.Load(controller.Root).SmartAppPreload, controller.Log);
         hotkeyWindow = new HwndSource(new HwndSourceParameters("Magic command palette hotkeys") { ParentWindow = new IntPtr(-3) });
         hotkeyWindow.AddHook(WndProc);
         clipboard.EntryCaptured += OnClipboardEntryCaptured;
@@ -225,6 +227,7 @@ internal sealed class CommandPaletteHost : IDisposable
 
         clipboard.ApplyPolicy(prefs);
         clipboard.SetEnabled(prefs.ClipboardHistoryEnabled);
+        preload.SetEnabled(prefs.SmartAppPreload);
 
         if (launchRegistered) { UnregisterHotKey(hotkeyWindow.Handle, HotkeyLaunchId); launchRegistered = false; }
         if (clipboardRegistered) { UnregisterHotKey(hotkeyWindow.Handle, HotkeyClipboardId); clipboardRegistered = false; }
@@ -771,6 +774,190 @@ internal sealed class CommandPaletteHost : IDisposable
                     hits.Any(e => e.Kind == "web") && !hits.Any(e => e.Kind == "file"));
             }
 
+            // 25. ExternalAppMemoryPolicy.Tracks stays true after Consume and clears on restore
+            {
+                var memPolicy = new ExternalAppMemoryPolicy();
+                var target = new ExternalMemoryTarget(12345, 999999, @"C:\Apps\Sample.exe", 0x1000, Minimized: true, Focused: false);
+                memPolicy.Observe([target], 0);
+                bool beforeConsume = memPolicy.Tracks(target.Pid, target.Created) && memPolicy.Contains(target);
+                memPolicy.Consume(target, 1000);
+                bool afterConsume = memPolicy.Tracks(target.Pid, target.Created) && !memPolicy.Contains(target);
+                memPolicy.Observe([target with { Minimized = false, Focused = true }], 2000);
+                bool afterRestore = !memPolicy.Tracks(target.Pid, target.Created);
+                Check("external_memory_policy_tracks_after_consume_and_clears_on_restore",
+                    beforeConsume && afterConsume && afterRestore);
+            }
+
+            // 26. Soft freeze EcoQoS + low memory priority roundtrip on a harmless child process
+            {
+                bool ecoApplied = false, memApplied = false, ecoRestored = false, memRestored = false;
+                System.Diagnostics.Process? child = null;
+                try
+                {
+                    child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+                        Arguments = "/c ping -n 10 127.0.0.1 >nul",
+                        CreateNoWindow = true,
+                        UseShellExecute = false
+                    });
+                    if (child is not null)
+                    {
+                        ExternalAppMemoryPlatform.ApplySoftFreeze(child.SafeHandle, out ecoApplied, out memApplied);
+                        ExternalAppMemoryPlatform.RestoreSoftFreeze(child.SafeHandle, out ecoRestored, out memRestored);
+                    }
+                }
+                finally
+                {
+                    try { if (child is { HasExited: false }) child.Kill(true); } catch { }
+                    child?.Dispose();
+                }
+                Check("external_memory_soft_freeze_roundtrip",
+                    ecoApplied && memApplied && ecoRestored && memRestored);
+            }
+
+            // 27. AppPreloadEngine respects power-saver/fullscreen/memory guards and byte/file caps
+            {
+                string preloadDir = Path.Combine(temp, "preload");
+                Directory.CreateDirectory(preloadDir);
+                string exe1 = Path.Combine(preloadDir, "a.exe");
+                string exe2 = Path.Combine(preloadDir, "b.exe");
+                string exe3 = Path.Combine(preloadDir, "c.exe");
+                File.WriteAllBytes(exe1, new byte[64 * 1024]);
+                File.WriteAllBytes(exe2, new byte[64 * 1024]);
+                File.WriteAllBytes(exe3, new byte[64 * 1024]);
+                using var cts = new CancellationTokenSource();
+
+                var rPower = AppPreloadEngine.RunOnce([exe1], () => true, () => false, () => 20, cts.Token);
+                var rFull = AppPreloadEngine.RunOnce([exe1], () => false, () => true, () => 20, cts.Token);
+                var rMem = AppPreloadEngine.RunOnce([exe1], () => false, () => false, () => 75, cts.Token);
+                var rOk = AppPreloadEngine.RunOnce(
+                    [exe1, exe2, exe3],
+                    () => false,
+                    () => false,
+                    () => 30,
+                    cts.Token,
+                    maxApps: 2,
+                    maxBytesPerFile: 40 * 1024,
+                    maxTotalBytes: 60 * 1024);
+
+                Check("app_preload_guards_and_caps",
+                    rPower.Status == "skipped" && rPower.Reason == "power-saver" &&
+                    rFull.Status == "skipped" && rFull.Reason == "fullscreen" &&
+                    rMem.Status == "skipped" && rMem.Reason == "memory-load-high" &&
+                    rOk.Status == "completed" && rOk.AppsAttempted == 2 && rOk.FilesWarmed == 2 &&
+                    rOk.TotalBytesRead == 60 * 1024);
+            }
+
+            // 28. QuickLaunchService.TopFrequentApps ranks by usage count and pinned state
+            {
+                using var qlTop = QuickLaunchService.CreateForTest(temp, [
+                    ("app:alpha", "Alpha", @"C:\Apps\alpha.exe"),
+                    ("app:beta", "Beta", @"C:\Apps\beta.exe"),
+                    ("app:gamma", "Gamma", @"C:\Apps\gamma.exe")
+                ]);
+                qlTop.RecordUse("app:beta");
+                qlTop.RecordUse("app:beta");
+                qlTop.RecordUse("app:alpha");
+                qlTop.TogglePin("app:gamma");
+                var top = qlTop.TopFrequentApps(3);
+                Check("quick_launch_top_frequent_apps_ordering",
+                    top.Count == 3 &&
+                    top[0].Id == "app:beta" && top[0].UseCount == 2 &&
+                    top[1].Id == "app:alpha" && top[1].UseCount == 1 &&
+                    top[2].Id == "app:gamma" && top[2].Pinned);
+            }
+
+            // 29. End-to-end scheduler restores soft freeze on foreground (even paused), disable, and dispose
+            {
+                var defaults = new CommunityPreferences();
+                bool defaultsEnabled = defaults.ExternalAppMemoryScheduling && defaults.SmartAppPreload;
+                bool fgOk = false, disableOk = false, disposeOk = false;
+                var restoredTriggers = new List<string>();
+                System.Diagnostics.Process? fixture = null;
+                try
+                {
+                    fixture = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = @"C:\Program Files\PowerShell\7\pwsh.exe",
+                        Arguments = "-NoProfile -Command \"Start-Sleep -Seconds 12\"",
+                        CreateNoWindow = true,
+                        UseShellExecute = false
+                    });
+                    if (fixture is not null &&
+                        ExternalAppMemoryPlatform.TryGetCreationTime(fixture.SafeHandle, out long created) &&
+                        fixture.MainModule?.FileName is string image)
+                    {
+                        var target = new ExternalMemoryTarget(fixture.Id, created, image, 0x2000, Minimized: true, Focused: false);
+                        using var scheduler = new ExternalAppMemoryScheduler(temp, () => false, (phase, detail) =>
+                        {
+                            if (phase == "external_memory_restored")
+                            {
+                                var prop = detail.GetType().GetProperty("trigger");
+                                if (prop?.GetValue(detail) is string t) restoredTriggers.Add(t);
+                            }
+                        });
+                        scheduler.SetEnabled(true);
+
+                        // 1) Foreground restore while snapshot is paused (windowMoving=true)
+                        ExternalAppMemoryPlatform.ApplySoftFreeze(fixture.SafeHandle, out _, out bool mp1);
+                        bool low1 = mp1 && ExternalAppMemoryPlatform.TryReadMemoryPriority(fixture.SafeHandle, out uint p1) && p1 == 1;
+                        scheduler.SeedSoftFrozenForTest(target);
+                        using var pausedFgDoc = System.Text.Json.JsonDocument.Parse(
+                            System.Text.Json.JsonSerializer.Serialize(new
+                            {
+                                windowsTruncated = false,
+                                windowMoving = true,
+                                uacPending = false,
+                                windows = new[]
+                                {
+                                    new
+                                    {
+                                        pid = fixture.Id,
+                                        processCreated = created.ToString(),
+                                        hwnd = "8192",
+                                        executable = image,
+                                        minimized = false,
+                                        focused = true
+                                    }
+                                }
+                            }));
+                        using var sysDoc = System.Text.Json.JsonDocument.Parse("""{"memoryLoadPercent":35}""");
+                        using var mediaDoc = System.Text.Json.JsonDocument.Parse("""{"available":true,"sessions":[]}""");
+                        scheduler.Observe(pausedFgDoc.RootElement, sysDoc.RootElement, mediaDoc.RootElement);
+                        fgOk = low1 && scheduler.SoftFrozenCount == 0 &&
+                               restoredTriggers.Contains("foreground-or-exited") &&
+                               ExternalAppMemoryPlatform.TryReadMemoryPriority(fixture.SafeHandle, out uint pr1) && pr1 == 5;
+
+                        // 2) Restore on SetEnabled(false)
+                        ExternalAppMemoryPlatform.ApplySoftFreeze(fixture.SafeHandle, out _, out bool mp2);
+                        bool low2 = mp2 && ExternalAppMemoryPlatform.TryReadMemoryPriority(fixture.SafeHandle, out uint p2) && p2 == 1;
+                        scheduler.SeedSoftFrozenForTest(target);
+                        scheduler.SetEnabled(false);
+                        disableOk = low2 && scheduler.SoftFrozenCount == 0 &&
+                                    restoredTriggers.Contains("disabled") &&
+                                    ExternalAppMemoryPlatform.TryReadMemoryPriority(fixture.SafeHandle, out uint pr2) && pr2 == 5;
+
+                        // 3) Restore on Dispose()
+                        scheduler.SetEnabled(true);
+                        ExternalAppMemoryPlatform.ApplySoftFreeze(fixture.SafeHandle, out _, out bool mp3);
+                        bool low3 = mp3 && ExternalAppMemoryPlatform.TryReadMemoryPriority(fixture.SafeHandle, out uint p3) && p3 == 1;
+                        scheduler.SeedSoftFrozenForTest(target);
+                        scheduler.Dispose();
+                        disposeOk = low3 && scheduler.SoftFrozenCount == 0 &&
+                                    restoredTriggers.Contains("shutdown") &&
+                                    ExternalAppMemoryPlatform.TryReadMemoryPriority(fixture.SafeHandle, out uint pr3) && pr3 == 5;
+                    }
+                }
+                finally
+                {
+                    try { if (fixture is { HasExited: false }) fixture.Kill(true); } catch { }
+                    fixture?.Dispose();
+                }
+                Check("external_memory_scheduler_restores_on_foreground_disable_and_dispose",
+                    defaultsEnabled && fgOk && disableOk && disposeOk);
+            }
+
             return new { allPass, checks };
         }
         finally
@@ -802,6 +989,7 @@ internal sealed class CommandPaletteHost : IDisposable
         capturePill = null;
         window?.Close();
         window = null;
+        preload.Dispose();
         launcher.Dispose();
         clipboard.Dispose();
     }

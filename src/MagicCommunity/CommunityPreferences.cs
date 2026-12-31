@@ -76,7 +76,8 @@ public sealed class CommunityPreferences
     // Low-level compatibility choice; no additional settings control is needed.
     public string DesktopRefreshStyle{get=>desktopRefreshStyle;set=>desktopRefreshStyle=value=="legacy-veil"?"legacy-veil":"items";}
     public bool ReduceOnBatterySaver{get;set;}=true;
-    public bool ExternalAppMemoryScheduling{get;set;}=false;
+    public bool ExternalAppMemoryScheduling{get;set;}=true;
+    public bool SmartAppPreload{get;set;}=true;
     public bool WorkingSetTrim{get;set;}=true;
     public bool QuickLaunchEnabled{get;set;}=true;
     public bool ClipboardHistoryEnabled{get;set;}=true;

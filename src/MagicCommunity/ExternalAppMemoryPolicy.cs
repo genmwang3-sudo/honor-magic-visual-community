@@ -44,6 +44,7 @@ internal sealed class ExternalAppMemoryPolicy
         .Select(e => (long?)Math.Max(e.Since + (pressure ? PressureIdleMs : IdleMs),e.Retry)).Min();
     internal bool Contains(ExternalMemoryTarget target) => Enabled && entries.TryGetValue((target.Pid,target.Created),out var e) &&
         !e.Consumed && e.Target.Window==target.Window && e.Target.Image.Equals(target.Image,StringComparison.OrdinalIgnoreCase);
+    internal bool Tracks(int pid, long created) => Enabled && entries.ContainsKey((pid, created));
     internal void Consume(ExternalMemoryTarget target,long now) { if(entries.TryGetValue((target.Pid,target.Created),out var e)){e.Consumed=true;e.Retry=now+BackoffMs;if(attempts.Count<512||attempts.ContainsKey((target.Pid,target.Created)))attempts[(target.Pid,target.Created)]=e.Retry;} }
     internal static bool Quiet(ExternalMemorySample before, ExternalMemorySample after) => after.Cpu >= before.Cpu &&
         after.Cpu-before.Cpu <= 200_000 && before.Io==after.Io && after.WorkingSet>=MinimumWorkingSet;

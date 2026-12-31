@@ -638,6 +638,32 @@ internal sealed class QuickLaunchService : IDisposable
         }
     }
 
+    internal IReadOnlyList<QuickLaunchEntry> TopFrequentApps(int maxCount = 5)
+    {
+        int limit = Math.Clamp(maxCount, 1, 16);
+        lock (gate)
+        {
+            var pinned = new HashSet<string>(store.PinnedIds, StringComparer.OrdinalIgnoreCase);
+            var ranked = new List<QuickLaunchEntry>();
+            foreach (var app in apps)
+            {
+                if (!string.Equals(app.Kind, "app", StringComparison.OrdinalIgnoreCase)) continue;
+                store.Usage.TryGetValue(app.Id, out var u);
+                bool isPinned = pinned.Contains(app.Id);
+                int count = u?.Count ?? 0;
+                if (count < 1 && !isPinned) continue;
+                ranked.Add(app with { Pinned = isPinned, UseCount = count, LastUsedUnix = u?.LastUsedUnix ?? 0 });
+            }
+            return ranked
+                .OrderByDescending(e => e.UseCount)
+                .ThenByDescending(e => e.LastUsedUnix)
+                .ThenByDescending(e => e.Pinned)
+                .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+                .Take(limit)
+                .ToList();
+        }
+    }
+
     internal void RecordUse(string id)
     {
         lock (gate)
