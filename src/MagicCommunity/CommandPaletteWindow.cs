@@ -19,7 +19,10 @@ internal sealed class CommandPaletteWindow : CommunityWindow
     private const int GridColumns = 9;
     private const int CollapsedGridLimit = 18;
     private const int ExpandedGridLimit = 90;
+    private const int MaxClipThumbCache = 32;
     private const long DeactivateGraceMs = 220;
+    private readonly Dictionary<string, ImageSource?> clipThumbCache = new(StringComparer.OrdinalIgnoreCase);
+    private int clipRefreshGeneration;
 
     private readonly AppController controller;
     private readonly QuickLaunchService launcher;
@@ -828,6 +831,7 @@ internal sealed class CommandPaletteWindow : CommunityWindow
         }
         else
         {
+            clipRefreshGeneration++;
             currentClips = clipboard.Query(searchBox.Text, clipCategory, 100);
             clipListBox.Items.Clear();
             foreach (var entry in currentClips) clipListBox.Items.Add(BuildClipRow(entry));
@@ -1136,31 +1140,53 @@ internal sealed class CommandPaletteWindow : CommunityWindow
         var body = new StackPanel();
         if (entry.Kind == "image" && File.Exists(entry.ImagePath))
         {
-            try
+            string imgPath = entry.ImagePath;
+            int gen = clipRefreshGeneration;
+            var img = new Image
             {
-                var bmp = ClipboardHistoryService.LoadImageForDisplay(entry.ImagePath, 560);
-                if (bmp is not null)
+                MaxHeight = 160,
+                Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            var frame = new Border
+            {
+                CornerRadius = new(6),
+                Background = dark ? Tint(18, 255, 255, 255) : Tint(12, 16, 24, 42),
+                ClipToBounds = true,
+                Margin = new(0, 2, 0, 8),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Child = img
+            };
+            if (clipThumbCache.TryGetValue(imgPath, out var cached))
+            {
+                if (cached is not null)
                 {
-                    var img = new Image
-                    {
-                        Source = bmp,
-                        MaxHeight = 160,
-                        Stretch = Stretch.Uniform,
-                        HorizontalAlignment = HorizontalAlignment.Center
-                    };
-                    var frame = new Border
-                    {
-                        CornerRadius = new(6),
-                        Background = dark ? Tint(18, 255, 255, 255) : Tint(12, 16, 24, 42),
-                        ClipToBounds = true,
-                        Margin = new(0, 2, 0, 8),
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                        Child = img
-                    };
+                    img.Source = cached;
                     body.Children.Add(frame);
                 }
             }
-            catch { }
+            else
+            {
+                frame.MinWidth = 160;
+                frame.MinHeight = 88;
+                body.Children.Add(frame);
+                _ = Task.Run(() =>
+                {
+                    ImageSource? decoded = null;
+                    try { decoded = ClipboardHistoryService.LoadImageForDisplay(imgPath, 256); } catch { }
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (clipThumbCache.Count >= MaxClipThumbCache && !clipThumbCache.ContainsKey(imgPath))
+                            clipThumbCache.Clear();
+                        clipThumbCache[imgPath] = decoded;
+                        if (!IsOpen || gen != clipRefreshGeneration || !frame.IsLoaded) return;
+                        frame.MinWidth = 0;
+                        frame.MinHeight = 0;
+                        if (decoded is not null) img.Source = decoded;
+                        else frame.Visibility = Visibility.Collapsed;
+                    });
+                });
+            }
         }
         else if (entry.Kind == "files" && entry.Files.Count > 0)
         {

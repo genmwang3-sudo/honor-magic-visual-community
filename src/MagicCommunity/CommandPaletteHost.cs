@@ -379,6 +379,7 @@ internal sealed class CommandPaletteHost : IDisposable
     private void ShowPalette(CommandPaletteMode mode, IntPtr fg, long triggeredAt = 0)
     {
         lastMode = mode;
+        launcher.RefreshIfNeeded();
         double ctorMs = 0;
         if (window is null)
         {
@@ -709,6 +710,65 @@ internal sealed class CommandPaletteHost : IDisposable
                 int afterFs = Volatile.Read(ref emitted);
                 cardData.Demand([]);
                 Check("fullscreen_card_data_pauses_and_resumes", whileFs == 0 && afterFs > 0);
+            }
+
+            // 22. Capture/download pill avoids maximized topbar and aligns with floating island
+            {
+                var floating = ClipboardCapturePillWindow.ComputePlacementTop(
+                    dynamicCenterPill: true, floatingIslands: true, maximizedOnMonitor: false, monitorTop: 0, workTop: 48);
+                var maximized = ClipboardCapturePillWindow.ComputePlacementTop(
+                    dynamicCenterPill: true, floatingIslands: true, maximizedOnMonitor: true, monitorTop: 0, workTop: 48);
+                var disabled = ClipboardCapturePillWindow.ComputePlacementTop(
+                    dynamicCenterPill: false, floatingIslands: true, maximizedOnMonitor: false, monitorTop: 0, workTop: 48);
+                Check("capture_pill_avoids_maximized_topbar_and_aligns_floating_island",
+                    floating.ReplaceCenterIsland && Math.Abs(floating.Top - 4) < 0.01 &&
+                    !maximized.ReplaceCenterIsland && Math.Abs(maximized.Top - 54) < 0.01 &&
+                    !disabled.ReplaceCenterIsland && Math.Abs(disabled.Top - 58) < 0.01);
+            }
+
+            // 23. Quick launch watcher detects newly installed and removed shortcuts
+            {
+                string watchDir = Path.Combine(temp, "ql-watch");
+                Directory.CreateDirectory(watchDir);
+                using var initialReady = new ManualResetEventSlim(false);
+                using var addedReady = new ManualResetEventSlim(false);
+                using var removedReady = new ManualResetEventSlim(false);
+                int stage = 0;
+                using var qlWatch = QuickLaunchService.CreateWatchableForTest(temp, watchDir, debounceMs: 120);
+                qlWatch.AppsUpdated += () =>
+                {
+                    int current = Interlocked.CompareExchange(ref stage, 0, 0);
+                    if (current == 0) initialReady.Set();
+                    else if (current == 1) addedReady.Set();
+                    else if (current == 2) removedReady.Set();
+                };
+                // Allow initial scan even if it completed before handler registration.
+                var swInit = System.Diagnostics.Stopwatch.StartNew();
+                while (!initialReady.IsSet && swInit.ElapsedMilliseconds < 2000)
+                    Thread.Sleep(30);
+                bool beforeMissing = !qlWatch.Search("winc", 10).Any(e => e.Name.Equals("Winc", StringComparison.OrdinalIgnoreCase));
+
+                string lnk = Path.Combine(watchDir, "Winc.lnk");
+                Interlocked.Exchange(ref stage, 1);
+                File.WriteAllBytes(lnk, [0x4C, 0x00, 0x00, 0x00]);
+                bool sawAddedEvent = addedReady.Wait(TimeSpan.FromSeconds(3));
+                bool afterAdded = qlWatch.Search("winc", 10).Any(e => e.Name.Equals("Winc", StringComparison.OrdinalIgnoreCase));
+
+                Interlocked.Exchange(ref stage, 2);
+                File.Delete(lnk);
+                bool sawRemovedEvent = removedReady.Wait(TimeSpan.FromSeconds(3));
+                bool afterRemoved = !qlWatch.Search("winc", 10).Any(e => e.Name.Equals("Winc", StringComparison.OrdinalIgnoreCase));
+
+                Check("quick_launch_watcher_detects_new_and_removed_shortcuts",
+                    beforeMissing && sawAddedEvent && afterAdded && sawRemovedEvent && afterRemoved);
+            }
+
+            // 24. Quick launch search works with cached engine and zero UI-thread disk traversal
+            {
+                using var qlFast = new QuickLaunchService(temp, scanImmediately: false, includeBuiltins: true, enableUwp: false);
+                var hits = qlFast.Search("winc", 10);
+                Check("quick_launch_cached_engine_and_zero_disk_search",
+                    hits.Any(e => e.Kind == "web") && !hits.Any(e => e.Kind == "file"));
             }
 
             return new { allPass, checks };

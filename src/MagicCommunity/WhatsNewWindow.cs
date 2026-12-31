@@ -11,7 +11,7 @@ namespace MagicCommunity;
 
 internal sealed class WhatsNewWindow : CommunityWindow
 {
-    internal const string CurrentReleaseId = "0.8.2-r3-custom.8";
+    internal const string CurrentReleaseId = "0.8.2-r3-custom.9";
     private static WhatsNewWindow? active;
 
     private readonly AppController controller;

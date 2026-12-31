@@ -61,8 +61,14 @@ internal sealed class ExternalAppMemoryScheduler : IDisposable
         if(closed)return;
         if(!policy.Enabled||paused){timer.Change(Timeout.Infinite,Timeout.Infinite);State(!policy.Enabled?"disabled":pauseReason);return;}
         if(PureNaturalNative.IsFullscreenBusy()){pending=null;timer.Change(Timeout.Infinite,Timeout.Infinite);State("fullscreen");return;}
+        if(saver()){pending=null;timer.Change(Timeout.Infinite,Timeout.Infinite);State("power-saver");return;}
         if(pending is not null){State("sampling");return;}
         var deadline=policy.Deadline(pressure);
+        if(deadline is {} due&&Math.Max(due,nextBatch)<=Environment.TickCount64&&!platform.UserIdle()){
+            State("waiting-user-idle");
+            timer.Change(30_000,Timeout.Infinite);
+            return;
+        }
         State(deadline is null?(policy.Count>0?"cycle-complete":"no-eligible-minimized-windows"):"waiting-minimized",deadline);
         timer.Change(deadline is null?Timeout.Infinite:(int)Math.Clamp(Math.Max(deadline.Value,nextBatch)-Environment.TickCount64,1,int.MaxValue),Timeout.Infinite);
     }

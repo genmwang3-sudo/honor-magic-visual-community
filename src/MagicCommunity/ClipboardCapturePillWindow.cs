@@ -249,10 +249,9 @@ internal sealed class ClipboardCapturePillWindow : CommunityWindow
                 {
                     var psi = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"))
                     {
-                        UseShellExecute = false
+                        UseShellExecute = false,
+                        Arguments = $"/select,\"{downloaded}\""
                     };
-                    psi.ArgumentList.Add("/select,");
-                    psi.ArgumentList.Add(downloaded);
                     Process.Start(psi)?.Dispose();
                 }
                 catch { }
@@ -273,11 +272,19 @@ internal sealed class ClipboardCapturePillWindow : CommunityWindow
             {
                 long style = GetWindowLongPtr(hwnd, GwlExStyle).ToInt64();
                 SetWindowLongPtr(hwnd, GwlExStyle, new IntPtr(style | WsExToolWindow | WsExNoActivate));
+                SetProp(hwnd, ExternalPillProp, new IntPtr(1));
             }
             NativeWindowMaterial.Background(this, new NativeWpfTheme(), CommunityPreferences.Load(root).Translucency);
         };
-        Closed += (_, _) => SetYield(false);
+        Closed += (_, _) =>
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero) RemoveProp(hwnd, ExternalPillProp);
+            SetYield(false);
+        };
     }
+
+    private const string ExternalPillProp = "MagicCommunity.ExternalPill";
 
     private void SetYield(bool active)
     {
@@ -388,13 +395,14 @@ internal sealed class ClipboardCapturePillWindow : CommunityWindow
         }
 
         UpdateLayout();
-        PositionTopCenter();
+        bool replaceCenter = PositionTopCenter();
 
-        SetYield(prefs.EffectiveDynamicCenterPill);
+        SetYield(replaceCenter);
         bool animate = MagicMotion.Allowed(root);
         card.Opacity = animate ? 0 : 1;
         Show();
-        PositionTopCenter();
+        replaceCenter = PositionTopCenter();
+        SetYield(replaceCenter);
         ApplyCapsuleRegion(prefs.EffectiveDynamicCenterPill);
         MagicMotion.EnterPanel(card, animate, offsetY: -8, startScale: 0.96, ms: MagicMotion.EnterMs);
 
@@ -456,17 +464,18 @@ internal sealed class ClipboardCapturePillWindow : CommunityWindow
         detailText.Text = $"{CompactPreview(Path.GetFileName(fullPath), 22)} · 拖出或点击定位";
 
         UpdateLayout();
-        PositionTopCenter();
+        bool replaceCenter = PositionTopCenter();
 
-        SetYield(prefs.EffectiveDynamicCenterPill);
+        SetYield(replaceCenter);
         bool animate = MagicMotion.Allowed(root);
         card.Opacity = animate ? 0 : 1;
         Show();
-        PositionTopCenter();
+        replaceCenter = PositionTopCenter();
+        SetYield(replaceCenter);
         ApplyCapsuleRegion(prefs.EffectiveDynamicCenterPill);
         MagicMotion.EnterPanel(card, animate, offsetY: -8, startScale: 0.96, ms: MagicMotion.EnterMs);
 
-        lingerTimer.Interval = TimeSpan.FromMilliseconds(3500);
+        lingerTimer.Interval = TimeSpan.FromMilliseconds(4500);
         lingerTimer.Start();
     }
 
@@ -504,10 +513,63 @@ internal sealed class ClipboardCapturePillWindow : CommunityWindow
         MagicMotion.ExitPanel(card, true, Finish, offsetY: -6, endScale: 0.97, ms: 90);
     }
 
-    private void PositionTopCenter()
+    internal static (double Top, bool ReplaceCenterIsland) ComputePlacementTop(
+        bool dynamicCenterPill, bool floatingIslands, bool maximizedOnMonitor, double monitorTop, double workTop)
+    {
+        bool replaceCenter = dynamicCenterPill && floatingIslands && !maximizedOnMonitor;
+        double top = replaceCenter
+            ? monitorTop + 4
+            : (dynamicCenterPill ? workTop + 6 : workTop + 10);
+        return (top, replaceCenter);
+    }
+
+    private static bool HasMaximizedAppOnMonitor(IntPtr monitor, NativeRect workArea)
+    {
+        if (monitor == IntPtr.Zero) return false;
+        int workW = workArea.Right - workArea.Left;
+        if (workW <= 0) return false;
+        uint selfPid = (uint)Environment.ProcessId;
+        bool found = false;
+        EnumWindows((hwnd, _) =>
+        {
+            if (found || hwnd == IntPtr.Zero || !IsWindowVisible(hwnd) || IsIconic(hwnd)) return true;
+            GetWindowThreadProcessId(hwnd, out uint pid);
+            if (pid == 0 || pid == selfPid) return true;
+            if (MonitorFromWindow(hwnd, 2) != monitor) return true;
+            var cls = new System.Text.StringBuilder(64);
+            GetClassName(hwnd, cls, cls.Capacity);
+            string name = cls.ToString();
+            if (name is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd"
+                || name.StartsWith("MagicComposition", StringComparison.Ordinal))
+                return true;
+            int cloaked = 0;
+            if (DwmGetWindowAttribute(hwnd, DwmwaCloaked, out cloaked, sizeof(int)) == 0 && cloaked != 0)
+                return true;
+            if (IsZoomed(hwnd))
+            {
+                found = true;
+                return false;
+            }
+            NativeRect rect;
+            if (DwmGetWindowAttributeRect(hwnd, DwmwaExtendedFrameBounds, out rect, Marshal.SizeOf<NativeRect>()) != 0
+                && !GetWindowRect(hwnd, out rect))
+                return true;
+            int w = rect.Right - rect.Left;
+            if (rect.Top <= workArea.Top + 4 && w >= (int)(workW * 0.9))
+            {
+                found = true;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    private bool PositionTopCenter()
     {
         var work = SystemParameters.WorkArea;
         double monitorTop = 0;
+        bool maximizedOnMonitor = false;
         if (GetCursorPos(out var pt))
         {
             var monitor = MonitorFromPoint(pt, 2);
@@ -532,14 +594,16 @@ internal sealed class ClipboardCapturePillWindow : CommunityWindow
                     info.Work.Top / sy,
                     (info.Work.Right - info.Work.Left) / sx,
                     (info.Work.Bottom - info.Work.Top) / sy);
+                maximizedOnMonitor = HasMaximizedAppOnMonitor(monitor, info.Work);
             }
         }
         double w = ActualWidth > 0 ? ActualWidth : 210;
         var prefs = CommunityPreferences.Load(root);
+        var (top, replaceCenter) = ComputePlacementTop(
+            prefs.EffectiveDynamicCenterPill, prefs.ToolbarFloatingIslands, maximizedOnMonitor, monitorTop, work.Top);
         Left = work.Left + (work.Width - w) / 2;
-        Top = prefs.EffectiveDynamicCenterPill
-            ? (prefs.ToolbarFloatingIslands ? monitorTop + 2 : work.Top + 6)
-            : work.Top + 10;
+        Top = top;
+        return replaceCenter;
     }
 
     private static Brush Tint(int a, int r, int g, int b)
@@ -553,9 +617,25 @@ internal sealed class ClipboardCapturePillWindow : CommunityWindow
     [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] private struct MonitorInfo { public int Size; public NativeRect Monitor, Work; public uint Flags; }
 
+    private const int DwmwaExtendedFrameBounds = 9;
+    private const int DwmwaCloaked = 14;
+    private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out NativePoint pt);
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(NativePoint pt, uint flags);
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll", EntryPoint = "GetClassNameW", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder name, int max);
+    [DllImport("user32.dll", EntryPoint = "SetPropW", CharSet = CharSet.Unicode)] private static extern bool SetProp(IntPtr hwnd, string name, IntPtr data);
+    [DllImport("user32.dll", EntryPoint = "RemovePropW", CharSet = CharSet.Unicode)] private static extern IntPtr RemoveProp(IntPtr hwnd, string name);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
+    [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] private static extern int DwmGetWindowAttributeRect(IntPtr hwnd, int attribute, out NativeRect value, int size);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
     [DllImport("user32.dll")] private static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool bRedraw);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);

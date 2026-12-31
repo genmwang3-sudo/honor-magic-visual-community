@@ -51,19 +51,30 @@ internal sealed class QuickLaunchStoreData
 internal sealed class QuickLaunchService : IDisposable
 {
     private const int MaxCachedIcons = 96;
+    private const int MaxLocalFiles = 512;
     private readonly string storePath;
     private readonly object gate = new();
     private QuickLaunchStoreData store = new();
     private List<QuickLaunchEntry> apps = [];
+    private List<QuickLaunchEntry> localFiles = [];
+    private string cachedSearchEngine = "bing";
+    private bool everythingChecked;
+    private string? cachedEverythingPath;
     private readonly ConcurrentDictionary<string, ImageSource?> iconCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly object iconQueueGate = new();
     private readonly Dictionary<string, List<Action<ImageSource?>>> iconWaiters = new(StringComparer.OrdinalIgnoreCase);
     private readonly BlockingCollection<string> iconQueue = new();
     private Thread? iconWorker;
     private readonly bool includeBuiltins;
+    private readonly bool enableUwp;
+    private readonly int debounceMs;
+    private readonly (string Path, bool Recursive)[] shortcutRoots;
     private readonly Action<string, object>? log;
-    private bool scanning, disposed;
-    private volatile bool initialScanTriggered;
+    private readonly List<FileSystemWatcher> watchers = [];
+    private Timer? reloadTimer;
+    private bool scanning, reloadPending, disposed;
+    private volatile bool initialScanTriggered, dirty;
+    private long lastScanTick;
 
     internal event Action? AppsUpdated;
 
@@ -72,14 +83,26 @@ internal sealed class QuickLaunchService : IDisposable
         get { lock (gate) return apps.Count + (includeBuiltins ? 2 : 0); }
     }
 
-    internal QuickLaunchService(string root, bool scanImmediately = true, bool includeBuiltins = true, Action<string, object>? log = null)
+    internal QuickLaunchService(
+        string root,
+        bool scanImmediately = true,
+        bool includeBuiltins = true,
+        Action<string, object>? log = null,
+        (string Path, bool Recursive)[]? customShortcutRoots = null,
+        bool enableUwp = true,
+        int debounceMs = 1500)
     {
         this.includeBuiltins = includeBuiltins;
+        this.enableUwp = enableUwp;
+        this.debounceMs = Math.Max(50, debounceMs);
         this.log = log;
+        shortcutRoots = customShortcutRoots ?? DefaultShortcutRoots();
         storePath = Path.Combine(root, "data", "quick-launch.json");
+        cachedSearchEngine = ReadSearchEngine();
         LoadStore();
         if (scanImmediately)
         {
+            StartShortcutWatchers();
             _ = Task.Run(async () =>
             {
                 await Task.Delay(1500).ConfigureAwait(false);
@@ -88,11 +111,34 @@ internal sealed class QuickLaunchService : IDisposable
         }
     }
 
+    private static (string Path, bool Recursive)[] DefaultShortcutRoots() =>
+    [
+        (Environment.GetFolderPath(Environment.SpecialFolder.Programs), true),
+        (Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), true),
+        (Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), false),
+        (Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), false)
+    ];
+
     internal void EnsureLoaded()
     {
         if (initialScanTriggered) return;
         initialScanTriggered = true;
         ReloadApps();
+    }
+
+    internal void RefreshIfNeeded(long staleMs = 600_000)
+    {
+        if (disposed) return;
+        cachedSearchEngine = ReadSearchEngine();
+        if (!initialScanTriggered)
+        {
+            EnsureLoaded();
+            return;
+        }
+        long last = Interlocked.Read(ref lastScanTick);
+        bool stale = last == 0 || Environment.TickCount64 - last >= staleMs;
+        if (dirty || stale)
+            ReloadApps();
     }
 
     internal void TrimCaches() => iconCache.Clear();
@@ -108,6 +154,20 @@ internal sealed class QuickLaunchService : IDisposable
                 return new QuickLaunchEntry(f.Id, f.Name, f.Target, f.Target, "app", full, init, false, 0, 0);
             }).ToList();
         }
+        return svc;
+    }
+
+    internal static QuickLaunchService CreateWatchableForTest(string root, string watchDir, int debounceMs = 120)
+    {
+        var svc = new QuickLaunchService(
+            root,
+            scanImmediately: false,
+            includeBuiltins: false,
+            customShortcutRoots: [(watchDir, true)],
+            enableUwp: false,
+            debounceMs: debounceMs);
+        svc.StartShortcutWatchers();
+        svc.EnsureLoaded();
         return svc;
     }
 
@@ -138,17 +198,94 @@ internal sealed class QuickLaunchService : IDisposable
         catch { }
     }
 
+    private static bool IsRelevantWatchChange(string? path, bool recursive)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        string ext = Path.GetExtension(path);
+        if (ext.Equals(".lnk", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".url", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".appref-ms", StringComparison.OrdinalIgnoreCase))
+            return true;
+        // Start Menu installers often add or remove an app subfolder alongside shortcuts.
+        return recursive && string.IsNullOrEmpty(ext);
+    }
+
+    private void StartShortcutWatchers()
+    {
+        if (disposed) return;
+        lock (gate)
+        {
+            if (watchers.Count > 0) return;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (dir, recursive) in shortcutRoots)
+            {
+                if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir) || !seen.Add(dir)) continue;
+                try
+                {
+                    var watcher = new FileSystemWatcher(dir)
+                    {
+                        IncludeSubdirectories = recursive,
+                        NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName,
+                        EnableRaisingEvents = true
+                    };
+                    bool isRecursive = recursive;
+                    watcher.Created += (_, e) => { if (IsRelevantWatchChange(e.FullPath, isRecursive)) ScheduleReload(debounceMs); };
+                    watcher.Deleted += (_, e) => { if (IsRelevantWatchChange(e.FullPath, isRecursive)) ScheduleReload(debounceMs); };
+                    watcher.Renamed += (_, e) =>
+                    {
+                        if (IsRelevantWatchChange(e.OldFullPath, isRecursive) || IsRelevantWatchChange(e.FullPath, isRecursive))
+                            ScheduleReload(debounceMs);
+                    };
+                    watchers.Add(watcher);
+                }
+                catch { }
+            }
+        }
+    }
+
+    private void ScheduleReload(int delayMs)
+    {
+        if (disposed) return;
+        dirty = true;
+        lock (gate)
+        {
+            if (disposed) return;
+            reloadTimer ??= new Timer(_ => OnDebounceReload(), null, Timeout.Infinite, Timeout.Infinite);
+            reloadTimer.Change(Math.Max(50, delayMs), Timeout.Infinite);
+        }
+    }
+
+    private void OnDebounceReload()
+    {
+        if (disposed) return;
+        if (enableUwp && PureNaturalNative.IsFullscreenBusy())
+            return; // Keep dirty=true; next ShowPalette() triggers RefreshIfNeeded().
+        ReloadApps();
+    }
+
     internal void ReloadApps()
     {
         if (disposed) return;
-        lock (gate) { if (scanning) return; scanning = true; }
+        lock (gate)
+        {
+            if (scanning)
+            {
+                reloadPending = true;
+                return;
+            }
+            scanning = true;
+        }
+        bool fromDirty = dirty;
         Task.Run(() =>
         {
+            bool rescanRequested = false;
             try
             {
+                if (fromDirty) iconCache.Clear();
+
                 // Stage 1: publish .lnk/.url shortcuts immediately and prewarm top-18 icons off the UI thread.
                 var s1 = Stopwatch.StartNew();
-                var result = ScanShortcutApps();
+                var result = ScanShortcutApps(shortcutRoots);
                 var stage1 = result.Values.OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase).ToList();
                 s1.Stop();
                 lock (gate) { apps = stage1; }
@@ -157,7 +294,13 @@ internal sealed class QuickLaunchService : IDisposable
 
                 // Stage 2: merge UWP/Store apps asynchronously without blocking initial launcher display.
                 var s2 = Stopwatch.StartNew();
-                bool added = MergeUwpApps(result);
+                bool added = enableUwp && MergeUwpApps(result);
+                if (enableUwp)
+                {
+                    var files = ScanShallowLocalFilesIndex(MaxLocalFiles);
+                    lock (gate) { localFiles = files; }
+                    cachedSearchEngine = ReadSearchEngine();
+                }
                 s2.Stop();
                 int stage2Count = stage1.Count;
                 if (added)
@@ -167,16 +310,29 @@ internal sealed class QuickLaunchService : IDisposable
                     lock (gate) { apps = stage2; }
                     AppsUpdated?.Invoke();
                 }
+                Interlocked.Exchange(ref lastScanTick, Environment.TickCount64);
+                dirty = false;
                 log?.Invoke("quick_launch_scan_perf", new
                 {
                     stage1Ms = Math.Round(s1.Elapsed.TotalMilliseconds, 1),
                     stage1Count = stage1.Count,
                     stage2Ms = Math.Round(s2.Elapsed.TotalMilliseconds, 1),
-                    stage2Count
+                    stage2Count,
+                    watcherTriggered = fromDirty
                 });
             }
             catch { }
-            finally { lock (gate) { scanning = false; } }
+            finally
+            {
+                lock (gate)
+                {
+                    scanning = false;
+                    rescanRequested = reloadPending && !disposed;
+                    reloadPending = false;
+                }
+                if (rescanRequested)
+                    ScheduleReload(300);
+            }
         });
     }
 
@@ -190,26 +346,21 @@ internal sealed class QuickLaunchService : IDisposable
         }
     }
 
-    private static Dictionary<string, QuickLaunchEntry> ScanShortcutApps()
+    private static Dictionary<string, QuickLaunchEntry> ScanShortcutApps((string Path, bool Recursive)[] shortcutRoots)
     {
         var result = new Dictionary<string, QuickLaunchEntry>(StringComparer.OrdinalIgnoreCase);
-        var roots = new[]
-        {
-            Environment.GetFolderPath(Environment.SpecialFolder.Programs),
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
-            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)
-        }.Where(p => !string.IsNullOrWhiteSpace(p) && Directory.Exists(p)).Distinct(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (string dir in roots)
+        foreach (var (dir, recursive) in shortcutRoots)
         {
+            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir) || !seen.Add(dir)) continue;
             IEnumerable<string> files;
             try
             {
                 files = Directory.EnumerateFiles(dir, "*.*", new EnumerationOptions
                 {
-                    RecurseSubdirectories = true,
-                    MaxRecursionDepth = 4,
+                    RecurseSubdirectories = recursive,
+                    MaxRecursionDepth = recursive ? 4 : 0,
                     IgnoreInaccessible = true
                 });
             }
@@ -371,21 +522,41 @@ internal sealed class QuickLaunchService : IDisposable
 
         if (includeBuiltins && q.Length >= 2)
         {
-            foreach (var file in SearchShallowLocalFiles(q, 5))
-                results.Add(file);
+            List<QuickLaunchEntry> fileSnapshot;
+            lock (gate) { fileSnapshot = localFiles; }
+            int addedFiles = 0;
+            foreach (var file in fileSnapshot)
+            {
+                if (file.Name.Contains(q, StringComparison.OrdinalIgnoreCase))
+                {
+                    results.Add(file);
+                    if (++addedFiles >= 5) break;
+                }
+            }
 
             string? evPath = FindEverythingExecutable();
             if (!string.IsNullOrEmpty(evPath))
                 results.Add(new QuickLaunchEntry("everything:" + q, $"用 Everything 搜索 \"{q}\"", evPath, evPath, "everything", "", "", false, 0, 0, $"-s \"{q.Replace("\"", "")}\""));
 
-            string engine = "bing";
-            try { engine = CommunityPreferences.Load(Path.GetDirectoryName(Path.GetDirectoryName(storePath))!).SearchEngine; } catch { }
+            string engine = cachedSearchEngine;
             string engineLabel = engine switch { "baidu" => "百度", "google" => "Google", _ => "Bing" };
             string url = BuildWebSearchUrl(engine, q);
             results.Add(new QuickLaunchEntry("web:" + engine + ":" + q, $"使用 {engineLabel} 搜索 \"{q}\"", url, url, "web", "", "", false, 0, 0));
         }
 
         return results;
+    }
+
+    private string ReadSearchEngine()
+    {
+        try
+        {
+            string? appRoot = Path.GetDirectoryName(Path.GetDirectoryName(storePath));
+            if (!string.IsNullOrWhiteSpace(appRoot))
+                return CommunityPreferences.Load(appRoot).SearchEngine;
+        }
+        catch { }
+        return "bing";
     }
 
     internal static string BuildWebSearchUrl(string? engine, string query)
@@ -399,21 +570,32 @@ internal sealed class QuickLaunchService : IDisposable
         };
     }
 
-    private static string? FindEverythingExecutable()
+    private string? FindEverythingExecutable()
     {
-        string[] candidates =
-        [
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Everything", "Everything.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Everything", "Everything.exe")
-        ];
-        foreach (string c in candidates)
-            if (File.Exists(c)) return c;
-        return null;
+        lock (gate)
+        {
+            if (everythingChecked) return cachedEverythingPath;
+            everythingChecked = true;
+            string[] candidates =
+            [
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Everything", "Everything.exe"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Everything", "Everything.exe")
+            ];
+            foreach (string c in candidates)
+            {
+                if (File.Exists(c))
+                {
+                    cachedEverythingPath = c;
+                    break;
+                }
+            }
+            return cachedEverythingPath;
+        }
     }
 
-    private static List<QuickLaunchEntry> SearchShallowLocalFiles(string query, int maxResults)
+    private static List<QuickLaunchEntry> ScanShallowLocalFilesIndex(int maxIndexed)
     {
-        var matches = new List<QuickLaunchEntry>();
+        var indexed = new List<QuickLaunchEntry>();
         string[] roots =
         [
             Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
@@ -425,25 +607,21 @@ internal sealed class QuickLaunchService : IDisposable
         {
             if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) continue;
             ScanDirectory(dir, 0);
-            if (matches.Count >= maxResults || scanned >= 1500) break;
+            if (indexed.Count >= maxIndexed || scanned >= 1500) break;
         }
-        return matches;
+        return indexed;
 
         void ScanDirectory(string current, int depth)
         {
-            if (matches.Count >= maxResults || scanned >= 1500) return;
+            if (indexed.Count >= maxIndexed || scanned >= 1500) return;
             try
             {
                 foreach (string file in Directory.EnumerateFiles(current))
                 {
-                    if (++scanned > 1500) return;
+                    if (++scanned > 1500 || indexed.Count >= maxIndexed) return;
                     string name = Path.GetFileName(file);
                     if (name.StartsWith('.')) continue;
-                    if (name.Contains(query, StringComparison.OrdinalIgnoreCase))
-                    {
-                        matches.Add(new QuickLaunchEntry("file:" + file, name, current, file, "file", "", "", false, 0, 0));
-                        if (matches.Count >= maxResults) return;
-                    }
+                    indexed.Add(new QuickLaunchEntry("file:" + file, name, current, file, "file", "", "", false, 0, 0));
                 }
                 if (depth < 1)
                 {
@@ -452,7 +630,7 @@ internal sealed class QuickLaunchService : IDisposable
                         string leaf = Path.GetFileName(sub);
                         if (leaf.StartsWith('.') || leaf.Equals("node_modules", StringComparison.OrdinalIgnoreCase)) continue;
                         ScanDirectory(sub, depth + 1);
-                        if (matches.Count >= maxResults || scanned >= 1500) return;
+                        if (indexed.Count >= maxIndexed || scanned >= 1500) return;
                     }
                 }
             }
@@ -639,6 +817,21 @@ internal sealed class QuickLaunchService : IDisposable
     {
         if (disposed) return;
         disposed = true;
+        lock (gate)
+        {
+            reloadTimer?.Dispose();
+            reloadTimer = null;
+            foreach (var watcher in watchers)
+            {
+                try
+                {
+                    watcher.EnableRaisingEvents = false;
+                    watcher.Dispose();
+                }
+                catch { }
+            }
+            watchers.Clear();
+        }
         try { iconQueue.CompleteAdding(); } catch { }
         lock (iconQueueGate) { iconWaiters.Clear(); }
     }
