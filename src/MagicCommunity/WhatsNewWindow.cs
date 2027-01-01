@@ -11,7 +11,7 @@ namespace MagicCommunity;
 
 internal sealed class WhatsNewWindow : CommunityWindow
 {
-    internal const string CurrentReleaseId = "0.8.2-r3-custom.10";
+    internal const string CurrentReleaseId = "0.8.2-r3-custom.12";
     private static WhatsNewWindow? active;
 
     private readonly AppController controller;
@@ -180,10 +180,10 @@ internal sealed class WhatsNewWindow : CommunityWindow
         // Feature cards
         var items = new (string Icon, string Title, string Detail, string ActionLabel, string Page)[]
         {
+            ("palette", "全屏游戏防切回桌面 & 性能保护", "修复全屏游戏期间圆角遮罩闪现、工作区重算与桌面重挂接导致的掉帧和强行切回桌面", "去桌面", "桌面"),
+            ("search", "通知来源识别 & 截图保留通知弹窗", "补齐抖音等桌面应用通知来源解析（告别「来源信息不可用」）；展开通知中心时截图不再自动缩起", "去桌面", "桌面"),
             ("sliders-horizontal", "闲置应用软冷冻（EcoQoS + 低内存优先级）", "最小化且空闲的第三方应用整理工作集并启用 Win11 能效模式与低内存优先级，切回前台、关闭开关或退出时立即恢复", "去省电", "省电"),
-            ("zap", "常用应用感知预加载", "启动 45 秒后低 I/O 优先级预热最常用的最多 5 个应用（总量 ≤ 96 MiB），全屏、节电或内存占用 ≥ 70% 自动跳过", "去省电", "省电"),
-            ("palette", "全屏游戏免打扰 & 顶栏自适应融合", "全屏自动暂停后台采样并禁用浮窗热键；最大化窗口顶栏全宽无缝融合", "去桌面", "桌面"),
-            ("search", "统一命令浮窗、剪贴板 & QuickLook", "Alt+Space 快速启动与实时感知新装应用，Alt+V 剪贴板历史，Space 空格秒开预览", "去桌面", "桌面")
+            ("zap", "常用应用感知预加载", "启动 45 秒后低 I/O 优先级预热最常用的最多 5 个应用（总量 ≤ 96 MiB），全屏、节电或内存占用 ≥ 70% 自动跳过", "去省电", "省电")
         };
 
         foreach (var item in items)

@@ -34,6 +34,9 @@ internal static class NotificationOriginsTests
         }
         expect(calls==4,"cache negative results");
         expect(NotificationOrigins.LocalHandler("\"C:\\Demo App\\app.exe\" \"%1\"")==@"C:\Demo App\app.exe","direct executable");
+        expect(NotificationOrigins.LocalHandler("\"D:\\douyin\\douyin.exe\" \"--\" \"%1\"")==@"D:\douyin\douyin.exe","end-of-options quoted separator");
+        expect(NotificationOrigins.LocalHandler("\"D:\\douyin\\douyin.exe\" -- \"%1\"")==@"D:\douyin\douyin.exe","end-of-options separator");
+        expect(NotificationOrigins.ResolveSchemeAlias("sslocal")=="douyin-pc","sslocal alias");
         foreach(var cmd in new[]{@"\\server\app.exe %1",@"C:\Windows\explorer.exe %1",@"C:\App.exe --exec %1",
             @"C:\x\..\App.exe %1",@"C:\Apps\app.bat %1",@"C:\App.exe %1 more", "relative.exe %1"})
             expect(NotificationOrigins.LocalHandler(cmd)==null,"reject ambiguous handler");

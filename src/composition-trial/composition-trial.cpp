@@ -3854,6 +3854,14 @@ LRESULT CALLBACK App::RelayProc(HWND hwnd, UINT m, WPARAM w, LPARAM l)
         if(m==NativeClockPreferenceMessage){if(self->shell)self->shell->ClockPreferenceChanged();return 0;}
         if(m==WM_APP+22){SetTimer(hwnd,76,32,nullptr);return 0;}
         if(m==WM_TIMER&&w==76){KillTimer(hwnd,76);if(self->shell)self->shell->RefreshGeometry();return 0;}
+        if(m==WM_TIMER&&w==NativeShell::FullscreenSettleTimer){
+            if(!self->shell||self->shell->fullscreenSettleSteps<=0){KillTimer(hwnd,w);return 0;}
+            int remaining=--self->shell->fullscreenSettleSteps;
+            self->shell->ScheduleGeometry();
+            NativeDesktopCornersChanged(*self);
+            if(remaining>0)SetTimer(hwnd,w,600,nullptr);else KillTimer(hwnd,w);
+            return 0;
+        }
         if(m==WM_TIMER&&w==NativeTopEdgeWindows::Timer){if(self->shell)self->shell->topEdgeWindows.Settle();else KillTimer(hwnd,w);return 0;}
         if(m==WM_TIMER&&w==75){KillTimer(hwnd,75);for(auto const &window:self->windows)if(window->folderId.empty()&&!window->closing&&window->panelSurface){window->panel.Brush(nullptr);window->panel.Shadow(nullptr);window->panelSurface=nullptr;window->panelStamp.valid=false;window->estimatedSurfaceBytes=static_cast<size_t>(window->rootPixelWidth)*window->rootPixelHeight*4;}self->graphics.Trim();return 0;}
         if(m==CardLifecycleComplete){if(self->CardLifecycleRunning(static_cast<uint64_t>(w)))self->CancelCardLifecycle();return 0;}

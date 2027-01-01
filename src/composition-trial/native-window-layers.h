@@ -1,5 +1,6 @@
 #pragma once
 #include "trial.h"
+#include <shellapi.h>
 // Package activation and the transition launcher use separate copies of the
 // same renderer. Compare them once per helper process, retaining a process
 // handle so a recycled PID cannot reuse the result. No permanent timer/hook.
@@ -35,6 +36,12 @@ inline std::set<HWND> &NativeLayerYieldWindows(){static std::set<HWND> windows;r
 inline bool NativeLayerYielded(HWND window){return window&&(window==NativeLayerYieldHost()||NativeLayerYieldWindows().contains(window));}
 inline bool NativeLayerChrome(wchar_t const *name){return wcscmp(name,L"MagicCompositionNativeBar")==0||wcscmp(name,L"MagicCompositionPopupWindow")==0||wcscmp(name,L"MagicNativeDwmPreview")==0||wcscmp(name,L"MagicCompositionInputHost")==0;}
 inline void NativeLayerPosition(HWND positioned,int x,int y,int w,int h,UINT flags){
+    // Never show or re-assert a topmost shell surface during exclusive D3D fullscreen.
+    if((flags&SWP_SHOWWINDOW)!=0){
+        QUERY_USER_NOTIFICATION_STATE state{};
+        if(SUCCEEDED(SHQueryUserNotificationState(&state))&&
+           (state==QUNS_RUNNING_D3D_FULL_SCREEN||state==QUNS_PRESENTATION_MODE))return;
+    }
     struct Windows {std::vector<HWND> overlays,transitions;HWND externalPill=nullptr;} windows;
     // GetWindow(GW_HWNDNEXT) can revisit a window while another thread changes
     // z-order. EnumWindows avoids following that live linked list indefinitely.

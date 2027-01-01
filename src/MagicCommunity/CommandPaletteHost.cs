@@ -958,6 +958,15 @@ internal sealed class CommandPaletteHost : IDisposable
                     defaultsEnabled && fgOk && disableOk && disposeOk);
             }
 
+            // 30. Screen snip preserves non-quick-settings popups (e.g. @magic/notifications)
+            {
+                bool keepNotifications = !CompositionPopupSession.ShouldClosePopupForScreenSnip(null, "@magic/notifications");
+                bool closeQuickSettings = CompositionPopupSession.ShouldClosePopupForScreenSnip(null, "@magic/quick-settings");
+                bool closeExplicit = CompositionPopupSession.ShouldClosePopupForScreenSnip("tok", "@magic/notifications");
+                Check("screen_snip_preserves_notification_popup",
+                    keepNotifications && closeQuickSettings && closeExplicit);
+            }
+
             return new { allPass, checks };
         }
         finally

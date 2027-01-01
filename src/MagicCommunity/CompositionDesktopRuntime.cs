@@ -475,6 +475,7 @@ public sealed partial class CompositionDesktopRuntime : IDisposable
                     });
                     if(screen is null)return new{id,ok=false,background=true,detached=true,snapshot=await ui.InvokeAsync(Snapshot)};
                     if(!preview){
+                        if(PureNaturalNative.IsFullscreenBusy()&&await ui.InvokeAsync(()=>windows.ContainsKey(board)))break;
                         var registration=await Call("/register",new{monitorId=board,rect=new{left=screen.X,top=screen.Y,right=screen.X+screen.Width,bottom=screen.Y+screen.Height},scale});
                         if(registration.TryGetProperty("stable",out var stable)&&stable.ValueKind==JsonValueKind.True&&
                             await ui.InvokeAsync(()=>bridge!.CanReuseRegistration(board,hwnd,scale,screen,registration.GetProperty("workspaceRevision").GetInt64())))break;

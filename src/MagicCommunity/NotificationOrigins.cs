@@ -109,6 +109,13 @@ internal sealed class NotificationOrigins
         !value.Any(c=>char.IsControl(c) || char.GetUnicodeCategory(c)==UnicodeCategory.Format) &&
         !Guid.TryParse(value,out _);
 
+    private static readonly Dictionary<string, string> SchemeAliases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["sslocal"] = "douyin-pc"
+    };
+    internal static string? ResolveSchemeAlias(string scheme) =>
+        SchemeAliases.TryGetValue(scheme, out var alias) ? alias : null;
+
     private static Label? Resolve(Key key)
     {
         string app = key.AppId;
@@ -117,11 +124,38 @@ internal sealed class NotificationOrigins
             using var entry = Registry.ClassesRoot.OpenSubKey(@"AppUserModelId\" + app);
             if (entry?.GetValue("DisplayName",null,RegistryValueOptions.DoNotExpandEnvironmentNames) is string title &&
                 ValidName(title)) return new(title.Trim());
+            if (Guid.TryParse(app,out _) && ResolveClsidServer(app) is {} clsidLabel) return clsidLabel;
             // A different known app may legitimately deep-link to a third party.
             if (!Guid.TryParse(app,out _)) return null;
         }
         var scheme = NotificationOriginLookup.TryGetScheme(key.Id,key.Created);
-        return scheme is null ? null : AssociatedApplication(scheme);
+        if (scheme is null) return null;
+        if (AssociatedApplication(scheme) is {} direct) return direct;
+        return ResolveSchemeAlias(scheme) is {} alias ? AssociatedApplication(alias) : null;
+    }
+
+    private static Label? ResolveClsidServer(string guid)
+    {
+        foreach (var root in new[] { Registry.CurrentUser, Registry.LocalMachine })
+        {
+            using var server = root.OpenSubKey(@"Software\Classes\CLSID\" + guid + @"\LocalServer32");
+            if (server?.GetValue("", null, RegistryValueOptions.DoNotExpandEnvironmentNames) is not string raw) continue;
+            string? path = LocalHandler(raw + " %1");
+            if (path is null) continue;
+            if (LabelFromExecutable(path) is {} label) return label;
+        }
+        return null;
+    }
+
+    private static Label? LabelFromExecutable(string path)
+    {
+        if (new DriveInfo(path[..3]).DriveType != DriveType.Fixed || !File.Exists(path)) return null;
+        var file = new FileInfo(path);
+        for (FileSystemInfo? part = file; part != null; part = part is FileInfo f ? f.Directory : ((DirectoryInfo)part).Parent)
+            if (part.Attributes.HasFlag(FileAttributes.ReparsePoint)) return null;
+        var info = FileVersionInfo.GetVersionInfo(path);
+        string? title = ValidName(info.ProductName) ? info.ProductName : info.FileDescription;
+        return ValidName(title) ? new("关联应用 · " + title!.Trim(), path) : null;
     }
 
     internal static Label? AssociatedApplication(string scheme)
@@ -136,22 +170,17 @@ internal sealed class NotificationOrigins
         if (open is null || open.GetValue("DelegateExecute") != null ||
             open.GetValue("",null,RegistryValueOptions.DoNotExpandEnvironmentNames) is not string command) return null;
         string? path = LocalHandler(command);
-        if (path is null || new DriveInfo(path[..3]).DriveType != DriveType.Fixed || !File.Exists(path)) return null;
-        var file = new FileInfo(path);
-        for (FileSystemInfo? part = file; part != null; part = part is FileInfo f ? f.Directory : ((DirectoryInfo)part).Parent)
-            if (part.Attributes.HasFlag(FileAttributes.ReparsePoint)) return null;
-        var info = FileVersionInfo.GetVersionInfo(path);
-        string? title = ValidName(info.ProductName) ? info.ProductName : info.FileDescription;
-        return ValidName(title) ? new("关联应用 · " + title!.Trim(), path) : null;
+        return path is null ? null : LabelFromExecutable(path);
     }
 
     internal static string? LocalHandler(string command)
     {
-        // Accept only a direct executable with the URL as its sole argument.
+        // Accept only a direct executable with the URL as its sole argument
+        // (optionally separated by the POSIX end-of-options marker "--").
         if (command.Length is < 10 or > 1024 || command.Any(char.IsControl)) return null;
         bool quoted = command[0]=='"';
         int end = quoted ? command.IndexOf('"',1) : command.IndexOf(' ');
-        if (end < 4 || command[(end+(quoted?1:0))..].Trim() is not ("\"%1\"" or "%1")) return null;
+        if (end < 4 || command[(end+(quoted?1:0))..].Trim() is not ("\"%1\"" or "%1" or "\"--\" \"%1\"" or "-- \"%1\"" or "-- %1")) return null;
         var path = command[(quoted?1:0)..end];
         if (!char.IsAsciiLetter(path[0]) || path[1]!=':' || path[2]!='\\' ||
             path.AsSpan(3).IndexOfAny(":/%\"".AsSpan())>=0 || !path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase) ||

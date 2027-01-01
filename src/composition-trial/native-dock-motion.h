@@ -3,7 +3,7 @@
 // room while `full` remains the original Dock body used by anchoring/hide rules.
 inline void NativeBar::PositionBar(UINT flags)
 {
-    if(gridSuppressed||taskbarSuppressed)return;
+    if(gridSuppressed||taskbarSuppressed||fullscreenSuppressed||NativeExclusiveFullscreenActive())return;
     RECT host=full;if(dockResizeAt){host.left=std::min(host.left,dockEnvelope.left);host.top=std::min(host.top,dockEnvelope.top);host.right=std::max(host.right,dockEnvelope.right);host.bottom=std::max(host.bottom,dockEnvelope.bottom);}
     contentX=contentY=0;
     dockYieldRoom=0;

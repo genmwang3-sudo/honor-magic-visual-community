@@ -578,7 +578,7 @@ struct NativeBar : NativePopup
         SetToolbarOccluded(true,false,true);
     }
     HWND fullscreenSampleOwner=nullptr;
-    ULONGLONG fullscreenSampleAt=0;
+    ULONGLONG fullscreenSampleAt=0,lastFullscreenAt=0;
     bool SuppressFullscreen(bool pointerSample=false);
     void RetractDock(bool temporaryTaskbar=false);
     bool KeepsVisible() const {
@@ -616,6 +616,10 @@ struct NativeBar : NativePopup
         PositionHiddenEdge();
     }
     void PositionHiddenEdge(){
+        if(fullscreenSuppressed||NativeExclusiveFullscreenActive()||ForegroundFullscreen()){
+            if(hwnd&&IsWindowVisible(hwnd))ShowWindow(hwnd,SW_HIDE);
+            return;
+        }
         auto side=Str(settings,L"position");MONITORINFO screen{sizeof(screen)};
         if(!GetMonitorInfoW(MonitorFromRect(&full,MONITOR_DEFAULTTONEAREST),&screen)){
             // A display change can invalidate the edge. Drop the hit surface
@@ -801,6 +805,8 @@ struct NativeShell
         windowsStartFocused = isStart;
     }
 
+    static constexpr UINT_PTR FullscreenSettleTimer=109;
+    int fullscreenSettleSteps=0;
     bool geometryQueued=false,geometryDeferred=false;
     void ScheduleGeometry(){if(!stopping&&!geometryQueued&&app.relay){geometryQueued=true;PostMessageW(app.relay,WM_APP+22,0,0);}}
     static void CALLBACK WindowEvent(HWINEVENTHOOK,DWORD event,HWND window,LONG object,LONG child,DWORD,DWORD time){
@@ -836,7 +842,16 @@ struct NativeShell
         }
         if(event==EVENT_SYSTEM_MOVESIZESTART)owner->movingWindow=window;
         if(event==EVENT_SYSTEM_MOVESIZEEND){owner->movingWindow=nullptr;for(auto const &[_,bar]:owner->bars)bar->reservationDirty=true;}
-        if(event==EVENT_SYSTEM_FOREGROUND||event==EVENT_SYSTEM_MINIMIZEEND)for(auto const &[_,bar]:owner->bars)bar->InvalidateDockBackdrop();
+        if(event==EVENT_SYSTEM_FOREGROUND||event==EVENT_SYSTEM_MINIMIZEEND){
+            if(!NativeExclusiveFullscreenActive())for(auto const &[_,bar]:owner->bars)bar->InvalidateDockBackdrop();
+        }
+        if(event==EVENT_SYSTEM_FOREGROUND&&owner->app.relay&&window){
+            DWORD fgPid=0;GetWindowThreadProcessId(window,&fgPid);
+            if(fgPid&&fgPid!=GetCurrentProcessId()){
+                owner->fullscreenSettleSteps=2;
+                SetTimer(owner->app.relay,FullscreenSettleTimer,220,nullptr);
+            }
+        }
         owner->ScheduleGeometry();
     }
     wchar_t const *updatePhase=L"projection";
@@ -1685,6 +1700,12 @@ inline void NativeBar::Update(JsonObject const &snapshot, JsonObject const &scre
         readyNotified=app.Request(request);
     };
     bool fullscreen=ForegroundFullscreen(&physical);
+    ULONGLONG fullscreenNow=GetTickCount64();
+    if(fullscreen)lastFullscreenAt=fullscreenNow;
+    else if(lastFullscreenAt!=0&&(fullscreenNow-lastFullscreenAt<1500)){
+        HWND fgTransient=GetForegroundWindow();
+        if(!fgTransient||!IsWindowVisible(fgTransient)||IsIconic(fgTransient))fullscreen=true;
+    }
     fullscreenSuppressed=fullscreen;
     if(fullscreen){
         if(shell.toast&&shell.toast->visible)shell.toast->Hide(false);
@@ -2276,6 +2297,10 @@ inline void NativeBar::PaintPreview70(ID2D1DeviceContext *c)
 }
 inline void NativeBar::Draw()
 {
+    if(fullscreenSuppressed||NativeExclusiveFullscreenActive()){
+        if(dock)RetractDock();else HideForFullscreen();
+        return;
+    }
     NativeRenderScope rendering(app.relay);if(!rendering){if(hwnd)InvalidateRect(hwnd,nullptr,FALSE);return;}
     if (gridSuppressed || !visible || edge || !hwnd)
         return;
@@ -2928,7 +2953,10 @@ inline LRESULT NativeBar::HandleMessage(HWND window,UINT message,WPARAM w,LPARAM
                 if(!inside&&self->Hit(x,y)<0)return HTTRANSPARENT;return HTCLIENT;}break;
         case NativeToolbarContrastWork::Message:self->FinishToolbarContrast(w);return 0;
         case WM_APP+21:
-            if(w==ABN_POSCHANGED&&!self->positioningBar){self->reservationDirty=true;self->shell.ScheduleGeometry();}
+            if(w==ABN_POSCHANGED&&!self->positioningBar){
+                if(NativeExclusiveFullscreenActive()||self->fullscreenSuppressed)return 0;
+                self->reservationDirty=true;self->shell.ScheduleGeometry();
+            }
             else if(w==ABN_FULLSCREENAPP){
                 // Shell's full-screen notification is evidence that a framed
                 // maximized game is presenting full-screen. Keep it bound to
@@ -2955,6 +2983,7 @@ inline LRESULT NativeBar::HandleMessage(HWND window,UINT message,WPARAM w,LPARAM
         case WM_ACTIVATE:
             if(self->reserved){APPBARDATA bar{sizeof(bar)};bar.hWnd=window;bar.lParam=LOWORD(w)!=WA_INACTIVE;SHAppBarMessage(ABM_ACTIVATE,&bar);}break;
         case WM_DISPLAYCHANGE:
+            if(NativeExclusiveFullscreenActive()||self->fullscreenSuppressed)return 0;
             if(self->dock)self->shell.windowMotionGeometryDirty=true;
             self->reservationDirty=true;self->shell.ScheduleGeometry();return 0;
         case WM_SHOWWINDOW:
@@ -3122,6 +3151,15 @@ inline LRESULT NativeBar::HandleMessage(HWND window,UINT message,WPARAM w,LPARAM
             self->Key(static_cast<UINT>(w));
             return 0;
         case WM_TIMER:
+            if(w==NativeToolbarContrast::Timer||w==91||w==92||w==93||w==99||w==105){
+                if(NativeExclusiveFullscreenActive()||self->fullscreenSuppressed||self->ForegroundFullscreen()){
+                    KillTimer(window,w);
+                    if(w==92)self->hidePending=false;
+                    if(w==93)self->showPending=false;
+                    if(self->dock)self->RetractDock();else self->HideForFullscreen();
+                    return 0;
+                }
+            }
             if(w==DockPointerTimer){self->TickDockPointer();return 0;}
             if(w==NativeToolbarContrast::Timer){self->SampleToolbarContrast();return 0;}
             if(w==105){POINT point{};GetCursorPos(&point);bool keep=self->PointerKeepsOpen(point);self->WatchEdgePointer(point);if(!keep)self->ScheduleHide();return 0;}
@@ -3243,7 +3281,7 @@ inline LRESULT NativeBar::HandleMessage(HWND window,UINT message,WPARAM w,LPARAM
             self->app.CheckGlassEnvironment();
             if(message==WM_SETTINGCHANGE&&w!=SPI_SETWORKAREA&&self->primary&&!self->dock){JsonObject request;Put(request,L"op",std::wstring(L"user-avatar-refresh"));self->app.Request(request);}
             if(!self->dock&&w!=SPI_SETWORKAREA)self->RefreshToolbarInk();
-            InvalidateNativeClockSeconds();self->clockConfiguration.clear();self->Layout();self->ScheduleClock();self->themeRefreshPending=true;InvalidateRect(window,nullptr,FALSE);if(message==WM_SETTINGCHANGE&&w==SPI_SETWORKAREA&&!self->positioningBar){self->reservationDirty=true;self->shell.ScheduleGeometry();}return 0;
+            InvalidateNativeClockSeconds();self->clockConfiguration.clear();self->Layout();self->ScheduleClock();self->themeRefreshPending=true;InvalidateRect(window,nullptr,FALSE);if(message==WM_SETTINGCHANGE&&w==SPI_SETWORKAREA&&!self->positioningBar){if(!NativeExclusiveFullscreenActive()&&!self->fullscreenSuppressed){self->reservationDirty=true;self->shell.ScheduleGeometry();}}return 0;
         case WM_POWERBROADCAST:self->barInteraction.Release(self->toolbarRoot);if(self->hidingToolbar)self->FinishToolbarHide();self->ResetDockBodyMotion();if(!self->edge)self->PositionBar(SWP_NOACTIVATE);self->ClearDockHover();self->Draw();return TRUE;
         case WM_DPICHANGED:
             if(self->dock)self->shell.windowMotionGeometryDirty=true;

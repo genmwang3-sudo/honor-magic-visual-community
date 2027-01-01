@@ -318,7 +318,7 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var Code: Integer; Gate: String;
 begin
   Gate := ExpandConstant('{tmp}\Win32Install.ps1');
-#if (ReleaseVersion == "0.8.1.5") || (ReleaseVersion == "0.8.2") || (ReleaseVersion == "0.8.2.2") || (ReleaseVersion == "0.8.2.3") || (ReleaseVersion == "0.8.2.4") || (ReleaseVersion == "0.8.2.5") || (ReleaseVersion == "0.8.2.6") || (ReleaseVersion == "0.8.2.7") || (ReleaseVersion == "0.8.2.8") || (ReleaseVersion == "0.8.2.9") || (ReleaseVersion == "0.8.2.10") || (ReleaseVersion == "0.8.2.11") || (ReleaseVersion == "0.8.2.12") || (ReleaseVersion == "0.8.2.13")
+#if (ReleaseVersion == "0.8.1.5") || (ReleaseVersion == "0.8.2") || (ReleaseVersion == "0.8.2.2") || (ReleaseVersion == "0.8.2.3") || (ReleaseVersion == "0.8.2.4") || (ReleaseVersion == "0.8.2.5") || (ReleaseVersion == "0.8.2.6") || (ReleaseVersion == "0.8.2.7") || (ReleaseVersion == "0.8.2.8") || (ReleaseVersion == "0.8.2.9") || (ReleaseVersion == "0.8.2.10") || (ReleaseVersion == "0.8.2.11") || (ReleaseVersion == "0.8.2.12") || (ReleaseVersion == "0.8.2.13") || (ReleaseVersion == "0.8.2.14") || (ReleaseVersion == "0.8.2.15")
   if (CurStep = ssDone) and InstallationVerified then
     RetireR4Images(ExpandConstant('{app}'));
 #endif

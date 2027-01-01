@@ -286,17 +286,24 @@ internal sealed class CompositionPopupSession : IDisposable
         if (closed) await send(new { type = "popup-hide", token });
         return closed;
     }
+    internal static bool ShouldClosePopupForScreenSnip(string? explicitToken, string? currentKind) =>
+        explicitToken is not null || string.Equals(currentKind, "@magic/quick-settings", StringComparison.Ordinal);
+
     internal async Task<bool> CloseForScreenSnip(string? token,CancellationToken cancellation)
     {
-        // A shortcut can arrive without a popup. Bind to the current one at
-        // most once. A newer popup must never be closed or captured by mistake.
+        // A shortcut or toolbar screenshot can arrive while the user is inspecting
+        // a popup (such as @magic/notifications). Keep non-quick-settings popups
+        // visible so they are captured as shown on screen.
         if(token is null)
         {
-            token=await ui.InvokeAsync(()=>current?.Token);
-            if(token is null)
+            var open=await ui.InvokeAsync(()=>current is null?(Token:(string?)null,Kind:(string?)null):(current.Token,current.Kind));
+            if(open.Token is null)
                 return await NativeScreenSnip.WaitHidden(async()=>await ui.InvokeAsync(()=>
                     (Current:!disposed&&healthy()&&current is null,
                      Visible:window!=0&&ScreenSnipWindowVisible(new(window)))),cancellation);
+            if(!ShouldClosePopupForScreenSnip(null,open.Kind))
+                return true;
+            token=open.Token;
         }
         long offered=await ui.InvokeAsync(()=>
         {

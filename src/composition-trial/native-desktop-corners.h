@@ -11,6 +11,7 @@ class NativeDesktopCorners {
     std::vector<Corner> windows;std::wstring signature;
     HWINEVENTHOOK foregroundHook=nullptr,showHook=nullptr,positionHook=nullptr;
     HWND previousExternal=nullptr;bool queued=false,pendingRaise=false;
+    ULONGLONG lastHiddenAt=0;
     static inline NativeDesktopCorners *watcher=nullptr;
     static constexpr UINT RefreshMessage=WM_APP+476;
     static bool Desktop(HWND window){wchar_t name[80]{};GetClassNameW(window,name,80);return !wcscmp(name,L"Progman")||!wcscmp(name,L"WorkerW")||!wcscmp(name,L"MagicCompositionTrialWindow")||!wcscmp(name,L"Shell_TrayWnd")||!wcscmp(name,L"Shell_SecondaryTrayWnd");}
@@ -21,8 +22,23 @@ class NativeDesktopCorners {
     static void CALLBACK Changed(HWINEVENTHOOK,DWORD event,HWND window,LONG object,LONG child,DWORD,DWORD){
         auto self=watcher;if(!self||!window||object!=OBJID_WINDOW||child!=CHILDID_SELF||GetAncestor(window,GA_ROOT)!=window)return;
         wchar_t name[80]{};GetClassNameW(window,name,80);if(!wcscmp(name,L"MagicDesktopCornerMask"))return;
+        if(event==EVENT_OBJECT_LOCATIONCHANGE&&(ExclusiveFullscreenActive()||self->AnyShellFullscreen()))return;
         DWORD pid=0;GetWindowThreadProcessId(window,&pid);
         self->Queue(event!=EVENT_OBJECT_LOCATIONCHANGE||pid==GetCurrentProcessId());
+    }
+    bool AnyShellFullscreen() const {
+        if(!runtime||!runtime->shell)return false;
+        for(auto const &[id,bar]:runtime->shell->bars)if(bar->fullscreenSuppressed)return true;
+        return false;
+    }
+    bool ShellFullscreenSuppressed(RECT const &monitor) const {
+        if(!runtime||!runtime->shell)return false;
+        for(auto const &[id,bar]:runtime->shell->bars){
+            if(!bar->fullscreenSuppressed)continue;
+            RECT ref=bar->full;
+            if(EqualRect(&ref,&monitor)||MonitorFromRect(&ref,MONITOR_DEFAULTTONEAREST)==MonitorFromRect(&monitor,MONITOR_DEFAULTTONEAREST))return true;
+        }
+        return false;
     }
     Coverage Foreground(){
         HWND window=GetForegroundWindow();DWORD pid=0;if(window)GetWindowThreadProcessId(window,&pid);
@@ -44,8 +60,11 @@ class NativeDesktopCorners {
     }
     void Apply(Coverage const &coverage,bool raise){
         bool exclusiveFullscreen=ExclusiveFullscreenActive();
+        ULONGLONG now=GetTickCount64();
+        bool debounceHidden=lastHiddenAt!=0&&(now-lastHiddenAt<1500)&&!coverage.valid;
         for(auto &corner:windows){
-            bool hidden=exclusiveFullscreen||(coverage.valid&&NativeTrueFullscreen(coverage.client,corner.monitor,coverage.framedMaximized,coverage.systemReported));
+            bool hidden=exclusiveFullscreen||debounceHidden||ShellFullscreenSuppressed(corner.monitor)||(coverage.valid&&NativeTrueFullscreen(coverage.client,corner.monitor,coverage.framedMaximized,coverage.systemReported));
+            if(hidden)lastHiddenAt=now;
             int covered=0;
             if(!hidden&&corner.index>=0&&corner.index<2&&runtime&&runtime->shell)for(auto const &[id,bar]:runtime->shell->bars)covered=std::max(covered,bar->OwnedDesktopCornerRows(corner.monitor,corner.radius));
             if(covered!=corner.trim){
@@ -89,7 +108,7 @@ class NativeDesktopCorners {
         }
         if(bitmap)DeleteObject(bitmap);if(memory)DeleteDC(memory);if(screen)ReleaseDC(nullptr,screen);
         if(!painted){DestroyWindow(window);return nullptr;}
-        SetWindowPos(window,HWND_TOPMOST,x,y,radius,radius,SWP_NOACTIVATE|SWP_SHOWWINDOW);return window;
+        SetWindowPos(window,HWND_TOPMOST,x,y,radius,radius,SWP_NOACTIVATE);return window;
     }
 public:
     explicit NativeDesktopCorners(App *app=nullptr):runtime(app){}
